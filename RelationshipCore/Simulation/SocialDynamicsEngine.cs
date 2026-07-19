@@ -25,6 +25,9 @@ public sealed class SocialDynamicsEngine
 
     public ActionDictionary Actions { get; }
 
+    /// <summary>Все зарегистрированные NPC в порядке возрастания EntityId — только для чтения, для сериализации снапшота.</summary>
+    public IReadOnlyCollection<NpcState> Npcs => _npcs.Values.OrderBy(n => n.EntityId).ToList();
+
     /// <summary>Регистрирует NPC в реестре движка. Повторная регистрация того же EntityId возвращает уже существующее состояние (как Graph.AddNode).</summary>
     public NpcState RegisterNpc(int entityId, Personality personality = default)
     {

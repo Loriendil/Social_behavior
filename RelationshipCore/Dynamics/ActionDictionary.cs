@@ -12,4 +12,7 @@ public sealed class ActionDictionary
 
     /// <summary>Объективный эффект действия ∈ [-1,1]; 0, если действие не описано в словаре.</summary>
     public float GetEffect(ActionId action) => _effects.TryGetValue(action.Value, out var effect) ? effect : 0f;
+
+    /// <summary>Копия словаря эффектов (actionId → effect) только для чтения — для сериализации снапшота.</summary>
+    public IReadOnlyDictionary<int, float> Effects => new Dictionary<int, float>(_effects);
 }
