@@ -1,0 +1,213 @@
+using RelationshipCore.Dynamics;
+using RelationshipCore.Edges;
+using RelationshipCore.Graphs;
+using RelationshipCore.Nodes;
+using RelationshipCore.Simulation;
+
+namespace RelationshipCore.Persistence;
+
+/// <summary>
+/// Создаёт <see cref="SimulationSnapshot"/> из живого движка и восстанавливает
+/// связанные объекты ядра из снапшота.
+/// </summary>
+public static class SnapshotMapper
+{
+    /// <summary>Текущая версия формата снапшота.</summary>
+    public const int CurrentVersion = 1;
+
+    /// <summary>
+    /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
+    /// Узлы, рёбра, NPC и действия упорядочены для детерминированного JSON-вывода.
+    /// </summary>
+    public static SimulationSnapshot Capture(SocialDynamicsEngine engine)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+
+        var graph = engine.Graph;
+
+        var nodeIds = graph.Nodes
+            .Select(n => n.EntityId)
+            .OrderBy(id => id)
+            .ToList();
+
+        var edges = graph.Nodes
+            .SelectMany(owner => graph.GetEdges(owner).Select(edge => (Owner: owner, Edge: edge)))
+            .Select(x => ToEdgeSnapshot(x.Owner.EntityId, x.Edge))
+            .OrderBy(e => e.OwnerId)
+            .ThenBy(e => e.FromId)
+            .ThenBy(e => e.ToId)
+            .ThenBy(e => e.IsHistory ? 1 : 0)
+            .ThenBy(e => e.Relationships.Count > 0 ? e.Relationships[0].GetType().FullName : string.Empty)
+            .ToList();
+
+        var npcs = engine.Npcs
+            .Select(ToNpcSnapshot)
+            .OrderBy(n => n.EntityId)
+            .ToList();
+
+        var actions = engine.Actions.Effects
+            .Select(kv => new ActionSnapshot(kv.Key, kv.Value))
+            .OrderBy(a => a.ActionId)
+            .ToList();
+
+        return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions);
+    }
+
+    /// <summary>
+    /// Восстанавливает связанные объекты ядра из <paramref name="snapshot"/>.
+    /// На каждый EntityId создаётся ровно один экземпляр <see cref="Node"/>;
+    /// все рёбра ссылаются на эти общие экземпляры.
+    /// </summary>
+    /// <remarks>
+    /// Восстановление симметрично захвату: если в исходном состоянии NPC был зарегистрирован,
+    /// но узла в графе не было (или наоборот), так и остаётся. Снапшот не валидирует
+    /// консистентность между реестром NPC и узлами графа.
+    /// </remarks>
+    public static SnapshotRestored Restore(SimulationSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        var graph = new DeepGraph();
+        var nodes = snapshot.NodeIds.ToDictionary(id => id, id => new Node(id));
+        foreach (var node in nodes.Values.OrderBy(n => n.EntityId))
+        {
+            graph.AddNode(node);
+        }
+
+        foreach (var edgeSnapshot in snapshot.Edges)
+        {
+            var owner = ResolveNode(nodes, edgeSnapshot.OwnerId, nameof(edgeSnapshot.OwnerId));
+            var from = ResolveNode(nodes, edgeSnapshot.FromId, nameof(edgeSnapshot.FromId));
+            var to = ResolveNode(nodes, edgeSnapshot.ToId, nameof(edgeSnapshot.ToId));
+
+            IEdge edge;
+            if (edgeSnapshot.IsHistory)
+            {
+                if (edgeSnapshot.Relationships.Count == 0)
+                {
+                    throw new InvalidOperationException(
+                        $"HistoryEdge ({edgeSnapshot.OwnerId}: {edgeSnapshot.FromId} -> {edgeSnapshot.ToId}) не содержит истории.");
+                }
+
+                edge = new HistoryEdge(from, to, edgeSnapshot.Relationships[0]);
+                for (int i = 1; i < edgeSnapshot.Relationships.Count; i++)
+                {
+                    edge.Relationship = edgeSnapshot.Relationships[i];
+                }
+            }
+            else
+            {
+                if (edgeSnapshot.Relationships.Count != 1)
+                {
+                    throw new InvalidOperationException(
+                        $"Edge ({edgeSnapshot.OwnerId}: {edgeSnapshot.FromId} -> {edgeSnapshot.ToId}) должен содержать ровно один Relationship.");
+                }
+
+                edge = new Edge(from, to, edgeSnapshot.Relationships[0]);
+            }
+
+            graph.AddEdge(owner, edge);
+        }
+
+        var actions = new ActionDictionary();
+        foreach (var action in snapshot.Actions)
+        {
+            actions.SetEffect(new ActionId(action.ActionId), action.Effect);
+        }
+
+        var engine = new SocialDynamicsEngine(graph, actions);
+        foreach (var npc in snapshot.Npcs.OrderBy(n => n.EntityId))
+        {
+            var state = engine.RegisterNpc(npc.EntityId, new Personality(npc.Extraversion, npc.Neuroticism));
+            state.Emotions = ToEmotionVector(npc.Emotions);
+            state.LastUpdateTime = npc.LastUpdateTime;
+
+            foreach (var attitude in npc.Attitudes)
+            {
+                state.Appraisal.SetAttitude(attitude.TargetEntityId, attitude.Value);
+            }
+
+            foreach (var praise in npc.Praises)
+            {
+                state.Appraisal.SetPraise(new ActionId(praise.ActionId), praise.Value);
+            }
+        }
+
+        return new SnapshotRestored(graph, actions, engine);
+    }
+
+    private static EdgeSnapshot ToEdgeSnapshot(int ownerId, IEdge edge)
+    {
+        IReadOnlyList<IRelationship> relationships;
+        bool isHistory;
+
+        if (edge is HistoryEdge historyEdge)
+        {
+            isHistory = true;
+            relationships = historyEdge.History.ToList();
+        }
+        else
+        {
+            isHistory = false;
+            relationships = new[] { edge.Relationship };
+        }
+
+        return new EdgeSnapshot(
+            ownerId,
+            edge.From.EntityId,
+            edge.To.EntityId,
+            isHistory,
+            relationships);
+    }
+
+    private static NpcSnapshot ToNpcSnapshot(NpcState state)
+    {
+        var emotions = new float[10];
+        foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
+        {
+            emotions[(int)kind] = state.Emotions[kind];
+        }
+
+        return new NpcSnapshot(
+            state.EntityId,
+            state.Personality.Extraversion,
+            state.Personality.Neuroticism,
+            emotions,
+            state.LastUpdateTime,
+            state.Appraisal.Attitudes
+                .Select(kv => new AttitudeSnapshot(kv.Key, kv.Value))
+                .OrderBy(a => a.TargetEntityId)
+                .ToList(),
+            state.Appraisal.Praises
+                .Select(kv => new PraiseSnapshot(kv.Key, kv.Value))
+                .OrderBy(p => p.ActionId)
+                .ToList());
+    }
+
+    private static EmotionVector ToEmotionVector(IReadOnlyList<float> values)
+    {
+        if (values.Count != 10)
+        {
+            throw new ArgumentException($"Ожидался массив из 10 эмоций, получено {values.Count}.", nameof(values));
+        }
+
+        var vector = EmotionVector.Zero;
+        foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
+        {
+            vector = vector.With(kind, values[(int)kind]);
+        }
+
+        return vector;
+    }
+
+    private static Node ResolveNode(Dictionary<int, Node> nodes, int entityId, string role)
+    {
+        if (!nodes.TryGetValue(entityId, out var node))
+        {
+            throw new InvalidOperationException(
+                $"Ребро ссылается на {role}={entityId}, но такой узел отсутствует в снапшоте.");
+        }
+
+        return node;
+    }
+}

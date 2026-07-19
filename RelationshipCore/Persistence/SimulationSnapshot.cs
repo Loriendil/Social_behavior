@@ -1,0 +1,73 @@
+using System.Text.Json.Serialization;
+using RelationshipCore.Dynamics;
+
+namespace RelationshipCore.Persistence;
+
+/// <summary>
+/// Полное состояние симуляции, пригодное для сериализации в JSON и восстановления.
+/// Фиксирует граф, реестр NPC и словарь действий «как есть», без попыток починить
+/// возможную рассинхронизацию между узлами и NPC (см. SnapshotMapper.Restore).
+/// </summary>
+/// <param name="Version">Версия формата снапшота. Начинается с 1.</param>
+/// <param name="NodeIds">Все EntityId узлов графа, отсортированные по возрастанию.</param>
+/// <param name="Edges">Все рёбра всех владельцев в стабильном порядке.</param>
+/// <param name="Npcs">Все NPC в порядке возрастания EntityId.</param>
+/// <param name="Actions">Все действия словаря в порядке возрастания ActionId.</param>
+public sealed record SimulationSnapshot(
+    [property: JsonPropertyName("version")] int Version,
+    [property: JsonPropertyName("nodeIds")] IReadOnlyList<int> NodeIds,
+    [property: JsonPropertyName("edges")] IReadOnlyList<EdgeSnapshot> Edges,
+    [property: JsonPropertyName("npcs")] IReadOnlyList<NpcSnapshot> Npcs,
+    [property: JsonPropertyName("actions")] IReadOnlyList<ActionSnapshot> Actions);
+
+/// <summary>
+/// Сериализуемое представление одного ребра (прямого или косвенного).
+/// </summary>
+/// <param name="OwnerId">EntityId узла-владельца, у которого хранится ребро.</param>
+/// <param name="FromId">EntityId узла-источника ребра.</param>
+/// <param name="ToId">EntityId узла-цели ребра.</param>
+/// <param name="IsHistory">true, если ребро — <see cref="HistoryEdge"/>, иначе обычный <see cref="Edge"/>.</param>
+/// <param name="Relationships">
+/// Для <see cref="Edge"/> — одно текущее значение.
+/// Для <see cref="HistoryEdge"/> — вся история от старого к текущему.
+/// </param>
+public sealed record EdgeSnapshot(
+    [property: JsonPropertyName("ownerId")] int OwnerId,
+    [property: JsonPropertyName("fromId")] int FromId,
+    [property: JsonPropertyName("toId")] int ToId,
+    [property: JsonPropertyName("isHistory")] bool IsHistory,
+    [property: JsonPropertyName("relationships")] IReadOnlyList<IRelationship> Relationships);
+
+/// <summary>
+/// Сериализуемое состояние одного NPC.
+/// </summary>
+/// <param name="EntityId">EntityId NPC.</param>
+/// <param name="Extraversion">Экстраверсия личности ∈ [-1,1].</param>
+/// <param name="Neuroticism">Нейротизм личности ∈ [-1,1].</param>
+/// <param name="Emotions">Интенсивности 10 эмоций в порядке <see cref="EmotionKind"/>.</param>
+/// <param name="LastUpdateTime">Момент последнего decay (критичен для ленивого затухания).</param>
+/// <param name="Attitudes">Attitude к сущностям, отсортированные по targetEntityId.</param>
+/// <param name="Praises">Praise действий, отсортированные по actionId.</param>
+public sealed record NpcSnapshot(
+    [property: JsonPropertyName("entityId")] int EntityId,
+    [property: JsonPropertyName("extraversion")] float Extraversion,
+    [property: JsonPropertyName("neuroticism")] float Neuroticism,
+    [property: JsonPropertyName("emotions")] IReadOnlyList<float> Emotions,
+    [property: JsonPropertyName("lastUpdateTime")] float LastUpdateTime,
+    [property: JsonPropertyName("attitudes")] IReadOnlyList<AttitudeSnapshot> Attitudes,
+    [property: JsonPropertyName("praises")] IReadOnlyList<PraiseSnapshot> Praises);
+
+/// <summary>Attitude NPC к сущности.</summary>
+public sealed record AttitudeSnapshot(
+    [property: JsonPropertyName("targetEntityId")] int TargetEntityId,
+    [property: JsonPropertyName("value")] float Value);
+
+/// <summary>Praise NPC к действию.</summary>
+public sealed record PraiseSnapshot(
+    [property: JsonPropertyName("actionId")] int ActionId,
+    [property: JsonPropertyName("value")] float Value);
+
+/// <summary>Объективный эффект действия в словаре игры.</summary>
+public sealed record ActionSnapshot(
+    [property: JsonPropertyName("actionId")] int ActionId,
+    [property: JsonPropertyName("effect")] float Effect);
