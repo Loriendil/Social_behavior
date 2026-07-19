@@ -299,3 +299,31 @@ RelationshipCore.Simulation               — оркестратор (Этап 3
 4. **Задача 4** — см. «Осознанные трактовки статьи Ochs» выше (3 новых/обновлённых пункта: маршрутизация по causeId, исключение fortunes-of-others, открытый вопрос IV-B).
 
 129 тестов в решении (120 → +9: 4 `AppraisalTests`, 4 `EmotionRoutingScenarioTests`, 1 `Perceive_SelfCausedHarmToThirdParty_...` в `SocialDynamicsEngineTests`), все проходят (`dotnet test`). UI-слой (`NpcRow`/`AttitudeRow`/`MainWindow.xaml(.cs)`) снова не покрыт `RelationshipCore.Tests` — проверен вручную через `System.Windows.Automation`-harness (тот же приём, что в раунде 1, оформлен в переиспользуемый скрипт для этого раунда, не сохранён в репозитории как временный инструмент диагностики).
+
+## Этап 7: сериализация снапшота состояния симуляции (save/load)
+
+Добавлен namespace `RelationshipCore.Persistence` для полного сохранения/загрузки состояния ядра в JSON через `System.Text.Json` (внешние пакеты не используются).
+
+**API:**
+- `SnapshotMapper.Capture(engine)` → `SimulationSnapshot`;
+- `SnapshotMapper.Restore(snapshot)` → `SnapshotRestored(Graph, Actions, Engine)`;
+- `SnapshotJson.Serialize(snapshot)` / `SnapshotJson.Deserialize(json)`;
+- `RelationshipSerializerRegistry` — реестр дискриминаторов для полиморфных `IRelationship`; по умолчанию поддерживает `SocialRelation` и `MemberRelationship`, вызывающая сторона может регистрировать собственные типы.
+
+**Что входит в снапшот:**
+1. `DeepGraph`: все узлы (по `EntityId`), все рёбра каждого владельца (прямые и косвенные), несколько `Relationship` разных типов на одной паре (WideEdge), `HistoryEdge` со всей историей значений.
+2. `SocialDynamicsEngine`: реестр `NpcState` (EntityId, Personality, Emotions, LastUpdateTime, Appraisal attitude/praise).
+3. `ActionDictionary`: все пары `actionId → effect`.
+
+**Что НЕ входит в снапшот:**
+- `SocialRoleTable` — это конфигурация инициализации, не текущее состояние; вызывающая сторона применяет её заново после загрузки, если нужно.
+- Сценарии событий (`GameEvent`-списки из UI) — данные прикладного слоя.
+- Любые UI-состояния.
+
+**Консистентность:** снапшот фиксирует состояние **как есть**. Возможны «рассинхронизированные» живые состояния (NPC зарегистрирован, но узла в графе нет, и наоборот) — восстановление симметрично, без валидации или починки.
+
+**Версионирование:** корневое поле `version` (целое, начиная с 1). Загрузка снапшота версии, отличной от поддерживаемой, бросает осмысленное исключение.
+
+**Детерминизм:** узлы, рёбра, NPC и действия сериализуются в стабильном порядке; повторная сериализация одного и того же состояния даёт байт-в-байт тот же JSON. Вещественные значения сохраняются с round-trip точностью.
+
+**Тесты:** 11 новых тестов в `RelationshipCore.Tests/Persistence/SnapshotTests.cs` покрывают round-trip со стабильным JSON, поведенческую эквивалентность (допрос грабителя с остановкой посередине), косвенные рёбра, WideEdge, HistoryEdge, группы/MEMBER, пользовательский тип Relationship, неизвестный дискриминатор, неподдерживаемую версию, точность float и пустое состояние. Итого 140 тестов в решении, все проходят (`dotnet test`).
