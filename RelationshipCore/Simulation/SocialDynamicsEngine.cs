@@ -2,6 +2,7 @@ using RelationshipCore.Dynamics;
 using RelationshipCore.Dynamics.Rules;
 using RelationshipCore.Edges;
 using RelationshipCore.Graphs;
+using RelationshipCore.Learning;
 
 namespace RelationshipCore.Simulation;
 
@@ -14,6 +15,7 @@ namespace RelationshipCore.Simulation;
 public sealed class SocialDynamicsEngine
 {
     private readonly Dictionary<int, NpcState> _npcs = new();
+    private readonly Dictionary<int, List<KnowledgeItem>> _rumors = new();
 
     public SocialDynamicsEngine(DeepGraph graph, ActionDictionary actions)
     {
@@ -45,6 +47,78 @@ public sealed class SocialDynamicsEngine
         _npcs.TryGetValue(entityId, out var state)
             ? state
             : throw new InvalidOperationException($"NPC {entityId} не зарегистрирован в SocialDynamicsEngine.");
+
+    /// <summary>
+    /// Принимает слух от имени узла <paramref name="learnerId"/>, используя правило
+    /// доверия к источнику (§4.4.2, §6.2.1 дисс. О'Коннора). Если знание принято,
+    /// оно сохраняется в хранилище слухов узла для будущей ретрансляции.
+    /// </summary>
+    public bool ReceiveRumor(int learnerId, KnowledgeItem item, float time, RumorParameters? parameters = null)
+    {
+        var learner = Graph.GetNode(learnerId)
+            ?? throw new InvalidOperationException($"Узел {learnerId} отсутствует в графе.");
+
+        var p = parameters ?? new RumorParameters();
+        bool accepted = ConnectionLearning.LearnWithTrust(Graph, learner, item, RelationshipWeights.SocialRelation, p);
+
+        if (accepted)
+        {
+            if (!_rumors.TryGetValue(learnerId, out var list))
+            {
+                list = new List<KnowledgeItem>();
+                _rumors[learnerId] = list;
+            }
+
+            list.Add(item);
+        }
+
+        return accepted;
+    }
+
+    /// <summary>Список слухов, которые узел <paramref name="entityId"/> принял и может пересказать.</summary>
+    public IReadOnlyList<KnowledgeItem> RumorsOf(int entityId) =>
+        _rumors.TryGetValue(entityId, out var list)
+            ? list
+            : Array.Empty<KnowledgeItem>();
+
+    /// <summary>Все принятые слухи по узлам-хранителям — только для сериализации снапшота.</summary>
+    internal IReadOnlyDictionary<int, IReadOnlyList<KnowledgeItem>> AllRumors =>
+        _rumors.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<KnowledgeItem>)kv.Value);
+
+    /// <summary>
+    /// Передаёт слух от <paramref name="tellerId"/> к <paramref name="listenerId"/>.
+    /// Certainty деградирует ровно один раз за хоп (здесь, не в <see cref="ReceiveRumor"/>).
+    /// </summary>
+    public bool RelayRumor(int tellerId, int listenerId, KnowledgeItem item, float time, RumorParameters? parameters = null)
+    {
+        var p = parameters ?? new RumorParameters();
+        var relayed = item.ForRelay(tellerId, p.HopDecay, time);
+        return ReceiveRumor(listenerId, relayed, time, p);
+    }
+
+    /// <summary>
+    /// Восприятие слуха как события модели Ochs: сначала принятие по доверию
+    /// (<see cref="ReceiveRumor"/>), затем — если знание принято и отношение умеет
+    /// отдавать связанное действие (<see cref="IActionCarrying"/>) — эмоциональная
+    /// реакция через обычный <see cref="Perceive"/> с dc = item.Certainty.
+    /// </summary>
+    public void PerceiveRumor(int perceiverId, KnowledgeItem item, float time, RumorParameters? parameters = null)
+    {
+        bool accepted = ReceiveRumor(perceiverId, item, time, parameters);
+        if (!accepted)
+        {
+            return;
+        }
+
+        if (item.Relationship is IActionCarrying carrier)
+        {
+            var evt = carrier.ToEvent(item.Certainty, time);
+            if (evt.HasValue)
+            {
+                Perceive(perceiverId, evt.Value, time);
+            }
+        }
+    }
 
     /// <summary>
     /// Восприятие события perceiverId (раздел IV статьи Ochs): стимул (рис. 2) → модуляция
@@ -126,5 +200,18 @@ public sealed class SocialDynamicsEngine
         var updated = SocialRelationRules.Apply(current, delta);
 
         Graph.AddDirectEdge(new Edge(from, to, updated));
+    }
+
+    /// <summary>
+    /// Восстанавливает хранилище слухов из снапшота. Используется только
+    /// <see cref="Persistence.SnapshotMapper.Restore"/>; не запускает правила принятия.
+    /// </summary>
+    internal void RestoreRumors(IReadOnlyDictionary<int, List<KnowledgeItem>> rumors)
+    {
+        _rumors.Clear();
+        foreach (var kv in rumors)
+        {
+            _rumors[kv.Key] = new List<KnowledgeItem>(kv.Value);
+        }
     }
 }

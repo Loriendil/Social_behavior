@@ -3,6 +3,7 @@ using RelationshipCore.Dynamics;
 using RelationshipCore.Edges;
 using RelationshipCore.Graphs;
 using RelationshipCore.Groups;
+using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
 using RelationshipCore.Persistence;
 using RelationshipCore.Simulation;
@@ -28,6 +29,7 @@ public class SnapshotTests
     {
         var registry = new RelationshipSerializerRegistry();
         registry.Register("Named", new NamedRelationshipSerializer());
+        registry.Register("ActionCarrying", new ActionCarryingRelationship.Serializer());
         return registry;
     }
 
@@ -282,7 +284,7 @@ public class SnapshotTests
     {
         var engine = CreateTestStand(out _, out _, out _, out _, out _);
         var registry = CreateRegistry();
-        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine), registry).Replace("\"version\": 1", "\"version\": 99");
+        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine), registry).Replace("\"version\": 2", "\"version\": 99");
 
         var ex = Assert.Throws<NotSupportedException>(() => SnapshotJson.Deserialize(json, registry));
         Assert.Contains("99", ex.Message);
@@ -351,6 +353,102 @@ public class SnapshotTests
         Assert.Empty(restored.Graph.Nodes);
         Assert.Empty(restored.Engine.Npcs);
         Assert.Equal(0f, restored.Actions.GetEffect(new ActionId(1)));
+    }
+
+    [Fact]
+    public void Snapshot_RumorsRoundTrip()
+    {
+        var graph = new DeepGraph();
+        var actions = new ActionDictionary();
+        var engine = new SocialDynamicsEngine(graph, actions);
+
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var charlie = new Node(3);
+        graph.AddNode(alice);
+        graph.AddNode(bob);
+        graph.AddNode(charlie);
+        engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        engine.RegisterNpc(3);
+
+        // Сильные слухи, чтобы точно принялись даже с низким доверием.
+        var rumorA = new KnowledgeItem(
+            2, 3,
+            new SocialRelation(0.9f, 0f, 0f, 0f),
+            certainty: 1.0f,
+            sourceId: 2,
+            time: 0f);
+        var rumorB = new KnowledgeItem(
+            2, 3,
+            new ActionCarryingRelationship(2, Arrest, 3),
+            certainty: 0.8f,
+            sourceId: 2,
+            time: 1f);
+
+        engine.ReceiveRumor(1, rumorA, time: 0f);
+        engine.ReceiveRumor(1, rumorB, time: 1f);
+
+        var registry = CreateRegistry();
+        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine), registry);
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(json, registry));
+
+        var rumors = restored.Engine.RumorsOf(1);
+        Assert.Equal(2, rumors.Count);
+
+        var restoredA = rumors.First(r => r.Relationship is SocialRelation);
+        Assert.Equal(1.0f, restoredA.Certainty);
+        Assert.Equal(2, restoredA.SourceId);
+        Assert.Equal(0f, restoredA.Time);
+        Assert.Equal(0.9f, ((SocialRelation)restoredA.Relationship).Liking, precision: 5);
+
+        var restoredB = rumors.First(r => r.Relationship is ActionCarryingRelationship);
+        Assert.Equal(0.8f, restoredB.Certainty);
+        Assert.Equal(2, restoredB.SourceId);
+        Assert.Equal(1f, restoredB.Time);
+        var actionRelation = (ActionCarryingRelationship)restoredB.Relationship;
+        Assert.Equal(2, actionRelation.AgentId);
+        Assert.Equal(Arrest.Value, actionRelation.Action.Value);
+        Assert.Equal(3, actionRelation.PatientId);
+    }
+
+    [Fact]
+    public void Snapshot_V1_BackwardCompatible()
+    {
+        const string v1Json = """
+        {
+          "version": 1,
+          "nodeIds": [1, 2],
+          "edges": [
+            {
+              "ownerId": 1,
+              "fromId": 1,
+              "toId": 2,
+              "isHistory": false,
+              "relationships": [
+                { "type": "SocialRelation", "liking": 0.5, "dominance": 0, "familiarity": 0, "solidarity": 0 }
+              ]
+            }
+          ],
+          "npcs": [
+            {
+              "entityId": 1,
+              "extraversion": 0,
+              "neuroticism": 0,
+              "emotions": [0,0,0,0,0,0,0,0,0,0],
+              "lastUpdateTime": 0,
+              "attitudes": [],
+              "praises": []
+            }
+          ],
+          "actions": []
+        }
+        """;
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(v1Json));
+        Assert.Empty(restored.Engine.RumorsOf(1));
+        Assert.Equal(2, restored.Graph.Nodes.Count);
+        Assert.Single(restored.Engine.Npcs);
     }
 
     // ===== Вспомогательные методы =====

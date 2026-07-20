@@ -1,4 +1,7 @@
+using RelationshipCore.Dynamics;
+using RelationshipCore.Edges;
 using RelationshipCore.Graphs;
+using RelationshipCore.Nodes;
 
 namespace RelationshipCore.Learning;
 
@@ -39,4 +42,45 @@ public static class ConnectionLearning
     /// <summary>Удобная перегрузка — принимает уже упакованное в ConnectionMessage ребро.</summary>
     public static bool Learn(DeepGraph graph, INode learner, ConnectionMessage message, Func<IRelationship, float> weight) =>
         Learn(graph, learner, message.Connection, weight);
+
+    /// <summary>
+    /// Оценивает присланное знание <paramref name="item"/> с точки зрения learner с учётом
+    /// доверия к источнику (дисс., §4.4.2, §6.2.1): доверие выводится из отношения
+    /// learner → source через функцию веса, присланный вес умножается на доверие, и только
+    /// если он превышает вес существующего знания — слух принимается и записывается ребром
+    /// в граф от имени learner (прямое, если learner == from, иначе косвенное).
+    /// </summary>
+    public static bool LearnWithTrust(
+        DeepGraph graph, INode learner, KnowledgeItem item,
+        Func<IRelationship, float> weight, RumorParameters parameters)
+    {
+        var source = graph.GetNode(item.SourceId)
+            ?? throw new InvalidOperationException($"Узел-источник слуха {item.SourceId} отсутствует в графе.");
+        var from = graph.GetNode(item.FromId)
+            ?? throw new InvalidOperationException($"Узел-источник отношения {item.FromId} отсутствует в графе.");
+        var to = graph.GetNode(item.ToId)
+            ?? throw new InvalidOperationException($"Узел-цель отношения {item.ToId} отсутствует в графе.");
+
+        float trust = ComputeTrust(graph, learner, source, weight, parameters.TrustFloor);
+
+        var existing = graph.GetNodeEdge(learner, from, to, item.Relationship.GetType());
+        float receivedWeight = weight(item.Relationship) * trust;
+
+        if (existing is not null && weight(existing.Relationship) >= receivedWeight)
+        {
+            return false;
+        }
+
+        graph.AddEdge(learner, new Edge(from, to, item.Relationship));
+        return true;
+    }
+
+    private static float ComputeTrust(
+        DeepGraph graph, INode learner, INode source, Func<IRelationship, float> weight, float trustFloor)
+    {
+        var relationEdge = graph.GetEdge<SocialRelation>(learner, source);
+        float relationWeight = relationEdge is not null ? weight(relationEdge.Relationship) : 0f;
+        float rawTrust = relationWeight / 4.0f;
+        return Math.Max(rawTrust, trustFloor);
+    }
 }

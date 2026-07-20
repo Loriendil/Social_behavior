@@ -109,6 +109,8 @@ RelationshipCore.Simulation               — оркестратор (Этап 3
 4. **Словарь игры расщеплён по субъективности статьи:** `ActionDictionary.GetEffect` — один общий объект на игру (объективно); `Appraisal.GetAttitude`/`GetPraise` — компонент внутри `NpcState` каждого NPC (субъективно). `GetAttitude(int entityId)` берёт `EntityId`, поэтому естественно работает и для персонажей, и для предметов/локаций — единая точка стыковки двух статей.
 5. **`Personality` — `readonly struct`, поле будущего `NpcState`, только композиция.** Никакого наследования от `Node` в ядре.
 6. **`IRelationship.Matches`** для `SocialRelation` — двойная диспетчеризация: `SocialRelation` сравнивается с другим `SocialRelation` по эпсилон-допуску, либо с `SocialRelationPattern` (диапазоны по каждому измерению, `null` = любое значение) — так «друзья/враги» становятся производной от непрерывных чисел, а не отдельным enum на ребре. Роли (cop/gangster) — генератор начальных значений (`SocialRoleTable`, Этап 3), не часть текущего состояния отношения.
+7. **Регистрация NPC (`RegisterNpc`) и создание узла в графе выполняются парно на стороне вызывающего; оркестратор не владеет жизненным циклом узлов и не требует их синхронности.**
+8. **Ядро однопоточно по контракту: все вызовы — с потока-владельца; события из фоновых потоков складываются в очередь и разбираются на потоке-владельца. Concurrent/parallel-код в ядре не используется.**
 
 ### Известный риск (не мешал Этапам 2-4, устранён в начале Этапа 5, 2026-07-03)
 
@@ -272,6 +274,18 @@ RelationshipCore.Simulation               — оркестратор (Этап 3
 - **Открытый вопрос IV-B (dominance грабителя в диаде с полицейским, причина — третье лицо-похититель) остаётся открытым** и формальным правилам маршрутизации по causeId не подчиняется: у реплики о похищении в тексте статьи нет формального события ⟨agent, action, patient, dc⟩, обе разумные интерпретации (agent=полицейский или agent=похититель) конфликтуют с одной из половин текстового описания. Решение отложено до введения понятия «разговорный контекст» (отдельный будущий этап), см. также «Известный риск» историю выше по WideEdge для примера того, как подобные пробелы закрывались раньше.
 - **Counterparty при третьей стороне-наблюдателе** (см. `Simulation/SocialDynamicsEngine.cs`, `Perceive`): статья рассматривает только диадические примеры agent/patient, поэтому для события с наблюдателем, не участвующим напрямую, причина (causeId) берётся как `evt.AgentId` — наблюдатель формирует мнение о том, кто совершил действие, а не о том, на кого оно было направлено. Собственное расширение, не прямая цитата статьи; согласуется с общим правилом маршрутизации по causeId выше.
 - **Familiarity следует III-D, а не буквальному IV-A** (задача 4, раунд правок 2026-07-06): статья противоречит сама себе — раздел III-D говорит, что эмоции не имеют прямого влияния на familiarity (растёт только через передачу конфиденциальной информации, механизм вне статьи), раздел IV-A буквально прочитанный предполагает, что f_sr увеличивает «каждое измерение», включая familiarity. Выбрано следование III-D: эмоции (`SocialRelationRules.Apply`) на familiarity не влияют вообще, ни прямо, ни косвенно через liking (прежний `UpdateFamiliarityFromLikingShift`, вызывавший дрейф ~0.01 за событие, удалён). Единственный канал изменения familiarity — явная передача информации через задел `SocialRelationRules.FamiliarityFromInformationTransfer(current, confidentiality)` (пока не подключён к движку) и будущий decay по §6.2.4 диссертации О'Коннора.
+
+## Этап слухов: certainty, доверие и стыковка с Ochs (certainty = dc)
+
+Реализовано в `RelationshipCore.Learning` и `RelationshipCore.Simulation`:
+
+- **`KnowledgeItem`** — знание узла об отношении пары `(fromId, toId)` с `Relationship`, `Certainty ∈ [0,1]`, `SourceId` (кто сообщил) и `Time`. Очевидец: `Certainty = 1.0`, `SourceId = свой EntityId`.
+- **`RumorParameters`** — `HopDecay` (деградация certainty за хоп) и `TrustFloor` (нижний порог доверия к источнику).
+- **Деградация при передаче** — `KnowledgeItem.ForRelay(newSourceId, hopDecay, time)` даёт `certainty' = certainty × HopDecay`.
+- **Принятие по доверию** — `ConnectionLearning.LearnWithTrust`: `trust = max(weight(learner→source) / 4.0, TrustFloor)`; принимается, если `weight(моё знание) < weight(присланного) × trust`.
+- **Хранилище слухов** — `SocialDynamicsEngine` держит `Dictionary<int, List<KnowledgeItem>>` по EntityId хранителя; `ReceiveRumor`/`RelayRumor`/`RumorsOf`/`PerceiveRumor`.
+- **Стыковка с Ochs** — `KnowledgeItem.Certainty` используется как `dc` события: `PerceiveRumor` после успешного принятия, если `Relationship` реализует `IActionCarrying`, вызывает обычный `Perceive(perceiverId, evt, time)` с `dc = item.Certainty`. `IActionCarrying` живёт в `RelationshipCore.Dynamics`; `SocialRelation` его не реализует.
+- **Сериализация** — снапшот версии 2 включает поле `rumors`; версия 1 загружается с пустым хранилищем слухов. Полиморфный `Relationship` в `RumorSnapshot` сериализуется через тот же реестр дискриминаторов, что и рёбра.
 
 ## Раунд правок 1 по итогам ручного тестирования UI (2026-07-06, `TASK_fixes_round1.md`)
 

@@ -21,8 +21,9 @@ public static class GroupRelations
     /// <summary>
     /// Есть ли у member отношение к target, совпадающее с pattern — напрямую, ИЛИ унаследованное
     /// от любой группы, MEMBER которой является member ("враг группы — враг каждого члена", рис. 3.3
-    /// дисс. О'Коннора). Прямое отношение member-&gt;target всегда имеет приоритет над групповым:
-    /// метод возвращает true, как только находит первое совпадение любого из источников.
+    /// дисс. О'Коннора). Прямое отношение member-&gt;target, если оно совпадает с pattern, завершает
+    /// поиск досрочно; иначе проверка продолжается по группам — личное несовпадение не блокирует
+    /// групповое наследование.
     /// </summary>
     public static bool HasInheritedRelationship(DeepGraph graph, INode member, INode target, IRelationship pattern)
     {

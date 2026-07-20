@@ -13,12 +13,14 @@ namespace RelationshipCore.Persistence;
 /// <param name="Edges">Все рёбра всех владельцев в стабильном порядке.</param>
 /// <param name="Npcs">Все NPC в порядке возрастания EntityId.</param>
 /// <param name="Actions">Все действия словаря в порядке возрастания ActionId.</param>
+/// <param name="Rumors">Все принятые слухи по узлам-хранителям в стабильном порядке (с версии 2).</param>
 public sealed record SimulationSnapshot(
     [property: JsonPropertyName("version")] int Version,
     [property: JsonPropertyName("nodeIds")] IReadOnlyList<int> NodeIds,
     [property: JsonPropertyName("edges")] IReadOnlyList<EdgeSnapshot> Edges,
     [property: JsonPropertyName("npcs")] IReadOnlyList<NpcSnapshot> Npcs,
-    [property: JsonPropertyName("actions")] IReadOnlyList<ActionSnapshot> Actions);
+    [property: JsonPropertyName("actions")] IReadOnlyList<ActionSnapshot> Actions,
+    [property: JsonPropertyName("rumors")] IReadOnlyList<RumorSnapshot> Rumors);
 
 /// <summary>
 /// Сериализуемое представление одного ребра (прямого или косвенного).
@@ -71,3 +73,22 @@ public sealed record PraiseSnapshot(
 public sealed record ActionSnapshot(
     [property: JsonPropertyName("actionId")] int ActionId,
     [property: JsonPropertyName("effect")] float Effect);
+
+/// <summary>
+/// Сериализуемое представление принятого слуха, хранящегося у узла-хранителя.
+/// </summary>
+/// <param name="OwnerId">EntityId узла, у которого хранится слух.</param>
+/// <param name="FromId">Источник отношения в слухе.</param>
+/// <param name="ToId">Цель отношения в слухе.</param>
+/// <param name="Relationship">Полиморфное отношение (сериализуется через реестр).</param>
+/// <param name="Certainty">Уверенность в слухе ∈ [0,1].</param>
+/// <param name="SourceId">Кто сообщил слух.</param>
+/// <param name="Time">Момент получения слуха.</param>
+public sealed record RumorSnapshot(
+    [property: JsonPropertyName("ownerId")] int OwnerId,
+    [property: JsonPropertyName("fromId")] int FromId,
+    [property: JsonPropertyName("toId")] int ToId,
+    [property: JsonPropertyName("relationship")] IRelationship Relationship,
+    [property: JsonPropertyName("certainty")] float Certainty,
+    [property: JsonPropertyName("sourceId")] int SourceId,
+    [property: JsonPropertyName("time")] float Time);

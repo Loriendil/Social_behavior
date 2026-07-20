@@ -28,6 +28,7 @@ public static class SnapshotJson
             WriteIndented = true,
         };
         options.Converters.Add(new EdgeSnapshotJsonConverter(registry));
+        options.Converters.Add(new RelationshipJsonConverter(registry));
 
         return JsonSerializer.Serialize(snapshot, options);
     }
@@ -61,6 +62,7 @@ public static class SnapshotJson
 
         var options = new JsonSerializerOptions();
         options.Converters.Add(new EdgeSnapshotJsonConverter(registry));
+        options.Converters.Add(new RelationshipJsonConverter(registry));
 
         var snapshot = JsonSerializer.Deserialize<SimulationSnapshot>(json, options);
         if (snapshot is null)

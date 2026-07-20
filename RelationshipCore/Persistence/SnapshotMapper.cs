@@ -1,6 +1,7 @@
 using RelationshipCore.Dynamics;
 using RelationshipCore.Edges;
 using RelationshipCore.Graphs;
+using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
 using RelationshipCore.Simulation;
 
@@ -13,7 +14,7 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>Текущая версия формата снапшота.</summary>
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -50,7 +51,17 @@ public static class SnapshotMapper
             .OrderBy(a => a.ActionId)
             .ToList();
 
-        return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions);
+        var rumors = engine.AllRumors
+            .SelectMany(kv => kv.Value.Select(item => ToRumorSnapshot(kv.Key, item)))
+            .OrderBy(r => r.OwnerId)
+            .ThenBy(r => r.FromId)
+            .ThenBy(r => r.ToId)
+            .ThenBy(r => r.Time)
+            .ThenBy(r => r.SourceId)
+            .ThenBy(r => r.Certainty)
+            .ToList();
+
+        return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions, rumors);
     }
 
     /// <summary>
@@ -133,8 +144,35 @@ public static class SnapshotMapper
             }
         }
 
+        if (snapshot.Version >= 2 && snapshot.Rumors is not null)
+        {
+            var rumors = snapshot.Rumors
+                .GroupBy(r => r.OwnerId)
+                .ToDictionary(g => g.Key, g => g.Select(ToKnowledgeItem).ToList());
+            engine.RestoreRumors(rumors);
+        }
+
         return new SnapshotRestored(graph, actions, engine);
     }
+
+    private static RumorSnapshot ToRumorSnapshot(int ownerId, KnowledgeItem item) =>
+        new RumorSnapshot(
+            ownerId,
+            item.FromId,
+            item.ToId,
+            item.Relationship,
+            item.Certainty,
+            item.SourceId,
+            item.Time);
+
+    private static KnowledgeItem ToKnowledgeItem(RumorSnapshot snapshot) =>
+        new KnowledgeItem(
+            snapshot.FromId,
+            snapshot.ToId,
+            snapshot.Relationship,
+            snapshot.Certainty,
+            snapshot.SourceId,
+            snapshot.Time);
 
     private static EdgeSnapshot ToEdgeSnapshot(int ownerId, IEdge edge)
     {
