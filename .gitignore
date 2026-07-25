@@ -22,6 +22,7 @@ docs/ARCHITECTURE_BRIEFING.md
 Задание_*.md
 
 ## Локальные служебные файлы — не публикуются в репозитории.
+AGENTS.md
 CLAUDE.md
 TASK_fixes_round1.md
 TASK_fixes_round2.md
