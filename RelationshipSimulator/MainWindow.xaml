@@ -7,7 +7,7 @@
         xmlns:oxy="http://oxyplot.org/wpf"
         mc:Ignorable="d"
         PreviewMouseDown="Window_PreviewMouseDown"
-        Title="RelationshipSimulator" Height="600" Width="1000">
+        Title="RelationshipSimulator" Height="700" Width="1200">
     <Window.Resources>
         <!-- Задача 3: подсветка ячейки при невалидном вводе (Validation.HasError выставляется
              ValidationRule ДО того, как значение попадёт в модель — см. RangeValidationRule). -->
@@ -16,183 +16,281 @@
                 <Trigger Property="Validation.HasError" Value="True">
                     <Setter Property="Background" Value="#FFE08080" />
                     <Setter Property="ToolTip"
-                            Value="{Binding RelativeSource={RelativeSource Self}, Path=(Validation.Errors)[0].ErrorContent}" />
+                            Value= "Некорректное значение. Используйте точку или запятую как разделитель." />
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <local:FloatConverter x:Key="FloatConverter" />
     </Window.Resources>
-    <TabControl x:Name="MainTabControl" Margin="8" SelectionChanged="MainTabControl_SelectionChanged">
-        <TabItem Header="Персонажи">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
-                    <Button Content="Добавить персонажа" Padding="8,4" Click="AddNpc_Click" />
-                </StackPanel>
-                <DataGrid x:Name="NpcGrid" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
-                          ItemsSource="{Binding Npcs}" CanUserAddRows="False">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="EntityId" Binding="{Binding EntityId}" IsReadOnly="True" Width="80" />
-                        <DataGridTextColumn Header="Extraversion [-1..1]" Width="160" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
-                            <DataGridTextColumn.Binding>
-                                <Binding Path="Extraversion" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
-                                    <Binding.ValidationRules>
-                                        <local:RangeValidationRule Min="-1" Max="1" ValidationStep="ConvertedProposedValue" />
-                                    </Binding.ValidationRules>
-                                </Binding>
-                            </DataGridTextColumn.Binding>
-                        </DataGridTextColumn>
-                        <DataGridTextColumn Header="Neuroticism [-1..1]" Width="160" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
-                            <DataGridTextColumn.Binding>
-                                <Binding Path="Neuroticism" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
-                                    <Binding.ValidationRules>
-                                        <local:RangeValidationRule Min="-1" Max="1" ValidationStep="ConvertedProposedValue" />
-                                    </Binding.ValidationRules>
-                                </Binding>
-                            </DataGridTextColumn.Binding>
-                        </DataGridTextColumn>
-                    </DataGrid.Columns>
-                </DataGrid>
-                <TextBlock DockPanel.Dock="Bottom" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
-                           Text="Attitude (в т.ч. «к себе» — строка с одинаковыми Владельцем и Целью) задаётся на вкладке «Субъективные оценки»." />
-            </DockPanel>
-        </TabItem>
-        <TabItem Header="Словарь действий">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
-                    <Button Content="Добавить действие" Padding="8,4" Click="AddAction_Click" />
-                </StackPanel>
-                <DataGrid x:Name="ActionGrid" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
-                          ItemsSource="{Binding Actions}" CanUserAddRows="False">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="ActionId" Binding="{Binding ActionId}" IsReadOnly="True" Width="80" />
-                        <DataGridTextColumn Header="Эффект [-1..1]" Width="160" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
-                            <DataGridTextColumn.Binding>
-                                <Binding Path="Effect" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
-                                    <Binding.ValidationRules>
-                                        <local:RangeValidationRule Min="-1" Max="1" ValidationStep="ConvertedProposedValue" />
-                                    </Binding.ValidationRules>
-                                </Binding>
-                            </DataGridTextColumn.Binding>
-                        </DataGridTextColumn>
-                    </DataGrid.Columns>
-                </DataGrid>
-            </DockPanel>
-        </TabItem>
-        <TabItem Header="Субъективные оценки">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-                <TextBlock Grid.Row="0" Text="Attitudes (задача 1): отношение владельца к произвольной сущности (EntityId)" Margin="8,8,8,0" FontWeight="Bold" />
-                <DataGrid x:Name="AttitudeGrid" Grid.Row="1" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
-                          ItemsSource="{Binding Attitudes}" CanUserAddRows="False" CellEditEnding="CrossFieldGrid_CellEditEnding">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="Владелец (OwnerId)" Binding="{Binding OwnerId}" Width="140" />
-                        <DataGridTextColumn Header="Цель (TargetEntityId)" Binding="{Binding TargetEntityId}" Width="150" />
-                        <DataGridTextColumn Header="Attitude [-1..1]" Width="150" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
-                            <DataGridTextColumn.Binding>
-                                <Binding Path="Attitude" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
-                                    <Binding.ValidationRules>
-                                        <local:RangeValidationRule Min="-1" Max="1" ValidationStep="ConvertedProposedValue" />
-                                    </Binding.ValidationRules>
-                                </Binding>
-                            </DataGridTextColumn.Binding>
-                        </DataGridTextColumn>
-                    </DataGrid.Columns>
-                </DataGrid>
-                <StackPanel Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Right" Orientation="Horizontal" Margin="8">
-                    <Button Content="Добавить attitude" Padding="8,4" Click="AddAttitude_Click" />
-                </StackPanel>
+        <Menu Grid.Row="0">
+            <MenuItem Header="Файл">
+                <MenuItem Header="Сохранить симуляцию..." Click="SaveSimulation_Click" />
+                <MenuItem Header="Загрузить симуляцию..." Click="LoadSimulation_Click" />
+                <Separator />
+                <MenuItem Header="Выход" Click="Exit_Click" />
+            </MenuItem>
+        </Menu>
 
-                <TextBlock Grid.Row="2" Text="Praise (задача 2): оценка владельцем похвальности действия (ActionId)" Margin="8,16,8,0" FontWeight="Bold" />
-                <DataGrid x:Name="PraiseGrid" Grid.Row="3" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
-                          ItemsSource="{Binding Praises}" CanUserAddRows="False" CellEditEnding="CrossFieldGrid_CellEditEnding">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="Владелец (OwnerId)" Binding="{Binding OwnerId}" Width="140" />
-                        <DataGridTextColumn Header="Действие (ActionId)" Binding="{Binding ActionId}" Width="140" />
-                        <DataGridTextColumn Header="Praise [-1..1]" Width="150" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
-                            <DataGridTextColumn.Binding>
-                                <Binding Path="Praise" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
-                                    <Binding.ValidationRules>
-                                        <local:RangeValidationRule Min="-1" Max="1" ValidationStep="ConvertedProposedValue" />
-                                    </Binding.ValidationRules>
-                                </Binding>
-                            </DataGridTextColumn.Binding>
-                        </DataGridTextColumn>
-                    </DataGrid.Columns>
-                </DataGrid>
-                <StackPanel Grid.Row="3" VerticalAlignment="Bottom" HorizontalAlignment="Right" Orientation="Horizontal" Margin="8">
-                    <Button Content="Добавить praise" Padding="8,4" Click="AddPraise_Click" />
-                </StackPanel>
-            </Grid>
-        </TabItem>
-        <TabItem Header="Сценарий">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="2*" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="3*" />
-                </Grid.RowDefinitions>
+        <TabControl x:Name="MainTabControl" Grid.Row="1" Margin="8" SelectionChanged="MainTabControl_SelectionChanged">
+            <TabItem Header="Персонажи">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+                        <Button Content="Добавить персонажа" Padding="8,4" Click="AddNpc_Click" />
+                        <Button Content="Удалить выделенного персонажа" Padding="8,4" Margin="8,0,0,0" Click="DeleteNpc_Click" />
+                    </StackPanel>
+                    <TextBlock DockPanel.Dock="Bottom" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
+                               Text="Extraversion — экстраверсия [-1..1]: склонность к положительным эмоциям. Neuroticism — нейротизм [-1..1]: склонность к отрицательным эмоциям. Attitude (в т.ч. «к себе» — строка с одинаковыми Владельцем и Целью) задаётся на вкладке «Субъективные оценки»." />
+                    <DataGrid x:Name="NpcGrid" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
+                              ItemsSource="{Binding Npcs}" CanUserAddRows="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="EntityId" Binding="{Binding EntityId}" IsReadOnly="True" Width="80"  />
+                            <DataGridTextColumn Header="Extraversion [-1..1]" Width="160" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Extraversion" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="-1" Max="1" />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Neuroticism [-1..1]" Width="160" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Neuroticism" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="-1" Max="1" />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Словарь действий">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+                        <Button Content="Добавить действие" Padding="8,4" Click="AddAction_Click" />
+                        <Button Content="Удалить выделенное действие" Padding="8,4" Margin="8,0,0,0" Click="DeleteAction_Click" />
+                    </StackPanel>
+                    <TextBlock DockPanel.Dock="Bottom" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
+                               Text="Эффект — объективное влияние действия [-1..1]: от -1 (вред) до +1 (польза)." />
+                    <DataGrid x:Name="ActionGrid" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
+                              ItemsSource="{Binding Actions}" CanUserAddRows="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="ActionId" Binding="{Binding ActionId}" IsReadOnly="True" Width="80" />
+                            <DataGridTextColumn Header="Эффект [-1..1]" Width="160" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Effect" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="-1" Max="1"  />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Субъективные оценки">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="8">
-                    <Button Content="Добавить событие" Padding="8,4" Click="AddEvent_Click" />
-                    <Button Content="Запустить сценарий" Padding="8,4" Margin="8,0,0,0" Click="RunScenario_Click" />
-                </StackPanel>
+                    <TextBlock Grid.Row="0" Text="Attitudes (задача 1): отношение владельца к произвольной сущности (EntityId)" Margin="8,8,8,0" FontWeight="Bold" />
+                    <DataGrid x:Name="AttitudeGrid" Grid.Row="1" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
+                              ItemsSource="{Binding Attitudes}" CanUserAddRows="False" CellEditEnding="CrossFieldGrid_CellEditEnding">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Владелец (OwnerId)" Binding="{Binding OwnerId}" Width="140" />
+                            <DataGridTextColumn Header="Цель (TargetEntityId)" Binding="{Binding TargetEntityId}" Width="150" />
+                            <DataGridTextColumn Header="Attitude [-1..1]" Width="150" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Attitude" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="-1" Max="1"  />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Right" Orientation="Horizontal" Margin="8">
+                        <Button Content="Добавить attitude" Padding="8,4" Click="AddAttitude_Click" />
+                        <Button Content="Удалить выделенную строку" Padding="8,4" Margin="8,0,0,0" Click="DeleteAttitude_Click" />
+                    </StackPanel>
 
-                <DataGrid x:Name="EventGrid" Grid.Row="1" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
-                          ItemsSource="{Binding Events}" CanUserAddRows="False">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="Кто воспринимает (perceiverId)" Binding="{Binding PerceiverId}" Width="180" />
-                        <DataGridTextColumn Header="Агент (agentId)" Binding="{Binding AgentId}" Width="120" />
-                        <DataGridTextColumn Header="Действие (actionId)" Binding="{Binding ActionId}" Width="130" />
-                        <DataGridTextColumn Header="Объект (patientId)" Binding="{Binding PatientId}" Width="120" />
-                        <DataGridTextColumn Header="dc [0..1]" Width="90" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
-                            <DataGridTextColumn.Binding>
-                                <Binding Path="Dc" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
-                                    <Binding.ValidationRules>
-                                        <local:RangeValidationRule Min="0" Max="1" ValidationStep="ConvertedProposedValue" />
-                                    </Binding.ValidationRules>
-                                </Binding>
-                            </DataGridTextColumn.Binding>
-                        </DataGridTextColumn>
-                        <DataGridTextColumn Header="Время [&gt;=0]" Width="90" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
-                            <DataGridTextColumn.Binding>
-                                <Binding Path="Time" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
-                                    <Binding.ValidationRules>
-                                        <local:RangeValidationRule Min="0" ValidationStep="ConvertedProposedValue" />
-                                    </Binding.ValidationRules>
-                                </Binding>
-                            </DataGridTextColumn.Binding>
-                        </DataGridTextColumn>
-                    </DataGrid.Columns>
-                </DataGrid>
+                    <TextBlock Grid.Row="2" Text="Praise (задача 2): оценка владельцем похвальности действия (ActionId)" Margin="8,16,8,0" FontWeight="Bold" />
+                    <DataGrid x:Name="PraiseGrid" Grid.Row="4" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
+                              ItemsSource="{Binding Praises}" CanUserAddRows="False" CellEditEnding="CrossFieldGrid_CellEditEnding">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Владелец (OwnerId)" Binding="{Binding OwnerId}" Width="140" />
+                            <DataGridTextColumn Header="Действие (ActionId)" Binding="{Binding ActionId}" Width="140" />
+                            <DataGridTextColumn Header="Praise [-1..1]" Width="150" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Praise" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="-1" Max="1"  />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel Grid.Row="4" VerticalAlignment="Bottom" HorizontalAlignment="Right" Orientation="Horizontal" Margin="8">
+                        <Button Content="Добавить praise" Padding="8,4" Click="AddPraise_Click" />
+                        <Button Content="Удалить выделенную строку" Padding="8,4" Margin="8,0,0,0" Click="DeletePraise_Click" />
+                    </StackPanel>
 
-                <TextBlock Grid.Row="2" Text="Результат (эмоции и отношения после прогона):" Margin="8,8,8,0" FontWeight="Bold" />
-                <TextBox x:Name="ResultsText" Grid.Row="3" Margin="8" IsReadOnly="True" TextWrapping="Wrap"
-                         VerticalScrollBarVisibility="Auto" FontFamily="Consolas" />
-            </Grid>
-        </TabItem>
-        <TabItem Header="Графики эмоций">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
-                    <TextBlock Text="Персонаж:" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <ComboBox x:Name="ChartNpcSelector" Width="120" ItemsSource="{Binding Npcs}"
-                              DisplayMemberPath="EntityId" SelectionChanged="ChartNpcSelector_SelectionChanged" />
-                </StackPanel>
-                <oxy:PlotView x:Name="EmotionPlot" Margin="8" />
-            </DockPanel>
-        </TabItem>
-        <TabItem Header="Граф отношений">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
-                    <Button Content="Обновить визуализацию" Padding="8,4" Click="RefreshGraph_Click" />
-                </StackPanel>
-                <Grid x:Name="GraphHost" Margin="8" />
-            </DockPanel>
-        </TabItem>
-    </TabControl>
+                    <TextBlock Grid.Row="5" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
+                               Text="Attitude — отношение к сущности [-1..1]: -1 (ненависть) до +1 (любовь). Praise — оценка действия [-1..1]: -1 (постыдно) до +1 (похвально)." />
+                </Grid>
+            </TabItem>
+            <TabItem Header="Сценарий">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="2*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="3*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="8">
+                        <Button Content="Добавить событие" Padding="8,4" Click="AddEvent_Click" />
+                        <Button Content="Удалить выделенную строку" Padding="8,4" Margin="8,0,0,0" Click="DeleteEvent_Click" />
+                        <Button Content="Запустить сценарий" Padding="8,4" Margin="8,0,0,0" Click="RunScenario_Click" />
+                    </StackPanel>
+
+                    <DataGrid x:Name="EventGrid" Grid.Row="1" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
+                              ItemsSource="{Binding Events}" CanUserAddRows="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Кто воспринимает (perceiverId)" Binding="{Binding PerceiverId}" Width="180" />
+                            <DataGridTextColumn Header="Агент (agentId)" Binding="{Binding AgentId}" Width="120" />
+                            <DataGridTextColumn Header="Действие (actionId)" Binding="{Binding ActionId}" Width="130" />
+                            <DataGridTextColumn Header="Объект (patientId)" Binding="{Binding PatientId}" Width="120" />
+                            <DataGridTextColumn Header="dc [0..1]" Width="90" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Dc" StringFormat="F2" Converter="{StaticResource FloatConverter}" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="0" Max="1"  />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Время [&gt;=0]" Width="90" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Time" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="0"  />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <TextBlock Grid.Row="2" Text="Результат (эмоции и отношения после прогона):" Margin="8,8,8,0" FontWeight="Bold" />
+                    <TextBox x:Name="ResultsText" Grid.Row="3" Margin="8" IsReadOnly="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto" FontFamily="Consolas" />
+                    <TextBlock Grid.Row="4" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
+                               Text="dc — достоверность события [0..1]: 1 (очевидец), 0..1 (ожидание), 0 (не произошло). Время — момент времени события (для затухания эмоций)." />
+                </Grid>
+            </TabItem>
+            <TabItem Header="Слухи">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="2*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="8">
+                        <Button Content="Добавить слух" Padding="8,4" Click="AddRumor_Click" />
+                        <Button Content="Передать слух" Padding="8,4" Margin="8,0,0,0" Click="RelayRumor_Click" />
+                        <Button Content="Удалить выделенную строку" Padding="8,4" Margin="8,0,0,0" Click="DeleteRumor_Click" />
+                    </StackPanel>
+
+                    <DataGrid x:Name="RumorGrid" Grid.Row="1" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
+                              ItemsSource="{Binding Rumors}" CanUserAddRows="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Источник (SourceId)" Binding="{Binding SourceId}" Width="120" />
+                            <DataGridTextColumn Header="Получатель (ListenerId)" Binding="{Binding ListenerId}" Width="140" />
+                            <DataGridTextColumn Header="Знание (Knowledge)" Binding="{Binding Knowledge}" Width="*" />
+                            <DataGridTextColumn Header="Уверенность [0..1]" Width="120" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Certainty" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="0" Max="1" />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Время [&gt;=0]" Width="100" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Time" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="0" />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <DockPanel Grid.Row="2" Margin="8,8,8,0">
+                        <TextBlock DockPanel.Dock="Left" Text="Слухи, принятые выбранным NPC:" FontWeight="Bold" VerticalAlignment="Center" />
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                            <TextBlock Text="NPC:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <ComboBox x:Name="RumorNpcSelector" Width="120" ItemsSource="{Binding Npcs}"
+                                      DisplayMemberPath="EntityId" SelectionChanged="RumorNpcSelector_SelectionChanged" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <DataGrid x:Name="StoredRumorGrid" Grid.Row="3" Margin="8" AutoGenerateColumns="False" IsReadOnly="True"
+                              ItemsSource="{Binding StoredRumors}" CanUserAddRows="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="От кого (SourceId)" Binding="{Binding SourceId}" Width="120" />
+                            <DataGridTextColumn Header="Уверенность" Binding="{Binding Certainty, StringFormat=F2}" Width="100" />
+                            <DataGridTextColumn Header="Время" Binding="{Binding Time, StringFormat=F2}" Width="80" />
+                            <DataGridTextColumn Header="Знание" Binding="{Binding Knowledge}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <TextBlock Grid.Row="4" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
+                               Text="Источник — кто передаёт слух. Получатель — кто принимает. Знание — JSON: {&quot;fromId&quot;: N, &quot;toId&quot;: M, &quot;relationship&quot;: {...}}. Certainty — уверенность в знании (0..1), деградирует при передаче." />
+                </Grid>
+            </TabItem>
+            <TabItem Header="Графики эмоций">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+                        <TextBlock Text="Персонаж:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <ComboBox x:Name="ChartNpcSelector" Width="120" ItemsSource="{Binding Npcs}"
+                                  DisplayMemberPath="EntityId" SelectionChanged="ChartNpcSelector_SelectionChanged" />
+                    </StackPanel>
+                    <oxy:PlotView x:Name="EmotionPlot" Margin="8" />
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Граф отношений">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+                        <Button Content="Обновить визуализацию" Padding="8,4" Click="RefreshGraph_Click" />
+                    </StackPanel>
+                    <Grid x:Name="GraphHost" Margin="8" />
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </Grid>
 </Window>

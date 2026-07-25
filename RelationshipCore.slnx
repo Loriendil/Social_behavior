@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="RelationshipCore/RelationshipCore.csproj" />
   <Project Path="RelationshipCore.Tests/RelationshipCore.Tests.csproj" />
+  <Project Path="RelationshipSimulator.Tests/RelationshipSimulator.Tests.csproj" />
   <Project Path="RelationshipSimulator/RelationshipSimulator.csproj" />
 </Solution>
