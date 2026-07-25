@@ -21,6 +21,11 @@ docs/ARCHITECTURE_BRIEFING.md
 ## Внутренние задания/брифы — не публикуются в репозитории.
 Задание_*.md
 
+## Локальные служебные файлы — не публикуются в репозитории.
+CLAUDE.md
+TASK_fixes_round1.md
+TASK_fixes_round2.md
+
 ## Локальные служебные скрипты и сценарии — не часть проекта.
 RelationshipCore/script.py
 Сценарии/
