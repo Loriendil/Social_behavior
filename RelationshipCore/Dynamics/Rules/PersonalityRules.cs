@@ -22,24 +22,30 @@ public static class PersonalityRules
 
     public static EmotionVector Modulate(Personality personality, EmotionVector stimulus)
     {
-        var result = stimulus;
+        var values = new float[EmotionVector.Count];
 
+        foreach (var kind in Enum.GetValues<EmotionKind>())
+        {
+            values[(int)kind] = stimulus[kind];
+        }
+
+        float extraversionFactor = 1f + (0.5f * personality.Extraversion);
         foreach (var kind in ExtraversionScaled)
         {
-            result = ScaleBy(result, kind, personality.Extraversion);
+            values[(int)kind] *= extraversionFactor;
         }
 
+        float neuroticismFactor = 1f + (0.5f * personality.Neuroticism);
         foreach (var kind in NeuroticismScaled)
         {
-            result = ScaleBy(result, kind, personality.Neuroticism);
+            values[(int)kind] *= neuroticismFactor;
         }
 
-        return result;
-    }
+        foreach (var kind in Enum.GetValues<EmotionKind>())
+        {
+            values[(int)kind] = Math.Clamp(values[(int)kind], 0f, 1f);
+        }
 
-    private static EmotionVector ScaleBy(EmotionVector vector, EmotionKind kind, float trait)
-    {
-        float factor = 1f + (0.5f * trait);
-        return vector.With(kind, vector[kind] * factor);
+        return EmotionVector.FromBuffer(values);
     }
 }

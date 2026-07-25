@@ -8,19 +8,17 @@ public static class DecayRules
     /// <summary>В статье decayRate = 0.1 для всех десяти эмоций.</summary>
     public const float DefaultDecayRate = 0.1f;
 
-    private static readonly EmotionKind[] AllKinds = (EmotionKind[])Enum.GetValues(typeof(EmotionKind));
-
     public static EmotionVector Decay(EmotionVector emotions, float deltaTime, float decayRate = DefaultDecayRate)
     {
         float factor = MathF.Exp(-decayRate * deltaTime);
-        var result = emotions;
+        var values = new float[EmotionVector.Count];
 
-        foreach (var kind in AllKinds)
+        foreach (var kind in Enum.GetValues<EmotionKind>())
         {
-            result = result.With(kind, emotions[kind] * factor);
+            values[(int)kind] = Math.Clamp(emotions[kind] * factor, 0f, 1f);
         }
 
-        return result;
+        return EmotionVector.FromBuffer(values);
     }
 
     /// <summary>
@@ -29,13 +27,13 @@ public static class DecayRules
     /// </summary>
     public static EmotionVector Merge(EmotionVector decayedOld, EmotionVector trigger)
     {
-        var result = decayedOld;
+        var values = new float[EmotionVector.Count];
 
-        foreach (var kind in AllKinds)
+        foreach (var kind in Enum.GetValues<EmotionKind>())
         {
-            result = result.With(kind, MathF.Max(decayedOld[kind], trigger[kind]));
+            values[(int)kind] = MathF.Max(decayedOld[kind], trigger[kind]);
         }
 
-        return result;
+        return EmotionVector.FromBuffer(values);
     }
 }

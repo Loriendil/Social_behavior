@@ -25,8 +25,8 @@ public sealed class Appraisal
         _praises[action.Value] = Math.Clamp(value, -1f, 1f);
 
     /// <summary>Копия словаря attitude (targetEntityId → value) только для чтения — для сериализации снапшота.</summary>
-    public IReadOnlyDictionary<int, float> Attitudes => new Dictionary<int, float>(_attitudes);
+    public IReadOnlyDictionary<int, float> ToAttitudesSnapshot() => new Dictionary<int, float>(_attitudes);
 
     /// <summary>Копия словаря praise (actionId → value) только для чтения — для сериализации снапшота.</summary>
-    public IReadOnlyDictionary<int, float> Praises => new Dictionary<int, float>(_praises);
+    public IReadOnlyDictionary<int, float> ToPraisesSnapshot() => new Dictionary<int, float>(_praises);
 }

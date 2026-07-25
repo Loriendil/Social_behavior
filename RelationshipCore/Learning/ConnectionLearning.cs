@@ -20,12 +20,21 @@ namespace RelationshipCore.Learning;
 public static class ConnectionLearning
 {
     /// <summary>
+    /// Максимум <see cref="RelationshipWeights.SocialRelation"/> = |Liking|+|Dominance|+Familiarity+Solidarity = 4.
+    /// Используется для нормировки доверия: отношение максимальной силы даёт trust = 1.
+    /// </summary>
+    public const float MaxSocialRelationWeight = 4.0f;
+    /// <summary>
     /// Оценивает присланное ребро received с точки зрения learner. Если у learner ещё нет
     /// знания о паре (received.From, received.To), либо есть, но с меньшим весом, чем у
     /// received, — записывает received в граф от имени learner (прямое ребро, если learner —
     /// сам received.From, иначе косвенное — предположение о чужих отношениях) и возвращает true.
     /// Иначе оставляет существующее знание нетронутым и возвращает false.
     /// </summary>
+    /// <param name="weight">
+    /// Функция должна быть нормирована так, чтобы отношение максимальной силы давало значение
+    /// <see cref="MaxSocialRelationWeight"/>; при превышении trust клампится к 1.
+    /// </param>
     public static bool Learn(DeepGraph graph, INode learner, IEdge received, Func<IRelationship, float> weight)
     {
         var existing = graph.GetNodeEdge(learner, received.From, received.To, received.Relationship.GetType());
@@ -50,6 +59,10 @@ public static class ConnectionLearning
     /// если он превышает вес существующего знания — слух принимается и записывается ребром
     /// в граф от имени learner (прямое, если learner == from, иначе косвенное).
     /// </summary>
+    /// <param name="weight">
+    /// Функция должна быть нормирована так, чтобы отношение максимальной силы давало значение
+    /// <see cref="MaxSocialRelationWeight"/>; при превышении trust клампится к 1.
+    /// </param>
     public static bool LearnWithTrust(
         DeepGraph graph, INode learner, KnowledgeItem item,
         Func<IRelationship, float> weight, RumorParameters parameters)
@@ -80,7 +93,7 @@ public static class ConnectionLearning
     {
         var relationEdge = graph.GetEdge<SocialRelation>(learner, source);
         float relationWeight = relationEdge is not null ? weight(relationEdge.Relationship) : 0f;
-        float rawTrust = relationWeight / 4.0f;
-        return Math.Max(rawTrust, trustFloor);
+        float rawTrust = relationWeight / MaxSocialRelationWeight;
+        return Math.Clamp(rawTrust, trustFloor, 1f);
     }
 }

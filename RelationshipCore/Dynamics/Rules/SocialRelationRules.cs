@@ -43,19 +43,20 @@ public static class SocialRelationRules
     /// </summary>
     public static SocialRelationDelta FromEmotionalCoincidence(EmotionVector ownEmotion, EmotionVector otherEmotion)
     {
-        float solidarityDelta = 0f;
+        float congruenceDelta = 0f;
 
         foreach (var kind in EmotionValence.CoincidenceKinds)
         {
-            solidarityDelta += MathF.Min(ownEmotion[kind], otherEmotion[kind]);
+            congruenceDelta += MathF.Min(ownEmotion[kind], otherEmotion[kind]);
         }
 
         foreach (var (own, other) in EmotionValence.IncongruentPairs)
         {
-            solidarityDelta -= MathF.Min(ownEmotion[own], otherEmotion[other]);
+            congruenceDelta -= MathF.Min(ownEmotion[own], otherEmotion[other]);
         }
 
-        return new SocialRelationDelta(liking: solidarityDelta, solidarity: solidarityDelta);
+        // Переменная используется и для liking, и для solidarity: осознанный побочный эффект из статьи Ochs (IV-B).
+        return new SocialRelationDelta(liking: congruenceDelta, solidarity: congruenceDelta);
     }
 
     /// <summary>

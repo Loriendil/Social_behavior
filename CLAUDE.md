@@ -341,3 +341,22 @@ RelationshipCore.Simulation               — оркестратор (Этап 3
 **Детерминизм:** узлы, рёбра, NPC и действия сериализуются в стабильном порядке; повторная сериализация одного и того же состояния даёт байт-в-байт тот же JSON. Вещественные значения сохраняются с round-trip точностью.
 
 **Тесты:** 11 новых тестов в `RelationshipCore.Tests/Persistence/SnapshotTests.cs` покрывают round-trip со стабильным JSON, поведенческую эквивалентность (допрос грабителя с остановкой посередине), косвенные рёбра, WideEdge, HistoryEdge, группы/MEMBER, пользовательский тип Relationship, неизвестный дискриминатор, неподдерживаемую версию, точность float и пустое состояние. Итого 140 тестов в решении, все проходят (`dotnet test`).
+
+## Этап 8: фиксы по внешнему ревью RelationshipCore (типизированный поиск, обратный индекс, аллокации)
+
+Реализованы принятые пункты внешнего код-ревью `RelationshipCore` (файл `Sonnet_5_CodeAnalysis_RelationshipCore.txt`). Затронуты только `RelationshipCore` и `RelationshipCore.Tests`; `RelationshipSimulator` не изменён.
+
+1. **Типизированный поиск в `GroupRelations.HasInheritedRelationship`** (ревью, п. 2): метод перебирает ВСЕ рёбра пары через `DeepGraph.GetEdges(owner, from, to)` вместо нетипизированного `GetEdge`, который возвращал только первое найденное. Исправляет молчаливый пропуск совпадения при WideEdge (например, `MemberRelationship` добавлен раньше `SocialRelation` на той же паре). Логика «личное и групповое сосуществуют» и порядок проверки сохранены.
+2. **Обратный индекс по цели ребра в `DeepGraph`** (ревью, п. 3): добавлен `Dictionary<int, List<IEdge>>` по `edge.To.EntityId`, содержащий только прямые рёбра. Индекс поддерживается синхронно при `AddEdge`, `RemoveEdge`, `ClearEdges`, `RemoveNode` (через override). `WithRelationshipTo` переписана через индекс — O(рёбер на цель) вместо O(всех рёбер). `GroupRelations.MembersOf` и `Broadcast` получают то же поведение быстрее.
+3. **Документирование `Graph.RemoveNode`** (ревью, п. 1 — минимальный вариант): в XML-комментарий добавлено, что входящие рёбра других узлов не удаляются, и вызывающий код обязан удалить их через `WithRelationshipTo` до удаления узла. Каскадное удаление остаётся осознанно отложенным.
+4. **`ConnectionLearning.ComputeTrust`** (ревью, п. 5): магическая константа `4.0f` заменена на именованную `MaxSocialRelationWeight`; итоговый trust клампится в `[trustFloor, 1]`. Документация параметра `weight` в `Learn`/`LearnWithTrust` описывает требуемую нормировку.
+5. **Свойства-копии → методы** (ревью, п. 8): `ActionDictionary.Effects`, `Appraisal.Attitudes`, `Appraisal.Praises` переименованы в `ToEffectsSnapshot()`, `ToAttitudesSnapshot()`, `ToPraisesSnapshot()` — имена сигнализируют O(n)-стоимость. Единственный вызывающий (`SnapshotMapper.Capture`) обновлён.
+6. **Аллокации `EmotionVector.With()`** (ревью, п. 4): добавлена internal фабрика `EmotionVector.FromBuffer(float[])` для построения вектора из локального буфера за одну аллокацию. `DecayRules.Decay`, `DecayRules.Merge`, `PersonalityRules.Modulate` переписаны так, чтобы писать в один локальный буфер и оборачивать его в `EmotionVector` один раз. Публичная иммутабельность сохранена, буфер наружу не публикуется.
+7. **Стиль** (ревью, п. 9): `DecayRules.AllKinds` заменён на `Enum.GetValues<EmotionKind>()` (унификация со `SnapshotMapper`); локальная `solidarityDelta` в `SocialRelationRules.FromEmotionalCoincidence` переименована в `congruenceDelta` с комментарием об осознанном побочном эффекте на liking.
+
+**Тесты:** новые юнит-тесты покрывают WideEdge в `HasInheritedRelationship`, корректность и обновление обратного индекса, документированное поведение `RemoveNode`, clamp trust, численную эквивалентность `Decay`/`Merge`/`Modulate` на реперных наборах. Все существующие тесты продолжают проходить без изменений.
+
+## Бэклог
+
+- Кап/забывание `HistoryEdge` — делать вместе с подключением `HistoryEdge` к оркестратору `SocialDynamicsEngine` (ревью, п. 10).
+- Аллокации `EmotionVector` — решено в Этапе 8.

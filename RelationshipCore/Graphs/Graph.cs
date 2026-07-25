@@ -25,7 +25,14 @@ public class Graph
         }
     }
 
-    public bool RemoveNode(INode node)
+    /// <summary>
+    /// Удаляет узел и все рёбра, хранящиеся у него (owner == node).
+    /// Рёбра других узлов, указывающие на удаляемый (edge.To == этот узел), НЕ удаляются.
+    /// Вызывающий код обязан предварительно удалить входящие рёбра
+    /// (см. <see cref="DeepGraph.WithRelationshipTo"/>) или гарантировать их отсутствие.
+    /// Каскадное удаление — осознанно отложено.
+    /// </summary>
+    public virtual bool RemoveNode(INode node)
     {
         _edges.Remove(node.EntityId);
         return _nodes.Remove(node.EntityId);

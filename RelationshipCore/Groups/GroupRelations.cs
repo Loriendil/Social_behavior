@@ -27,18 +27,24 @@ public static class GroupRelations
     /// </summary>
     public static bool HasInheritedRelationship(DeepGraph graph, INode member, INode target, IRelationship pattern)
     {
-        var direct = graph.GetEdge(member, target);
-        if (direct is not null && direct.Relationship.Matches(pattern))
+        // Перебираем ВСЕ рёбра пары (WideEdge): untyped GetEdge мог вернуть только первое найденное,
+        // что приводит к молчаливому пропуску совпадения, если нужный Relationship — не первый.
+        foreach (var direct in graph.GetEdges(member, member, target))
         {
-            return true;
+            if (direct.Relationship.Matches(pattern))
+            {
+                return true;
+            }
         }
 
         foreach (var group in GroupsOf(graph, member))
         {
-            var groupEdge = graph.GetEdge(group, target);
-            if (groupEdge is not null && groupEdge.Relationship.Matches(pattern))
+            foreach (var groupEdge in graph.GetEdges(group, group, target))
             {
-                return true;
+                if (groupEdge.Relationship.Matches(pattern))
+                {
+                    return true;
+                }
             }
         }
 

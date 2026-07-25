@@ -6,13 +6,27 @@ namespace RelationshipCore.Dynamics;
 /// </summary>
 public readonly struct EmotionVector
 {
-    private const int Count = 10;
+    internal const int Count = 10;
 
     private readonly float[]? _values;
 
     private EmotionVector(float[] values)
     {
         _values = values;
+    }
+
+    /// <summary>
+    /// Создаёт вектор из уже подготовленного буфера длины 10, принимая его во владение.
+    /// Внутренний способ построить вектор за одну аллокацию; буфер не публикуется наружу.
+    /// </summary>
+    internal static EmotionVector FromBuffer(float[] values)
+    {
+        if (values.Length != Count)
+        {
+            throw new ArgumentException($"Ожидался буфер из {Count} эмоций, получено {values.Length}.", nameof(values));
+        }
+
+        return new EmotionVector(values);
     }
 
     public static readonly EmotionVector Zero = default;

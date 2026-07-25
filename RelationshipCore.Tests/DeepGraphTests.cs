@@ -167,4 +167,96 @@ public class DeepGraphTests
         Assert.True(removed);
         Assert.False(graph.HasEdge(alice, bob));
     }
+
+    [Fact]
+    public void WithRelationshipTo_UsesIndex_SameResults()
+    {
+        // Набор прямых и косвенных рёбер, включая owner==to и несколько рёбер на одну цель.
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var carol = new Node(3);
+        var dave = new Node(4);
+
+        // Прямые рёбра к Carol: два от Alice (Friend + SocialRelation), одно от Bob.
+        graph.AddDirectEdge(new Edge(alice, carol, Friend));
+        graph.AddDirectEdge(new Edge(alice, carol, new SocialRelation(liking: 0.5f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+        graph.AddDirectEdge(new Edge(bob, carol, Enemy));
+
+        // Прямое ребро к себе (owner == to).
+        graph.AddDirectEdge(new Edge(carol, carol, Friend));
+
+        // Косвенное ребро от Dave про Alice -> Carol — не должно попасть в WithRelationshipTo.
+        graph.AddEdge(dave, new Edge(alice, carol, Friend));
+
+        var friendsOfCarol = graph.WithRelationshipTo(carol, Friend);
+        var enemiesOfCarol = graph.WithRelationshipTo(carol, Enemy);
+
+        Assert.Equal(2, friendsOfCarol.Count);
+        Assert.Contains(friendsOfCarol, n => n.EntityId == alice.EntityId);
+        Assert.Contains(friendsOfCarol, n => n.EntityId == carol.EntityId);
+        Assert.Single(enemiesOfCarol);
+        Assert.Equal(bob.EntityId, enemiesOfCarol[0].EntityId);
+    }
+
+    [Fact]
+    public void WithRelationshipTo_AfterRemoveEdge_Updated()
+    {
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var edge = new Edge(alice, bob, Friend);
+        graph.AddDirectEdge(edge);
+
+        graph.RemoveDirectEdge(edge);
+
+        Assert.Empty(graph.WithRelationshipTo(bob, Friend));
+    }
+
+    [Fact]
+    public void WithRelationshipTo_AfterRemoveNode_Updated()
+    {
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        graph.AddDirectEdge(new Edge(alice, bob, Friend));
+
+        graph.RemoveNode(alice);
+
+        Assert.Empty(graph.WithRelationshipTo(bob, Friend));
+    }
+
+    [Fact]
+    public void WithRelationshipTo_AfterClearEdges_Updated()
+    {
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        graph.AddDirectEdge(new Edge(alice, bob, Friend));
+
+        graph.ClearEdges(alice);
+
+        Assert.Empty(graph.WithRelationshipTo(bob, Friend));
+    }
+
+    [Fact]
+    public void RemoveNode_DanglingEdges_DocumentedBehavior()
+    {
+        // Документированное поведение: RemoveNode удаляет только собственные рёбра узла.
+        // Входящее ребро у другого владельца остаётся, даже если его To указывает на удалённый узел.
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        graph.AddNode(alice);
+        graph.AddNode(bob);
+
+        var edge = new Edge(alice, bob, Friend);
+        graph.AddDirectEdge(edge);
+
+        graph.RemoveNode(bob);
+
+        Assert.Null(graph.GetNode(bob.EntityId));
+        Assert.Single(graph.GetEdges(alice));
+        Assert.Equal(bob.EntityId, graph.GetEdges(alice)[0].To.EntityId);
+    }
 }

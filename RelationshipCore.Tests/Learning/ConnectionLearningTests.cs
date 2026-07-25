@@ -121,4 +121,76 @@ public class ConnectionLearningTests
 
         Assert.Equal(1.1f, weight, precision: 3);
     }
+
+    [Fact]
+    public void ComputeTrust_ClampedToOne()
+    {
+        // Custom weight возвращает 10 для отношения learner->source; без clamp trust был бы 2.5.
+        // Проверяем косвенно: existing (вес 10) сильнее received (вес 5), но без clamp
+        // receivedWeight = 5 * 2.5 = 12.5 > 10 — принялось бы. С clamp trust=1 — отклоняется.
+        var graph = new DeepGraph();
+        var learner = new Node(1);
+        var source = new Node(2);
+        var from = new Node(3);
+        var to = new Node(4);
+        graph.AddNode(learner);
+        graph.AddNode(source);
+        graph.AddNode(from);
+        graph.AddNode(to);
+
+        graph.AddDirectEdge(new Edge(learner, source, new SocialRelation(liking: 1f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+        graph.AddEdge(learner, new Edge(from, to, new SocialRelation(liking: 1f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+
+        var received = new KnowledgeItem(
+            from.EntityId,
+            to.EntityId,
+            new SocialRelation(liking: 0.5f, dominance: 0f, familiarity: 0f, solidarity: 0f),
+            certainty: 1f,
+            source.EntityId,
+            time: 0f);
+
+        bool accepted = ConnectionLearning.LearnWithTrust(
+            graph, learner, received, _ => 10f, new RumorParameters { TrustFloor = 0f });
+
+        Assert.False(accepted);
+    }
+
+    [Fact]
+    public void LearnWithTrust_CustomWeight_DocumentedBehavior()
+    {
+        // Пользовательская весовая функция, нормированная на MaxSocialRelationWeight=4:
+        // отношение максимальной силы (liking=1, dominance=1, familiarity=1, solidarity=1)
+        // даёт вес 4, trust=1. Слабый слух не вытесняет сильное знание.
+        var graph = new DeepGraph();
+        var learner = new Node(1);
+        var source = new Node(2);
+        var from = new Node(3);
+        var to = new Node(4);
+        graph.AddNode(learner);
+        graph.AddNode(source);
+        graph.AddNode(from);
+        graph.AddNode(to);
+
+        graph.AddDirectEdge(new Edge(learner, source, new SocialRelation(liking: 1f, dominance: 1f, familiarity: 1f, solidarity: 1f)));
+        graph.AddEdge(learner, new Edge(from, to, new SocialRelation(liking: 0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+
+        var weakRumor = new KnowledgeItem(
+            from.EntityId,
+            to.EntityId,
+            new SocialRelation(liking: -0.1f, dominance: 0f, familiarity: 0f, solidarity: 0f),
+            certainty: 1f,
+            source.EntityId,
+            time: 0f);
+
+        float CustomWeight(IRelationship r) =>
+            r is SocialRelation sr
+                ? MathF.Abs(sr.Liking) + MathF.Abs(sr.Dominance) + sr.Familiarity + sr.Solidarity
+                : 0f;
+
+        bool accepted = ConnectionLearning.LearnWithTrust(graph, learner, weakRumor, CustomWeight, new RumorParameters { TrustFloor = 0.1f });
+
+        Assert.False(accepted);
+        var current = (SocialRelation)graph.GetNodeEdge(learner, from, to)!.Relationship;
+        Assert.Equal(0.9f, current.Liking);
+    }
 }

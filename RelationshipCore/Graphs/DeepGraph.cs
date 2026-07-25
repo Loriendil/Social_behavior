@@ -17,6 +17,13 @@ namespace RelationshipCore.Graphs;
 /// </summary>
 public class DeepGraph : Graph
 {
+    /// <summary>
+    /// Обратный индекс: для каждой целевой сущности хранит прямые рёбра, которые на неё
+    /// указывают (edge.From == owner). Поддерживается синхронно с основным хранилищем рёбер.
+    /// Используется <see cref="WithRelationshipTo"/> вместо полного обхода графа.
+    /// </summary>
+    private readonly Dictionary<int, List<IEdge>> _edgesByTarget = new();
+
     /// <summary>Есть ли прямое ребро from -&gt; to.</summary>
     public bool HasEdge(INode from, INode to) => GetEdge(from, to) is not null;
 
@@ -42,6 +49,7 @@ public class DeepGraph : Graph
         else
         {
             MutableEdgesOf(owner).Add(edge);
+            AddEdgeToTargetIndex(edge, owner);
         }
     }
 
@@ -107,7 +115,16 @@ public class DeepGraph : Graph
             .Where(e => e.From.EntityId == from.EntityId && e.To.EntityId == to.EntityId)
             .ToList();
 
-    public bool RemoveEdge(INode owner, IEdge edge) => MutableEdgesOf(owner).Remove(edge);
+    public bool RemoveEdge(INode owner, IEdge edge)
+    {
+        bool removed = MutableEdgesOf(owner).Remove(edge);
+        if (removed)
+        {
+            RemoveEdgeFromTargetIndex(edge, owner);
+        }
+
+        return removed;
+    }
 
     public bool RemoveDirectEdge(IEdge edge) => RemoveEdge(edge.From, edge);
 
@@ -118,8 +135,23 @@ public class DeepGraph : Graph
             return false;
         }
 
+        foreach (var edge in GetDirectEdges(node))
+        {
+            RemoveEdgeFromTargetIndex(edge, node);
+        }
+
         MutableEdgesOf(node).Clear();
         return true;
+    }
+
+    public override bool RemoveNode(INode node)
+    {
+        foreach (var edge in GetEdges(node))
+        {
+            RemoveEdgeFromTargetIndex(edge, node);
+        }
+
+        return base.RemoveNode(node);
     }
 
     /// <summary>Узлы, к которым node имеет прямое ребро с отношением, совпадающим (Matches) с заданным.</summary>
@@ -130,12 +162,18 @@ public class DeepGraph : Graph
             .ToList();
 
     /// <summary>Узлы, чьи прямые рёбра указывают на node с отношением, совпадающим (Matches) с заданным.</summary>
-    public IReadOnlyList<INode> WithRelationshipTo(INode node, IRelationship relationship) =>
-        Nodes
-            .SelectMany(GetDirectEdges)
-            .Where(e => e.To.EntityId == node.EntityId && e.Relationship.Matches(relationship))
+    public IReadOnlyList<INode> WithRelationshipTo(INode node, IRelationship relationship)
+    {
+        if (!_edgesByTarget.TryGetValue(node.EntityId, out var edges))
+        {
+            return Array.Empty<INode>();
+        }
+
+        return edges
+            .Where(e => e.Relationship.Matches(relationship))
             .Select(e => e.From)
             .ToList();
+    }
 
     /// <summary>
     /// Ищет ребро owner'а по паре (from,to); если relationshipType задан, дополнительно требует
@@ -154,5 +192,46 @@ public class DeepGraph : Graph
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Добавляет ребро в обратный индекс по цели. В индекс попадают только прямые рёбра
+    /// (edge.From == owner), т.к. <see cref="WithRelationshipTo"/> работает только с прямыми.
+    /// </summary>
+    private void AddEdgeToTargetIndex(IEdge edge, INode owner)
+    {
+        if (edge.From.EntityId != owner.EntityId)
+        {
+            return;
+        }
+
+        if (!_edgesByTarget.TryGetValue(edge.To.EntityId, out var list))
+        {
+            list = new List<IEdge>();
+            _edgesByTarget[edge.To.EntityId] = list;
+        }
+
+        list.Add(edge);
+    }
+
+    /// <summary>
+    /// Удаляет ребро из обратного индекса по цели. См. <see cref="AddEdgeToTargetIndex"/>:
+    /// удаляем только прямые рёбра.
+    /// </summary>
+    private void RemoveEdgeFromTargetIndex(IEdge edge, INode owner)
+    {
+        if (edge.From.EntityId != owner.EntityId)
+        {
+            return;
+        }
+
+        if (_edgesByTarget.TryGetValue(edge.To.EntityId, out var list))
+        {
+            list.Remove(edge);
+            if (list.Count == 0)
+            {
+                _edgesByTarget.Remove(edge.To.EntityId);
+            }
+        }
     }
 }

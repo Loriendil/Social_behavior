@@ -14,5 +14,5 @@ public sealed class ActionDictionary
     public float GetEffect(ActionId action) => _effects.TryGetValue(action.Value, out var effect) ? effect : 0f;
 
     /// <summary>Копия словаря эффектов (actionId → effect) только для чтения — для сериализации снапшота.</summary>
-    public IReadOnlyDictionary<int, float> Effects => new Dictionary<int, float>(_effects);
+    public IReadOnlyDictionary<int, float> ToEffectsSnapshot() => new Dictionary<int, float>(_effects);
 }

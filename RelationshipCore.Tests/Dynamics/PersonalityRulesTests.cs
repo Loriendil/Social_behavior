@@ -70,4 +70,31 @@ public class PersonalityRulesTests
 
         Assert.Equal(1f, modulated[EmotionKind.Joy]);
     }
+
+    [Fact]
+    public void Modulate_ResultUnchanged()
+    {
+        // Реперный набор: extraversion/neuroticism на краях и в середине, эмоции из обоих наборов и независимые.
+        var stimulus = EmotionVector.Single(EmotionKind.Joy, 0.4f)
+            .With(EmotionKind.Distress, 0.4f)
+            .With(EmotionKind.Admiration, 0.5f);
+
+        var maxTraits = new Personality(extraversion: 1f, neuroticism: 1f);
+        var maxModulated = PersonalityRules.Modulate(maxTraits, stimulus);
+        Assert.Equal(0.6f, maxModulated[EmotionKind.Joy]);
+        Assert.Equal(0.6f, maxModulated[EmotionKind.Distress]);
+        Assert.Equal(0.5f, maxModulated[EmotionKind.Admiration]);
+
+        var minTraits = new Personality(extraversion: -1f, neuroticism: -1f);
+        var minModulated = PersonalityRules.Modulate(minTraits, stimulus);
+        Assert.Equal(0.2f, minModulated[EmotionKind.Joy]);
+        Assert.Equal(0.2f, minModulated[EmotionKind.Distress]);
+        Assert.Equal(0.5f, minModulated[EmotionKind.Admiration]);
+
+        var neutral = Personality.Neutral;
+        var neutralModulated = PersonalityRules.Modulate(neutral, stimulus);
+        Assert.Equal(0.4f, neutralModulated[EmotionKind.Joy]);
+        Assert.Equal(0.4f, neutralModulated[EmotionKind.Distress]);
+        Assert.Equal(0.5f, neutralModulated[EmotionKind.Admiration]);
+    }
 }

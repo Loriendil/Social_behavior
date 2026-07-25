@@ -46,7 +46,7 @@ public static class SnapshotMapper
             .OrderBy(n => n.EntityId)
             .ToList();
 
-        var actions = engine.Actions.Effects
+        var actions = engine.Actions.ToEffectsSnapshot()
             .Select(kv => new ActionSnapshot(kv.Key, kv.Value))
             .OrderBy(a => a.ActionId)
             .ToList();
@@ -212,11 +212,11 @@ public static class SnapshotMapper
             state.Personality.Neuroticism,
             emotions,
             state.LastUpdateTime,
-            state.Appraisal.Attitudes
+            state.Appraisal.ToAttitudesSnapshot()
                 .Select(kv => new AttitudeSnapshot(kv.Key, kv.Value))
                 .OrderBy(a => a.TargetEntityId)
                 .ToList(),
-            state.Appraisal.Praises
+            state.Appraisal.ToPraisesSnapshot()
                 .Select(kv => new PraiseSnapshot(kv.Key, kv.Value))
                 .OrderBy(p => p.ActionId)
                 .ToList());

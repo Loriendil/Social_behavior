@@ -30,6 +30,24 @@ public class GroupRelationsTests
     }
 
     [Fact]
+    public void MembersOf_ConsistentWith_WithRelationshipTo()
+    {
+        var graph = new DeepGraph();
+        var group = new Node(1);
+        var m1 = new Node(2);
+        var m2 = new Node(3);
+
+        graph.AddDirectEdge(new Edge(m1, group, MemberRelationship.Instance));
+        graph.AddDirectEdge(new Edge(m2, group, MemberRelationship.Instance));
+
+        var members = GroupRelations.MembersOf(graph, group);
+        var viaIndex = graph.WithRelationshipTo(group, MemberRelationship.Instance);
+
+        Assert.Equal(members.Count, viaIndex.Count);
+        Assert.All(members, m => Assert.Contains(viaIndex, n => n.EntityId == m.EntityId));
+    }
+
+    [Fact]
     public void GroupsOf_ReturnsGroupsMemberBelongsTo()
     {
         var graph = new DeepGraph();
@@ -85,6 +103,45 @@ public class GroupRelationsTests
         graph.AddDirectEdge(new Edge(group, stranger, new SocialRelation(liking: 0.1f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
 
         Assert.False(GroupRelations.HasInheritedRelationship(graph, member, stranger, enemyPattern));
+    }
+
+    [Fact]
+    public void HasInheritedRelationship_WideEdge_FindsNonFirstType()
+    {
+        // WideEdge: на паре member->target первым добавлен MemberRelationship, вторым — SocialRelation.
+        // Pattern по SocialRelation должен находить совпадение, даже если оно не первое в списке рёбер.
+        var graph = new DeepGraph();
+        var member = new Node(1);
+        var target = new Node(2);
+        var pattern = new SocialRelationPattern
+        {
+            Liking = FloatRange.AtLeast(0.5f),
+        };
+
+        graph.AddDirectEdge(new Edge(member, target, MemberRelationship.Instance));
+        graph.AddDirectEdge(new Edge(member, target, new SocialRelation(liking: 0.8f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+
+        Assert.True(GroupRelations.HasInheritedRelationship(graph, member, target, pattern));
+    }
+
+    [Fact]
+    public void HasInheritedRelationship_WideEdge_GroupEdgeSameFix()
+    {
+        // Аналогично: group->target WideEdge, pattern должен найти SocialRelation, даже если он не первый.
+        var graph = new DeepGraph();
+        var group = new Node(1);
+        var member = new Node(2);
+        var target = new Node(3);
+        var pattern = new SocialRelationPattern
+        {
+            Liking = FloatRange.AtLeast(0.5f),
+        };
+
+        graph.AddDirectEdge(new Edge(member, group, MemberRelationship.Instance));
+        graph.AddDirectEdge(new Edge(group, target, MemberRelationship.Instance));
+        graph.AddDirectEdge(new Edge(group, target, new SocialRelation(liking: 0.8f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+
+        Assert.True(GroupRelations.HasInheritedRelationship(graph, member, target, pattern));
     }
 
     [Fact]
