@@ -14,13 +14,15 @@ namespace RelationshipCore.Persistence;
 /// <param name="Npcs">Все NPC в порядке возрастания EntityId.</param>
 /// <param name="Actions">Все действия словаря в порядке возрастания ActionId.</param>
 /// <param name="Rumors">Все принятые слухи по узлам-хранителям в стабильном порядке (с версии 2).</param>
+/// <param name="Events">События сценария в стабильном порядке (с версии 2, опционально).</param>
 public sealed record SimulationSnapshot(
     [property: JsonPropertyName("version")] int Version,
     [property: JsonPropertyName("nodeIds")] IReadOnlyList<int> NodeIds,
     [property: JsonPropertyName("edges")] IReadOnlyList<EdgeSnapshot> Edges,
     [property: JsonPropertyName("npcs")] IReadOnlyList<NpcSnapshot> Npcs,
     [property: JsonPropertyName("actions")] IReadOnlyList<ActionSnapshot> Actions,
-    [property: JsonPropertyName("rumors")] IReadOnlyList<RumorSnapshot> Rumors);
+    [property: JsonPropertyName("rumors")] IReadOnlyList<RumorSnapshot> Rumors,
+    [property: JsonPropertyName("events")] IReadOnlyList<EventSnapshot>? Events = null);
 
 /// <summary>
 /// Сериализуемое представление одного ребра (прямого или косвенного).
@@ -91,4 +93,21 @@ public sealed record RumorSnapshot(
     [property: JsonPropertyName("relationship")] IRelationship Relationship,
     [property: JsonPropertyName("certainty")] float Certainty,
     [property: JsonPropertyName("sourceId")] int SourceId,
+    [property: JsonPropertyName("time")] float Time);
+
+/// <summary>
+/// Сериализуемое представление одного события сценария.
+/// </summary>
+/// <param name="PerceiverId">Кто воспринимает событие.</param>
+/// <param name="AgentId">Агент события (кто совершил действие).</param>
+/// <param name="ActionId">Идентификатор действия.</param>
+/// <param name="PatientId">Пациент события (над кем совершено действие).</param>
+/// <param name="Dc">Достоверность события ∈ [0,1].</param>
+/// <param name="Time">Момент времени события.</param>
+public sealed record EventSnapshot(
+    [property: JsonPropertyName("perceiverId")] int PerceiverId,
+    [property: JsonPropertyName("agentId")] int AgentId,
+    [property: JsonPropertyName("actionId")] int ActionId,
+    [property: JsonPropertyName("patientId")] int PatientId,
+    [property: JsonPropertyName("dc")] float Dc,
     [property: JsonPropertyName("time")] float Time);

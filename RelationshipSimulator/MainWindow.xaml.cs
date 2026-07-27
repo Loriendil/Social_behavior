@@ -268,7 +268,10 @@ public partial class MainWindow : Window
         try
         {
             CommitAllGridEdits();
-            var json = SnapshotJson.Serialize(SnapshotMapper.Capture(_engine));
+            var eventSnapshots = Events
+                .Select(e => new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, e.Dc, e.Time))
+                .ToList();
+            var json = SnapshotJson.Serialize(SnapshotMapper.Capture(_engine, eventSnapshots));
             File.WriteAllText(dialog.FileName, json);
             _currentFilePath = dialog.FileName;
             UpdateFileIndicator();
@@ -305,19 +308,11 @@ public partial class MainWindow : Window
             UpdateFileIndicator();
 
             RestoreCollectionsFromSnapshot(snapshot);
-            ResultsText.Text = BuildResultsSummary();
 
-            if (Npcs.Count > 0)
-            {
-                ChartNpcSelector.SelectedIndex = 0;
-                RumorNpcSelector.SelectedIndex = 0;
-                RefreshStoredRumors();
-            }
-            else
-            {
-                RebuildChart();
-                RefreshStoredRumors();
-            }
+            // П. 5.5: после загрузки снапшота граф очищен (только узлы без рёбер);
+            // события сценария восстановлены в таблицу, но автоматически не запускаются.
+            RebuildChart();
+            RefreshGraph();
         }
         catch (Exception ex)
         {
@@ -472,11 +467,28 @@ public partial class MainWindow : Window
             }
         }
 
-        // События сценария не сохраняются в снапшоте, поэтому таблица Events остаётся пустой.
-        // Исходящие слухи (таблица Rumors) тоже не сохраняются; принятые слухи отображаются в панели NPC.
+        // События сценария сохраняются в снапшоте (опционально, с версии 2).
+        foreach (var evt in snapshot.Events ?? Array.Empty<EventSnapshot>())
+        {
+            Events.Add(new EventRow
+            {
+                PerceiverId = evt.PerceiverId,
+                AgentId = evt.AgentId,
+                ActionId = evt.ActionId,
+                PatientId = evt.PatientId,
+                Dc = evt.Dc,
+                Time = evt.Time,
+            });
+        }
+
+        // Исходящие слухи (таблица Rumors) не сохраняются; принятые слухи отображаются в панели NPC.
 
         _nextEntityId = snapshot.Npcs.Count > 0 ? snapshot.Npcs.Max(n => n.EntityId) + 1 : 1;
         _nextActionId = snapshot.Actions.Count > 0 ? snapshot.Actions.Max(a => a.ActionId) + 1 : 1;
+
+        // П. 5.5: при восстановлении из снапшота блок «Результат» показывает нули,
+        // а панель слухов очищена. Npcs уже заполнены, поэтому summary строится корректно.
+        ResultsText.Text = BuildEmptyResultsSummary();
     }
 
     /// <summary>
@@ -682,8 +694,36 @@ public partial class MainWindow : Window
         EmotionPlot.Model = model;
     }
 
+    /// <summary>
+    /// Строит сводку «Результат» с нулевыми эмоциями и без рёбер — состояние UI после загрузки
+    /// снапшота (п. 5.5) или при пустом сценарии до первого прогона.
+    /// </summary>
+    private string BuildEmptyResultsSummary()
+    {
+        var sb = new StringBuilder();
+
+        sb.AppendLine("Эмоции:");
+        foreach (var npc in Npcs)
+        {
+            var emotions = Enum.GetValues<EmotionKind>()
+                .Select(kind => string.Format(CultureInfo.InvariantCulture, "{0}=0.00", kind));
+            sb.AppendLine($"  {npc.EntityId}: {string.Join(", ", emotions)}");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("Отношения (SocialRelation по прямым рёбрам между добавленными персонажами):");
+
+        return sb.ToString();
+    }
+
     /// <summary>Строит MSAGL-граф из добавленных персонажей и прямых SocialRelation-рёбер между ними.</summary>
-    private void RefreshGraph_Click(object sender, RoutedEventArgs e)
+    private void RefreshGraph_Click(object sender, RoutedEventArgs e) => RefreshGraph();
+
+    /// <summary>
+    /// Обновляет визуализацию графа отношений: direct-рёбра (зелёные/красные) и indirect-рёбра
+    /// (пунктирные серые, п. 4 задания). Может вызываться напрямую из кода, не только из обработчика.
+    /// </summary>
+    private void RefreshGraph()
     {
         if (!_graphViewerBound)
         {

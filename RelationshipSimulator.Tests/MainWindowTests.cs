@@ -114,6 +114,54 @@ public class MainWindowTests
     }
 
     [Fact]
+    public void RestoreCollectionsFromSnapshot_RestoresEventsAndClearsResults()
+    {
+        RunInSta(() =>
+        {
+            var engine = CreateEngineWithData();
+            var events = new[]
+            {
+                new EventSnapshot(1, 2, 10, 1, 0.8f, 0f),
+            };
+            var snapshot = SnapshotMapper.Capture(engine, events);
+
+            var window = new MainWindow();
+            window.Show();
+
+            var engineField = typeof(MainWindow).GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var graphField = typeof(MainWindow).GetField("_graph", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var actionsField = typeof(MainWindow).GetField("_actions", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            Debug.Assert(engineField != null && graphField != null && actionsField != null);
+            engineField.SetValue(window, engine);
+            graphField.SetValue(window, engine.Graph);
+            actionsField.SetValue(window, engine.Actions);
+
+            var restoreMethod = typeof(MainWindow).GetMethod(
+                "RestoreCollectionsFromSnapshot",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            Debug.Assert(restoreMethod != null);
+            restoreMethod.Invoke(window, new object?[] { snapshot });
+
+            // П. 5.5: события восстановлены в таблицу «Сценарий».
+            Assert.Single(window.Events);
+            var evt = window.Events[0];
+            Assert.Equal(1, evt.PerceiverId);
+            Assert.Equal(2, evt.AgentId);
+            Assert.Equal(10, evt.ActionId);
+            Assert.Equal(1, evt.PatientId);
+            Assert.Equal(0.8f, evt.Dc, precision: 5);
+            Assert.Equal(0f, evt.Time, precision: 5);
+
+            // П. 5.5: блок «Результат» очищен (нули), панель слухов пуста.
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.Contains("Joy=0.00", resultsText.Text);
+            Assert.Empty(window.StoredRumors);
+
+            window.Close();
+        });
+    }
+
+    [Fact]
     public void RunScenario_EmptyEvents_ResetsEngineKeepingTableConfig()
     {
         // П. 5.2 задания «Задание_слухи_действия_UI(26.07.26).md»: запуск с пустой таблицей

@@ -20,7 +20,8 @@ public static class SnapshotMapper
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
     /// Узлы, рёбра, NPC и действия упорядочены для детерминированного JSON-вывода.
     /// </summary>
-    public static SimulationSnapshot Capture(SocialDynamicsEngine engine)
+    /// <param name="events">События сценария из UI; если не заданы — в снапшот не записываются.</param>
+    public static SimulationSnapshot Capture(SocialDynamicsEngine engine, IReadOnlyList<EventSnapshot>? events = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
 
@@ -61,7 +62,16 @@ public static class SnapshotMapper
             .ThenBy(r => r.Certainty)
             .ToList();
 
-        return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions, rumors);
+        var orderedEvents = events
+            ?.OrderBy(e => e.Time)
+            .ThenBy(e => e.PerceiverId)
+            .ThenBy(e => e.AgentId)
+            .ThenBy(e => e.ActionId)
+            .ThenBy(e => e.PatientId)
+            .ThenBy(e => e.Dc)
+            .ToList();
+
+        return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions, rumors, orderedEvents);
     }
 
     /// <summary>
@@ -152,7 +162,18 @@ public static class SnapshotMapper
             engine.RestoreRumors(rumors);
         }
 
-        return new SnapshotRestored(graph, actions, engine);
+        IReadOnlyList<EventSnapshot> events = snapshot.Version >= 2 && snapshot.Events is not null
+            ? snapshot.Events
+                .OrderBy(e => e.Time)
+                .ThenBy(e => e.PerceiverId)
+                .ThenBy(e => e.AgentId)
+                .ThenBy(e => e.ActionId)
+                .ThenBy(e => e.PatientId)
+                .ThenBy(e => e.Dc)
+                .ToList()
+            : Array.Empty<EventSnapshot>();
+
+        return new SnapshotRestored(graph, actions, engine, events);
     }
 
     private static RumorSnapshot ToRumorSnapshot(int ownerId, KnowledgeItem item) =>

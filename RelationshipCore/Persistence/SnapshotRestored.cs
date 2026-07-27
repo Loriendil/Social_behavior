@@ -11,4 +11,9 @@ namespace RelationshipCore.Persistence;
 /// <param name="Graph">Восстановленный граф с рёбрами и узлами.</param>
 /// <param name="Actions">Восстановленный словарь действий.</param>
 /// <param name="Engine">Восстановленный движок, связанный с <paramref name="Graph"/> и <paramref name="Actions"/>.</param>
-public sealed record SnapshotRestored(DeepGraph Graph, ActionDictionary Actions, SocialDynamicsEngine Engine);
+/// <param name="Events">События сценария, восстановленные из снапшота (пустой список, если отсутствуют).</param>
+public sealed record SnapshotRestored(
+    DeepGraph Graph,
+    ActionDictionary Actions,
+    SocialDynamicsEngine Engine,
+    IReadOnlyList<EventSnapshot> Events);

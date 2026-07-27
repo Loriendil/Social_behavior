@@ -413,6 +413,51 @@ public class SnapshotTests
     }
 
     [Fact]
+    public void Snapshot_EventsRoundTrip()
+    {
+        var engine = CreateTestStand(out _, out _, out _, out _, out _);
+        var events = new[]
+        {
+            new EventSnapshot(3, 1, 1, 2, 1.0f, 0.0f),
+            new EventSnapshot(2, 3, 2, 1, 0.5f, 1.5f),
+        };
+
+        var registry = CreateRegistry();
+        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine, events), registry);
+        Assert.Contains("\"events\"", json);
+        Assert.Contains("\"perceiverId\": 3", json);
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(json, registry));
+
+        Assert.Equal(2, restored.Events.Count);
+        var first = restored.Events[0];
+        Assert.Equal(3, first.PerceiverId);
+        Assert.Equal(1, first.AgentId);
+        Assert.Equal(1, first.ActionId);
+        Assert.Equal(2, first.PatientId);
+        Assert.Equal(1.0f, first.Dc, precision: 5);
+        Assert.Equal(0.0f, first.Time, precision: 5);
+    }
+
+    [Fact]
+    public void Snapshot_V2_WithoutEvents_BackwardCompatible()
+    {
+        const string v2Json = """
+        {
+          "version": 2,
+          "nodeIds": [1, 2],
+          "edges": [],
+          "npcs": [],
+          "actions": [],
+          "rumors": []
+        }
+        """;
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(v2Json));
+        Assert.Empty(restored.Events);
+    }
+
+    [Fact]
     public void Snapshot_V1_BackwardCompatible()
     {
         const string v1Json = """
