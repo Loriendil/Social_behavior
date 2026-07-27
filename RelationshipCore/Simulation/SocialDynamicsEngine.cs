@@ -101,13 +101,14 @@ public sealed class SocialDynamicsEngine
     /// (<see cref="ReceiveRumor"/>), затем — если знание принято и отношение умеет
     /// отдавать связанное действие (<see cref="IActionCarrying"/>) — эмоциональная
     /// реакция через обычный <see cref="Perceive"/> с dc = item.Certainty.
+    /// Возвращает <c>true</c>, если слух был принят (независимо от того, породил ли он эмоции).
     /// </summary>
-    public void PerceiveRumor(int perceiverId, KnowledgeItem item, float time, RumorParameters? parameters = null)
+    public bool PerceiveRumor(int perceiverId, KnowledgeItem item, float time, RumorParameters? parameters = null)
     {
         bool accepted = ReceiveRumor(perceiverId, item, time, parameters);
         if (!accepted)
         {
-            return;
+            return false;
         }
 
         if (item.Relationship is IActionCarrying carrier)
@@ -118,6 +119,8 @@ public sealed class SocialDynamicsEngine
                 Perceive(perceiverId, evt.Value, time);
             }
         }
+
+        return true;
     }
 
     /// <summary>

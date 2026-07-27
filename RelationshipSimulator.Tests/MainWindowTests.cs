@@ -1,7 +1,11 @@
 using System.Diagnostics;
+using System.IO;
 using System.Threading;
 using System.Windows;
 using RelationshipCore.Dynamics;
+using RelationshipCore.Graphs;
+using RelationshipCore.Learning;
+using RelationshipCore.Nodes;
 using RelationshipCore.Persistence;
 using RelationshipCore.Simulation;
 
@@ -109,6 +113,162 @@ public class MainWindowTests
         });
     }
 
+    [Fact]
+    public void RunScenario_EmptyEvents_ResetsEngineKeepingTableConfig()
+    {
+        // П. 5.2 задания «Задание_слухи_действия_UI(26.07.26).md»: запуск с пустой таблицей
+        // событий пересоздаёт движок — «Результат» обнуляется, состояние прошлых прогонов
+        // не торчит в UI; конфигурация таблиц (NPC, действия) при этом сохраняется.
+        RunInSta(() =>
+        {
+            var window = new MainWindow();
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            window.Actions[0].Effect = -1f; // через строку таблицы — она и есть источник конфигурации при сбросе
+
+            // Эмоция joy/distress требует ненулевого attitude воспринимающего к пациенту
+            // (EmotionRules: ветка desirability срабатывает только при attitude != 0).
+            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            engine.GetState(1).Appraisal.SetAttitude(1, 0.8f);
+
+            // Событие: NPC 1 сам себе вредит (effect = -1, dc = 1) → Distress > 0.
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f });
+            InvokePrivate(window, "RunScenario_Click");
+
+            var usedEngine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            Assert.True(usedEngine.GetState(1).Emotions[EmotionKind.Distress] > 0f);
+
+            // Удаляем событие и запускаем снова — движок обязан сброситься.
+            window.Events.Clear();
+            InvokePrivate(window, "RunScenario_Click");
+
+            var freshEngine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            Assert.NotSame(usedEngine, freshEngine);
+            foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
+            {
+                Assert.Equal(0f, freshEngine.GetState(1).Emotions[kind], precision: 5);
+            }
+
+            // Конфигурация таблиц сохранена: оба NPC и эффект действия на месте.
+            Assert.Equal(2, window.Npcs.Count);
+            Assert.Equal(-1f, freshEngine.Actions.GetEffect(new ActionId(1)), precision: 5);
+
+            // Блок «Результат» показывает нули, а не прошлые эмоции.
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.Contains("Distress=0.00", resultsText.Text);
+
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void FileIndicator_BeforeSaveOrLoad_ShowsNewSimulation()
+    {
+        // П. 5.1: до первого сохранения/загрузки индикатор показывает «<новая симуляция>».
+        RunInSta(() =>
+        {
+            var window = new MainWindow();
+            window.Show();
+
+            var indicator = (System.Windows.Controls.TextBlock)GetPrivateField(window, "FileIndicatorText");
+            Assert.Equal("Файл: <новая симуляция>", indicator.Text);
+
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void FileIndicator_WithCurrentFile_ShowsNameAndWriteTime()
+    {
+        // П. 5.1: при заданном пути индикатор показывает имя файла и дату изменения.
+        RunInSta(() =>
+        {
+            string tempFile = Path.Combine(Path.GetTempPath(), "indicator_smoke_test.json");
+            File.WriteAllText(tempFile, "{}");
+            try
+            {
+                var window = new MainWindow();
+                window.Show();
+
+                SetPrivateField(window, "_currentFilePath", tempFile);
+                InvokePrivate(window, "UpdateFileIndicator");
+
+                var indicator = (System.Windows.Controls.TextBlock)GetPrivateField(window, "FileIndicatorText");
+                Assert.Contains("indicator_smoke_test.json", indicator.Text);
+                Assert.Contains("изменён:", indicator.Text);
+
+                window.Close();
+            }
+            finally
+            {
+                File.Delete(tempFile);
+            }
+        });
+    }
+
+    [Fact]
+    public void NewSimulation_ClearsAllTablesResetsEngineAndIndicator()
+    {
+        // П. 5.3: «Файл → Новая симуляция» очищает все таблицы, пересоздаёт движок
+        // и возвращает индикатор файла в «<новая симуляция>».
+        RunInSta(() =>
+        {
+            var window = new MainWindow();
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddAction_Click");
+            window.Events.Add(new EventRow());
+            window.Rumors.Add(new RumorRow());
+            SetPrivateField(window, "_currentFilePath", "dummy.json");
+
+            InvokePrivate(window, "NewSimulation_Click");
+
+            Assert.Empty(window.Npcs);
+            Assert.Empty(window.Actions);
+            Assert.Empty(window.Events);
+            Assert.Empty(window.Attitudes);
+            Assert.Empty(window.Praises);
+            Assert.Empty(window.Rumors);
+            Assert.Empty(window.StoredRumors);
+
+            var indicator = (System.Windows.Controls.TextBlock)GetPrivateField(window, "FileIndicatorText");
+            Assert.Equal("Файл: <новая симуляция>", indicator.Text);
+
+            // Движок пересоздан с нуля: NPC 1 больше не зарегистрирован.
+            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            Assert.Throws<InvalidOperationException>(() => engine.GetState(1));
+
+            window.Close();
+        });
+    }
+
+    private static object GetPrivateField(MainWindow window, string name)
+    {
+        var field = typeof(MainWindow).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Debug.Assert(field != null, $"Поле {name} не найдено.");
+        return field.GetValue(window)!;
+    }
+
+    private static void SetPrivateField(MainWindow window, string name, object? value)
+    {
+        var field = typeof(MainWindow).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Debug.Assert(field != null, $"Поле {name} не найдено.");
+        field.SetValue(window, value);
+    }
+
+    private static void InvokePrivate(MainWindow window, string name)
+    {
+        var method = typeof(MainWindow).GetMethod(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Debug.Assert(method != null, $"Метод {name} не найден.");
+        // Обработчики *_Click ждут (sender, e); методы без параметров — пустой список.
+        object?[] args = method.GetParameters().Length == 0 ? Array.Empty<object?>() : new object?[] { null, null };
+        method.Invoke(window, args);
+    }
+
     private static SocialDynamicsEngine CreateEngineWithData()
     {
         var graph = new RelationshipCore.Graphs.DeepGraph();
@@ -130,5 +290,106 @@ public class MainWindowTests
         int count = 0;
         foreach (var _ in enumerable) count++;
         return count;
+    }
+
+    /// <summary>
+    /// Ручной smoke-сценарий из критериев приёмки задания «Задание_слухи_действия_UI(26.07.26).md»:
+    /// 5 персонажей, attitude(5→2)=0.85, действие 1 с effect=-1; слух «1 совершил действие 1 над 2"
+    /// от 4 к 5 с certainty=0.5 принимается, порождает эмоции и direct-ребро 5→1,
+    /// а также indirect-ребро «знание 5: 1→2». Сохранение/загрузка восстанавливает слух и рёбра.
+    /// </summary>
+    [Fact]
+    public void Smoke_ActionKnowledgeRumor_AcceptedAndSurvivesSaveLoad()
+    {
+        RunInSta(() =>
+        {
+            var window = new MainWindow();
+            window.Show();
+
+            // 5 персонажей (EntityId 1..5).
+            for (int i = 0; i < 5; i++)
+            {
+                InvokePrivate(window, "AddNpc_Click");
+            }
+
+            // Действие 1 с effect = -1.
+            InvokePrivate(window, "AddAction_Click");
+            window.Actions[0].Effect = -1f;
+
+            // attitude(5 → 2) = 0.85.
+            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            engine.GetState(5).Appraisal.SetAttitude(2, 0.85f);
+
+            // Слух типа «Действие»: источник 4, получатель 5, агент 1, действие 1, пациент 2, certainty 0.5.
+            var row = new RumorRow
+            {
+                SourceId = 4,
+                ListenerId = 5,
+                AgentId = 1,
+                ActionId = 1,
+                PatientId = 2,
+                Certainty = 0.5f,
+                Time = 0f,
+            };
+
+            bool ok = row.TryBuildKnowledgeItem(out var item, out string error);
+            Assert.True(ok, error);
+            Assert.NotNull(item);
+
+            var parameters = new RumorParameters();
+            var relayed = item!.ForRelay(row.SourceId, parameters.HopDecay, row.Time);
+            bool accepted = engine.PerceiveRumor(row.ListenerId, relayed, row.Time, parameters);
+            Assert.True(accepted);
+
+            // Certainty после одного хопа: 0.5 × 0.8 = 0.40.
+            var rumor = Assert.Single(engine.RumorsOf(5));
+            Assert.Equal(0.4f, rumor.Certainty, precision: 5);
+            var knowledge = Assert.IsType<ActionKnowledge>(rumor.Relationship);
+            Assert.Equal(1, knowledge.AgentId);
+            Assert.Equal(1, knowledge.ActionId);
+            Assert.Equal(2, knowledge.PatientId);
+
+            // Эмоции NPC 5 ненулевые (Fear > 0 при effect < 0 и attitude > 0).
+            Assert.True(engine.GetState(5).Emotions[EmotionKind.Fear] > 0f);
+
+            // Direct-ребро 5 → 1 с liking < 0.
+            var graph = (DeepGraph)GetPrivateField(window, "_graph");
+            var directEdge = graph.GetEdge<SocialRelation>(graph.GetNode(5)!, graph.GetNode(1)!);
+            Assert.NotNull(directEdge);
+            Assert.True(((SocialRelation)directEdge!.Relationship).Liking < 0f);
+
+            // Indirect-ребро «знание 5: 1 → 2».
+            var indirectEdge = graph.GetIndirectEdges(graph.GetNode(5)!)
+                .SingleOrDefault(e => e.From.EntityId == 1 && e.To.EntityId == 2);
+            Assert.NotNull(indirectEdge);
+
+            // Сохранение и загрузка.
+            string tempFile = Path.Combine(Path.GetTempPath(), "smoke_action_knowledge.json");
+            try
+            {
+                var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine));
+                File.WriteAllText(tempFile, json);
+
+                var loaded = SnapshotMapper.Restore(SnapshotJson.Deserialize(File.ReadAllText(tempFile)));
+                var loadedEngine = loaded.Engine;
+                var loadedGraph = loaded.Graph;
+
+                var loadedRumor = Assert.Single(loadedEngine.RumorsOf(5));
+                Assert.Equal(0.4f, loadedRumor.Certainty, precision: 5);
+                Assert.IsType<ActionKnowledge>(loadedRumor.Relationship);
+
+                var loadedDirect = loadedGraph.GetEdge<SocialRelation>(loadedGraph.GetNode(5)!, loadedGraph.GetNode(1)!);
+                Assert.NotNull(loadedDirect);
+                var loadedIndirect = loadedGraph.GetIndirectEdges(loadedGraph.GetNode(5)!)
+                    .SingleOrDefault(e => e.From.EntityId == 1 && e.To.EntityId == 2);
+                Assert.NotNull(loadedIndirect);
+            }
+            finally
+            {
+                File.Delete(tempFile);
+            }
+
+            window.Close();
+        });
     }
 }

@@ -6,7 +6,8 @@ namespace RelationshipCore.Persistence;
 
 /// <summary>
 /// Реестр сериализаторов для <see cref="IRelationship"/>.
-/// По умолчанию знает о <see cref="SocialRelation"/> и <see cref="MemberRelationship"/>;
+/// По умолчанию знает о <see cref="SocialRelation"/>, <see cref="MemberRelationship"/>
+/// и <see cref="ActionKnowledge"/>;
 /// вызывающая сторона может зарегистрировать собственные реализации <see cref="IRelationship"/>
 /// для round-trip через JSON.
 /// </summary>
@@ -19,6 +20,7 @@ public sealed class RelationshipSerializerRegistry
     {
         Register<SocialRelation>("SocialRelation", new SocialRelationSerializer());
         Register<MemberRelationship>("Member", new MemberRelationshipSerializer());
+        Register<ActionKnowledge>("ActionKnowledge", new ActionKnowledgeSerializer());
     }
 
     /// <summary>
@@ -103,6 +105,22 @@ public sealed class RelationshipSerializerRegistry
         public void WritePayload(Utf8JsonWriter writer, MemberRelationship relationship, JsonSerializerOptions options)
         {
             // MemberRelationship — маркер-тип без полезной нагрузки.
+        }
+    }
+
+    private sealed class ActionKnowledgeSerializer : IRelationshipSerializer<ActionKnowledge>
+    {
+        public ActionKnowledge Read(JsonElement element) =>
+            new ActionKnowledge(
+                element.GetProperty("agentId").GetInt32(),
+                element.GetProperty("actionId").GetInt32(),
+                element.GetProperty("patientId").GetInt32());
+
+        public void WritePayload(Utf8JsonWriter writer, ActionKnowledge relationship, JsonSerializerOptions options)
+        {
+            writer.WriteNumber("agentId", relationship.AgentId);
+            writer.WriteNumber("actionId", relationship.ActionId);
+            writer.WriteNumber("patientId", relationship.PatientId);
         }
     }
 }

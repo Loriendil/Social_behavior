@@ -30,3 +30,7 @@ TASK_fixes_round2.md
 ## Локальные служебные скрипты и сценарии — не часть проекта.
 RelationshipCore/script.py
 Сценарии/
+
+## Файлы сессии Kimi — не часть проекта.
+.kimi/
+kimi-export-session_*.md

@@ -26,16 +26,24 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Menu Grid.Row="0">
             <MenuItem Header="Файл">
+                <MenuItem Header="Новая симуляция" Click="NewSimulation_Click" />
+                <Separator />
                 <MenuItem Header="Сохранить симуляцию..." Click="SaveSimulation_Click" />
                 <MenuItem Header="Загрузить симуляцию..." Click="LoadSimulation_Click" />
                 <Separator />
                 <MenuItem Header="Выход" Click="Exit_Click" />
             </MenuItem>
         </Menu>
+
+        <!-- П. 5.1: индикатор текущего файла снапшота (имя + дата изменения или «<новая симуляция>»). -->
+        <StatusBar Grid.Row="2">
+            <TextBlock x:Name="FileIndicatorText" />
+        </StatusBar>
 
         <TabControl x:Name="MainTabControl" Grid.Row="1" Margin="8" SelectionChanged="MainTabControl_SelectionChanged">
             <TabItem Header="Персонажи">
@@ -226,9 +234,56 @@
                     <DataGrid x:Name="RumorGrid" Grid.Row="1" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
                               ItemsSource="{Binding Rumors}" CanUserAddRows="False">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Источник (SourceId)" Binding="{Binding SourceId}" Width="120" />
-                            <DataGridTextColumn Header="Получатель (ListenerId)" Binding="{Binding ListenerId}" Width="140" />
-                            <DataGridTextColumn Header="Знание (Knowledge)" Binding="{Binding Knowledge}" Width="*" />
+                            <DataGridTextColumn Header="Источник (SourceId)" Binding="{Binding SourceId}" Width="110" />
+                            <DataGridTextColumn Header="Получатель (ListenerId)" Binding="{Binding ListenerId}" Width="130" />
+                            <DataGridComboBoxColumn x:Name="KnowledgeKindColumn" Header="Тип знания" Width="100"
+                                                    SelectedItemBinding="{Binding KnowledgeKind, UpdateSourceTrigger=PropertyChanged}" />
+                            <!-- Для типа «Действие»: три ComboBox (Агент/Действие/Пациент), активны только при IsActionKnowledge. -->
+                            <DataGridTemplateColumn Header="Агент" Width="80">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding AgentId, UpdateSourceTrigger=PropertyChanged}"
+                                                  IsEnabled="{Binding IsActionKnowledge}" VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Действие" Width="90">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Actions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="ActionId" SelectedValuePath="ActionId"
+                                                  SelectedValue="{Binding ActionId, UpdateSourceTrigger=PropertyChanged}"
+                                                  IsEnabled="{Binding IsActionKnowledge}" VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Пациент" Width="80">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding PatientId, UpdateSourceTrigger=PropertyChanged}"
+                                                  IsEnabled="{Binding IsActionKnowledge}" VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <!-- «Знание»: для типа «Действие» read-only, JSON генерируется автоматически;
+                                 для типа «Отношение» — ручной ввод JSON SocialRelation, как раньше. -->
+                            <DataGridTemplateColumn Header="Знание (Knowledge)" Width="*">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Knowledge}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                                <DataGridTemplateColumn.CellEditingTemplate>
+                                    <DataTemplate>
+                                        <TextBox Text="{Binding Knowledge, UpdateSourceTrigger=PropertyChanged}"
+                                                 IsReadOnly="{Binding IsActionKnowledge}" AcceptsReturn="False" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellEditingTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTextColumn Header="Уверенность [0..1]" Width="120" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
                                     <Binding Path="Certainty" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
@@ -270,7 +325,7 @@
                     </DataGrid>
 
                     <TextBlock Grid.Row="4" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
-                               Text="Источник — кто передаёт слух. Получатель — кто принимает. Знание — JSON: {&quot;fromId&quot;: N, &quot;toId&quot;: M, &quot;relationship&quot;: {...}}. Certainty — уверенность в знании (0..1), деградирует при передаче." />
+                               Text="Тип «Действие» — слух о событии: агент совершил действие над пациентом; при принятии вызывает эмоции и меняет отношения (dc = certainty слуха). Тип «Отношение» — слух о чужом отношении (JSON SocialRelation). Certainty деградирует при каждой передаче (×0.8 по умолчанию)." />
                 </Grid>
             </TabItem>
             <TabItem Header="Графики эмоций">

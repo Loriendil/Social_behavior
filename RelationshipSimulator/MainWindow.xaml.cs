@@ -42,6 +42,9 @@ public partial class MainWindow : Window
     private int _nextEntityId = 1;
     private int _nextActionId = 1;
 
+    /// <summary>Путь текущего файла снапшота для индикатора в статусной строке (п. 5.1); null — ещё не сохранялся/не загружался.</summary>
+    private string? _currentFilePath;
+
     public ObservableCollection<NpcRow> Npcs { get; } = new();
 
     public ObservableCollection<ActionRow> Actions { get; } = new();
@@ -63,6 +66,10 @@ public partial class MainWindow : Window
         _engine = new SocialDynamicsEngine(_graph, _actions);
         InitializeComponent();
         DataContext = this;
+
+        // DataGridComboBoxColumn не наследует DataContext окна, ItemsSource задаём из кода.
+        KnowledgeKindColumn.ItemsSource = RumorRow.KnowledgeKinds;
+        UpdateFileIndicator();
     }
 
     private void AddNpc_Click(object sender, RoutedEventArgs e)
@@ -149,11 +156,16 @@ public partial class MainWindow : Window
     {
         int sourceId = Npcs.Count > 0 ? Npcs[0].EntityId : 0;
         int listenerId = Npcs.Count > 1 ? Npcs[1].EntityId : sourceId;
+
+        // По умолчанию — тип «Действие» (основной сценарий): JSON знания сгенерируется
+        // сам из выбранных Агент/Действие/Пациент (см. RumorRow.RegenerateActionKnowledgeJson).
         Rumors.Add(new RumorRow
         {
             SourceId = sourceId,
             ListenerId = listenerId,
-            Knowledge = "{\"fromId\":1,\"toId\":2,\"relationship\":{\"type\":\"SocialRelation\",\"liking\":0.0,\"dominance\":0.0,\"familiarity\":0.0,\"solidarity\":0.0}}",
+            AgentId = sourceId,
+            ActionId = Actions.Count > 0 ? Actions[0].ActionId : 0,
+            PatientId = listenerId,
             Certainty = 1f,
             Time = 0f,
         });
@@ -179,21 +191,39 @@ public partial class MainWindow : Window
 
         if (!row.TryBuildKnowledgeItem(out var item, out string error))
         {
-            MessageBox.Show(error, "Ошибка в поле 'Знание'", MessageBoxButton.OK, MessageBoxImage.Warning);
+            int rowNumber = Rumors.IndexOf(row) + 1;
+            MessageBox.Show($"Строка {rowNumber}: {error}", "Ошибка в поле 'Знание'", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         try
         {
-            bool accepted = _engine.RelayRumor(row.SourceId, row.ListenerId, item!, row.Time);
-            string message = accepted
-                ? $"Слух принят NPC {row.ListenerId}."
-                : $"Слух отвергнут NPC {row.ListenerId}.";
-            MessageBox.Show(message, "Результат передачи", MessageBoxButton.OK, MessageBoxImage.Information);
+            // Передача = ретрансляция (certainty деградирует за хоп) + восприятие слуха как
+            // события Ochs через PerceiveRumor. Метод возвращает флаг принятия, нужный для
+            // сообщения «принят/отвергнут» (п. 3.2 задания).
+            var parameters = new RumorParameters();
+            var relayed = item!.ForRelay(row.SourceId, parameters.HopDecay, row.Time);
+            bool accepted = _engine.PerceiveRumor(row.ListenerId, relayed, row.Time, parameters);
 
-            if (RumorNpcSelector.SelectedItem is NpcRow selected && selected.EntityId == row.ListenerId)
+            MessageBox.Show(
+                accepted
+                    ? $"Слух принят (certainty после передачи: {relayed.Certainty:F2})"
+                    : "Слух отвергнут (недостаточное доверие к источнику / вес знания).",
+                "Результат передачи", MessageBoxButton.OK, MessageBoxImage.Information);
+
+            if (accepted)
             {
-                RefreshStoredRumors();
+                // Обновить панель принятых слухов: переключаем селектор на получателя,
+                // чтобы результат передачи был виден сразу (SelectionChanged вызовет RefreshStoredRumors).
+                var listenerRow = Npcs.FirstOrDefault(n => n.EntityId == row.ListenerId);
+                if (listenerRow is not null && !ReferenceEquals(RumorNpcSelector.SelectedItem, listenerRow))
+                {
+                    RumorNpcSelector.SelectedItem = listenerRow;
+                }
+                else
+                {
+                    RefreshStoredRumors();
+                }
             }
         }
         catch (InvalidOperationException ex)
@@ -240,6 +270,8 @@ public partial class MainWindow : Window
             CommitAllGridEdits();
             var json = SnapshotJson.Serialize(SnapshotMapper.Capture(_engine));
             File.WriteAllText(dialog.FileName, json);
+            _currentFilePath = dialog.FileName;
+            UpdateFileIndicator();
         }
         catch (Exception ex)
         {
@@ -269,6 +301,8 @@ public partial class MainWindow : Window
             _graph = restored.Graph;
             _actions = restored.Actions;
             _engine = restored.Engine;
+            _currentFilePath = dialog.FileName;
+            UpdateFileIndicator();
 
             RestoreCollectionsFromSnapshot(snapshot);
             ResultsText.Text = BuildResultsSummary();
@@ -292,6 +326,115 @@ public partial class MainWindow : Window
     }
 
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
+
+    /// <summary>
+    /// Индикатор текущего файла снапшота (п. 5.1): имя файла и дата последнего изменения;
+    /// «&lt;новая симуляция&gt;», если состояние ещё не сохранялось и не загружалось.
+    /// </summary>
+    private void UpdateFileIndicator()
+    {
+        if (_currentFilePath is null)
+        {
+            FileIndicatorText.Text = "Файл: <новая симуляция>";
+            return;
+        }
+
+        string name = Path.GetFileName(_currentFilePath);
+        string modified = File.GetLastWriteTime(_currentFilePath).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        FileIndicatorText.Text = $"Файл: {name} (изменён: {modified})";
+    }
+
+    /// <summary>
+    /// «Файл → Новая симуляция» (п. 5.3): очищает все таблицы и пересоздаёт движок с нуля.
+    /// </summary>
+    private void NewSimulation_Click(object sender, RoutedEventArgs e)
+    {
+        Npcs.Clear();
+        Actions.Clear();
+        Events.Clear();
+        Attitudes.Clear();
+        Praises.Clear();
+        Rumors.Clear();
+        StoredRumors.Clear();
+        _emotionSamples.Clear();
+
+        _graph = new DeepGraph();
+        _actions = new ActionDictionary();
+        _engine = new SocialDynamicsEngine(_graph, _actions);
+        _nextEntityId = 1;
+        _nextActionId = 1;
+        _currentFilePath = null;
+
+        ResultsText.Text = string.Empty;
+        ChartNpcSelector.SelectedItem = null;
+        RumorNpcSelector.SelectedItem = null;
+        RebuildChart();
+        UpdateFileIndicator();
+    }
+
+    /// <summary>
+    /// Пересоздаёт движок и граф с нуля (п. 5.2): сбрасывает эмоции, отношения, рёбра и принятые
+    /// слухи, сохраняя конфигурацию из таблиц — NPC с личностью, словарь действий и субъективные
+    /// оценки (attitude/praise), т.к. эти таблицы остаются на экране и обязаны соответствовать
+    /// состоянию движка. Строки пересоздаются: старые NpcRow/AttitudeRow/PraiseRow ссылались бы
+    /// на состояние прежнего движка и писали бы «в никуда».
+    /// </summary>
+    private void ResetEnginePreservingConfig()
+    {
+        var npcData = Npcs.Select(n => (n.EntityId, n.Extraversion, n.Neuroticism)).ToList();
+        var actionData = Actions.Select(a => (a.ActionId, a.Effect)).ToList();
+        var attitudeData = Attitudes.Select(a => (a.OwnerId, a.TargetEntityId, a.Attitude)).ToList();
+        var praiseData = Praises.Select(p => (p.OwnerId, p.ActionId, p.Praise)).ToList();
+
+        _graph = new DeepGraph();
+        _actions = new ActionDictionary();
+        _engine = new SocialDynamicsEngine(_graph, _actions);
+        _emotionSamples.Clear();
+
+        var npcIds = new HashSet<int>(npcData.Select(n => n.EntityId));
+
+        Npcs.Clear();
+        foreach (var (entityId, extraversion, neuroticism) in npcData)
+        {
+            var state = _engine.RegisterNpc(entityId);
+            state.Personality = new Personality(extraversion, neuroticism);
+            _graph.AddNode(new Node(entityId)); // без узла Perceive не найдёт узел и бросит исключение
+            Npcs.Add(new NpcRow(state));
+        }
+
+        Actions.Clear();
+        foreach (var (actionId, effect) in actionData)
+        {
+            _actions.SetEffect(new ActionId(actionId), effect);
+            Actions.Add(new ActionRow(_actions, actionId));
+        }
+
+        Attitudes.Clear();
+        foreach (var (ownerId, targetEntityId, attitude) in attitudeData)
+        {
+            if (!npcIds.Contains(ownerId))
+            {
+                continue; // владелец оценки отсутствует в таблице персонажей — восстановить некуда
+            }
+
+            _engine.GetState(ownerId).Appraisal.SetAttitude(targetEntityId, attitude);
+            Attitudes.Add(new AttitudeRow(_engine, ownerId, targetEntityId, AttitudeWouldDuplicate));
+        }
+
+        Praises.Clear();
+        foreach (var (ownerId, actionId, praise) in praiseData)
+        {
+            if (!npcIds.Contains(ownerId))
+            {
+                continue;
+            }
+
+            _engine.GetState(ownerId).Appraisal.SetPraise(new ActionId(actionId), praise);
+            Praises.Add(new PraiseRow(_engine, ownerId, actionId));
+        }
+
+        StoredRumors.Clear();
+    }
 
     private void RestoreCollectionsFromSnapshot(SimulationSnapshot snapshot)
     {
@@ -396,6 +539,18 @@ public partial class MainWindow : Window
         try
         {
             CommitAllGridEdits();
+
+            // П. 5.2: пустая таблица событий — сбрасываем движок, чтобы «Результат», граф
+            // и панель слухов не показывали состояние, оставшееся от предыдущих прогонов.
+            if (Events.Count == 0)
+            {
+                ResetEnginePreservingConfig();
+                ResultsText.Text = BuildResultsSummary();
+                RebuildChart();
+                RefreshStoredRumors();
+                return;
+            }
+
             _emotionSamples.Clear();
             foreach (var row in Events.OrderBy(r => r.Time))
             {
@@ -568,6 +723,37 @@ public partial class MainWindow : Window
                         ? Microsoft.Msagl.Drawing.Color.Green
                         : Microsoft.Msagl.Drawing.Color.Red;
                 }
+            }
+        }
+
+        // Indirect-рёбра (ownerId != fromId, п. 4 задания): знания узлов о чужих парах —
+        // пунктирная серая линия, чтобы отличать от direct с первого взгляда.
+        foreach (var owner in Npcs)
+        {
+            var ownerNode = _graph.GetNode(owner.EntityId);
+            if (ownerNode is null)
+            {
+                continue;
+            }
+
+            foreach (var indirect in _graph.GetIndirectEdges(ownerNode))
+            {
+                int fromId = indirect.From.EntityId;
+                int toId = indirect.To.EntityId;
+
+                var edge = graph.AddEdge(fromId.ToString(), toId.ToString());
+                edge.Attr.Color = Microsoft.Msagl.Drawing.Color.Gray;
+                edge.Attr.AddStyle(Microsoft.Msagl.Drawing.Style.Dashed);
+
+                // Certainty — из хранилища слухов владельца, если соответствующий слух есть.
+                var rumor = _engine.RumorsOf(owner.EntityId).FirstOrDefault(r =>
+                    r.FromId == fromId &&
+                    r.ToId == toId &&
+                    r.Relationship.GetType() == indirect.Relationship.GetType());
+
+                edge.LabelText = rumor is not null
+                    ? $"знание {owner.EntityId}: {fromId}→{toId}, certainty={rumor.Certainty:F2}"
+                    : $"знание {owner.EntityId}: {fromId}→{toId}";
             }
         }
 

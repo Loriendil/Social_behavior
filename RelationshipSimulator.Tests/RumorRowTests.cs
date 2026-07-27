@@ -53,22 +53,98 @@ public class RumorRowTests
     }
 
     [Fact]
-    public void FormatStoredKnowledge_SocialRelation_ReturnsCompactJson()
+    public void TryBuildKnowledgeItem_ActionKind_ReturnsActionKnowledge()
+    {
+        var row = new RumorRow
+        {
+            SourceId = 4,
+            ListenerId = 5,
+            Certainty = 0.5f,
+            Time = 2f,
+            Knowledge = "{\"kind\":\"action\",\"agentId\":1,\"actionId\":1,\"patientId\":2}",
+        };
+
+        bool ok = row.TryBuildKnowledgeItem(out var item, out string error);
+
+        Assert.True(ok);
+        Assert.NotNull(item);
+        // Пара (FromId, ToId) — (агент, пациент): косвенное ребро «знание о событии 1 → 2».
+        Assert.Equal(1, item!.FromId);
+        Assert.Equal(2, item.ToId);
+        Assert.Equal(4, item.SourceId);
+        Assert.Equal(0.5f, item.Certainty);
+        Assert.Equal(2f, item.Time);
+        var knowledge = Assert.IsType<ActionKnowledge>(item.Relationship);
+        Assert.Equal(1, knowledge.AgentId);
+        Assert.Equal(1, knowledge.ActionId);
+        Assert.Equal(2, knowledge.PatientId);
+        Assert.Empty(error);
+    }
+
+    [Theory]
+    [InlineData("{\"kind\":\"action\",\"actionId\":1,\"patientId\":2}", "agentId")]
+    [InlineData("{\"kind\":\"action\",\"agentId\":1,\"patientId\":2}", "actionId")]
+    [InlineData("{\"kind\":\"action\",\"agentId\":1,\"actionId\":1}", "patientId")]
+    [InlineData("{\"kind\":\"action\",\"agentId\":\"x\",\"actionId\":1,\"patientId\":2}", "Поле agentId должно быть целым числом.")]
+    public void TryBuildKnowledgeItem_InvalidActionJson_ReturnsError(string knowledge, string expectedFragment)
+    {
+        var row = new RumorRow { Knowledge = knowledge };
+
+        bool ok = row.TryBuildKnowledgeItem(out var item, out string error);
+
+        Assert.False(ok);
+        Assert.Null(item);
+        Assert.Contains(expectedFragment, error);
+    }
+
+    [Fact]
+    public void ActionKnowledgeJson_IsGeneratedFromAgentActionPatient()
+    {
+        var row = new RumorRow();
+
+        // По умолчанию — тип «Действие», JSON генерируется автоматически.
+        Assert.Equal(RumorRow.KindAction, row.KnowledgeKind);
+        Assert.True(row.IsActionKnowledge);
+        Assert.Equal("{\"kind\":\"action\",\"agentId\":0,\"actionId\":0,\"patientId\":0}", row.Knowledge);
+
+        row.AgentId = 1;
+        row.ActionId = 2;
+        row.PatientId = 3;
+
+        Assert.Equal("{\"kind\":\"action\",\"agentId\":1,\"actionId\":2,\"patientId\":3}", row.Knowledge);
+    }
+
+    [Fact]
+    public void KnowledgeKind_SwitchToRelation_ReplacesGeneratedJsonWithTemplate()
+    {
+        var row = new RumorRow { AgentId = 1, ActionId = 2, PatientId = 3 };
+
+        row.KnowledgeKind = RumorRow.KindRelation;
+
+        Assert.False(row.IsActionKnowledge);
+        Assert.Equal(RumorRow.RelationTemplate, row.Knowledge);
+
+        // Переключение обратно — снова автогенерация из полей Агент/Действие/Пациент.
+        row.KnowledgeKind = RumorRow.KindAction;
+        Assert.Equal("{\"kind\":\"action\",\"agentId\":1,\"actionId\":2,\"patientId\":3}", row.Knowledge);
+    }
+
+    [Fact]
+    public void FormatStoredKnowledge_ActionKnowledge_ReturnsCompactJson()
     {
         var item = new KnowledgeItem(
             1,
             2,
-            new SocialRelation(0.5f, -0.25f, 0.1f, 0.3f),
-            0.6f,
-            3,
-            2f);
+            new ActionKnowledge(1, 7, 2),
+            0.4f,
+            4,
+            0f);
 
         string text = RumorRow.FormatStoredKnowledge(item);
 
-        Assert.Contains("\"type\":\"SocialRelation\"", text);
-        Assert.Contains("\"liking\":0.50", text);
-        Assert.Contains("\"dominance\":-0.25", text);
-        Assert.Contains("\"familiarity\":0.10", text);
-        Assert.Contains("\"solidarity\":0.30", text);
+        Assert.Contains("\"type\":\"ActionKnowledge\"", text);
+        Assert.Contains("\"agentId\":1", text);
+        Assert.Contains("\"actionId\":7", text);
+        Assert.Contains("\"patientId\":2", text);
     }
 }
