@@ -242,6 +242,63 @@ public class SocialDynamicsEngineTests
     }
 
     [Fact]
+    public void ObserveExpression_SuppressedFear_DoesNotRaiseObserverDominance()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -1f);
+        engine.Thresholds = new EmotionThresholds(activation: 0.05f, saturation: 0.9f);
+
+        var observer = engine.RegisterNpc(1);
+        var expresser = engine.RegisterNpc(2);
+        var observerNode = new Node(1);
+        var expresserNode = new Node(2);
+        graph.AddNode(observerNode);
+        graph.AddNode(expresserNode);
+        graph.AddCommonEdge(observerNode, expresserNode, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        expresser.Appraisal.SetAttitude(2, 1f);
+        engine.Perceive(2, new GameEvent(agentId: 1, action: Arrest, patientId: 2, dc: 0.5f), time: 0f);
+        Assert.True(expresser.Emotions[EmotionKind.Fear] > 0f);
+
+        // Контрольный прогон: без фильтра fear выражается и поднимает dominance наблюдателя.
+        var control = (SocialRelation)graph.GetEdge(observerNode, expresserNode)!.Relationship;
+        engine.ObserveExpression(1, 2, time: 0f);
+        var withExpression = (SocialRelation)graph.GetEdge(observerNode, expresserNode)!.Relationship;
+        Assert.True(withExpression.Dominance > control.Dominance);
+
+        // Теперь подавляем выражение fear — dominance не должен расти дальше.
+        expresser.ExpressionFilter = ExpressionFilters.Suppress(EmotionKind.Fear);
+        engine.ObserveExpression(1, 2, time: 0f);
+        var suppressed = (SocialRelation)graph.GetEdge(observerNode, expresserNode)!.Relationship;
+        Assert.Equal(withExpression.Dominance, suppressed.Dominance, precision: 5);
+    }
+
+    [Fact]
+    public void ExpressionFilter_Null_BehavesAsBefore()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -1f);
+        engine.Thresholds = new EmotionThresholds(activation: 0.05f, saturation: 0.9f);
+
+        var observer = engine.RegisterNpc(1);
+        var expresser = engine.RegisterNpc(2);
+        var observerNode = new Node(1);
+        var expresserNode = new Node(2);
+        graph.AddNode(observerNode);
+        graph.AddNode(expresserNode);
+        graph.AddCommonEdge(observerNode, expresserNode, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        expresser.Appraisal.SetAttitude(2, 1f);
+        engine.Perceive(2, new GameEvent(agentId: 1, action: Arrest, patientId: 2, dc: 1f), time: 0f);
+
+        expresser.ExpressionFilter = null;
+        engine.ObserveExpression(1, 2, time: 0f);
+
+        var relation = (SocialRelation)graph.GetEdge(observerNode, expresserNode)!.Relationship;
+        Assert.True(relation.Dominance > 0f);
+    }
+
+    [Fact]
     public void ObserveExpression_AboveThreshold_AffectsRelationAsBefore()
     {
         var engine = CreateEngine(out var graph, out var actions);

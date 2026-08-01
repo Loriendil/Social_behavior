@@ -464,7 +464,7 @@ public sealed class SocialDynamicsEngine
         DecayToTime(observer, time);
         DecayToTime(expresser, time);
 
-        var expressed = expresser.Emotions.Gate(Thresholds.Activation);
+        var expressed = expresser.ExpressedEmotions(Thresholds);
         var delta = SocialRelationRules.FromObservedExpression(expressed)
             + SocialRelationRules.FromEmotionalCoincidence(observer.Emotions, expressed);
 
