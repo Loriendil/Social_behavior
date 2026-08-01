@@ -36,12 +36,17 @@ public static class EmotionRules
             result = ApplyDesirabilityTrigger(result, desirability, evt.Dc, intensity);
         }
 
-        // Рис. 2: ветки pride/admiration/shame/anger помечены dc=1 — срабатывают только для очевидца.
+        // Рис. 2: ветки pride/admiration/shame/anger отделены веткой dc=1 от prospect-эмоций,
+        // но это НЕ означает, что они доступны только очевидцу. Для слухов dc=certainty<1
+        // атрибутивные эмоции должны сохраняться, иначе вся система слухов теряет половину
+        // модели атрибуции. Масштабирование на dc — аналогично hope/fear.
+        // При dc=0 ожидаемое событие не произошло, похвальное/постыдное действие совершено
+        // не было, поэтому attribution-эмоции не порождаются.
         float praise = perceiverAppraisal.GetPraise(evt.Action);
-        if (praise != 0f && evt.Dc >= 1f)
+        if (praise != 0f && evt.Dc > 0f)
         {
             bool perceiverIsAgent = perceiverId == evt.AgentId;
-            result = ApplyPraiseTrigger(result, praise, perceiverIsAgent);
+            result = ApplyPraiseTrigger(result, praise, perceiverIsAgent, evt.Dc);
         }
 
         return result;
@@ -70,13 +75,15 @@ public static class EmotionRules
     }
 
     /// <summary>
-    /// praise + роль воспринимающего в событии (только dc=1): сам совершил похвальное/постыдное
+    /// praise + роль воспринимающего в событии: сам совершил похвальное/постыдное
     /// действие → pride/shame; чужое похвальное/постыдное действие → admiration/anger.
+    /// Интенсивность масштабируется на достоверность события dc, чтобы слухи с certainty<1
+    /// порождали атрибутивные эмоции, но слабее очевидческого восприятия.
     /// </summary>
-    private static EmotionVector ApplyPraiseTrigger(EmotionVector vector, float praise, bool perceiverIsAgent)
+    private static EmotionVector ApplyPraiseTrigger(EmotionVector vector, float praise, bool perceiverIsAgent, float dc)
     {
         bool praiseworthy = praise > 0f;
-        float intensity = MathF.Abs(praise);
+        float intensity = MathF.Abs(praise) * dc;
 
         EmotionKind kind = (perceiverIsAgent, praiseworthy) switch
         {

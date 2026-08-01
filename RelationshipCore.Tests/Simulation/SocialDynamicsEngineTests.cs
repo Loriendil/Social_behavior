@@ -333,6 +333,46 @@ public class SocialDynamicsEngineTests
     }
 
     [Fact]
+    public void PerceiveRumor_BlameworthyAction_ProducesAngerTowardAgent()
+    {
+        // E2-A7: слух с certainty<1 должен порождать attribution-эмоции (anger/admiration/pride/shame),
+        // масштабированные на certainty. Иначе половина модели атрибуции теряется.
+        var engine = CreateEngine(out var graph, out var actions);
+        var action = new ActionId(6);
+        actions.SetEffect(action, 0f); // эффект нейтрален — важен только praise
+
+        var perceiver = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        engine.RegisterNpc(3);
+        engine.RegisterNpc(4); // источник слуха
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+        graph.AddNode(new Node(3));
+        graph.AddNode(new Node(4));
+
+        // Доверие к источнику слуха — положительное, иначе слух отвергнётся.
+        engine.SetInitialRelation(1, 4, new SocialRelation(liking: 0.8f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        graph.AddCommonEdge(graph.GetNode(1)!, graph.GetNode(2)!, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        perceiver.Appraisal.SetPraise(action, -0.7f);
+
+        var rumor = new KnowledgeItem(
+            fromId: 2,
+            toId: 3,
+            relationship: new ActionKnowledge(agentId: 2, actionId: action.Value, patientId: 3),
+            certainty: 0.8f,
+            sourceId: 4,
+            time: 0f);
+
+        bool accepted = engine.PerceiveRumor(1, rumor, 0f);
+
+        Assert.True(accepted);
+        Assert.True(perceiver.Emotions[EmotionKind.Anger] > 0f);
+        var relation = (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+        Assert.True(relation.Dominance > 0f);
+    }
+
+    [Fact]
     public void Perceive_AndObserveExpression_NeverChangeFamiliarity()
     {
         // Задача 4: familiarity заморожена — ни Perceive, ни ObserveExpression не должны сдвигать

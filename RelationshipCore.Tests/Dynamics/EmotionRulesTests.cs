@@ -100,18 +100,38 @@ public class EmotionRulesTests
         FloatAssert.Approximately(MathF.Abs(praise), stimulus[expectedKind]);
     }
 
-    [Fact]
-    public void ComputeStimulus_Praise_OnlyTriggersForEyewitness()
+    [Theory]
+    [InlineData(1f, 0.7f)]
+    [InlineData(0.5f, 0.35f)]
+    public void ComputeStimulus_Praise_ScalesWithDc(float dc, float expectedIntensity)
     {
-        // Рис. 2: ветки pride/admiration/shame/anger помечены dc=1 — не должны срабатывать при dc<1.
         var actions = new ActionDictionary();
         var appraisal = new Appraisal();
         appraisal.SetPraise(Action, 0.7f);
-        var evt = new GameEvent(PerceiverId, Action, PatientId, dc: 0.5f);
+        var evt = new GameEvent(PerceiverId, Action, PatientId, dc: dc);
+
+        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+
+        FloatAssert.Approximately(expectedIntensity, stimulus[EmotionKind.Pride]);
+    }
+
+    [Fact]
+    public void ComputeStimulus_Praise_ZeroDc_NoAttributionEmotion()
+    {
+        // dc=0 означает, что ожидаемое событие не произошло; похвальное/постыдное действие
+        // совершено не было, поэтому attribution-эмоции (pride/shame/admiration/anger) не
+        // порождаются — в отличие от relief/disappointment, которые идут по ветке desirability.
+        var actions = new ActionDictionary();
+        var appraisal = new Appraisal();
+        appraisal.SetPraise(Action, 0.7f);
+        var evt = new GameEvent(PerceiverId, Action, PatientId, dc: 0f);
 
         var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
 
         Assert.Equal(0f, stimulus[EmotionKind.Pride]);
+        Assert.Equal(0f, stimulus[EmotionKind.Shame]);
+        Assert.Equal(0f, stimulus[EmotionKind.Admiration]);
+        Assert.Equal(0f, stimulus[EmotionKind.Anger]);
     }
 
     private static (ActionDictionary Actions, Appraisal Appraisal) BuildDictionaries(float effect, float attitude)
