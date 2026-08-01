@@ -104,7 +104,10 @@ public class RumorLearningTests
         bool adopted = ConnectionLearning.Learn(graph, alice, received, RelationshipWeights.SocialRelation);
 
         Assert.True(adopted);
-        Assert.Same(received, graph.GetNodeEdge(alice, bob, charlie));
+        var stored = graph.GetNodeEdge(alice, bob, charlie);
+        Assert.NotNull(stored);
+        Assert.NotSame(received, stored);
+        Assert.Equal(((SocialRelation)received.Relationship).Liking, ((SocialRelation)stored.Relationship).Liking, precision: 5);
     }
 
     [Fact]

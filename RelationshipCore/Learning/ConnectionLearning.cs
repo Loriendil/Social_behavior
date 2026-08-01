@@ -22,7 +22,7 @@ public static class ConnectionLearning
     /// <summary>
     /// Оценивает присланное ребро received с точки зрения learner. Если у learner ещё нет
     /// знания о паре (received.From, received.To), либо есть, но с меньшим весом, чем у
-    /// received, — записывает received в граф от имени learner (прямое ребро, если learner —
+    /// received, — записывает КОПИЮ received в граф от имени learner (прямое ребро, если learner —
     /// сам received.From, иначе косвенное — предположение о чужих отношениях) и возвращает true.
     /// Иначе оставляет существующее знание нетронутым и возвращает false.
     /// </summary>
@@ -35,7 +35,7 @@ public static class ConnectionLearning
             return false;
         }
 
-        graph.AddEdge(learner, received);
+        graph.AddEdge(learner, new Edge(received.From, received.To, received.Relationship));
         return true;
     }
 

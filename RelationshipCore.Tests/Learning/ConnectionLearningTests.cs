@@ -20,7 +20,10 @@ public class ConnectionLearningTests
         bool adopted = ConnectionLearning.Learn(graph, alice, received, RelationshipWeights.SocialRelation);
 
         Assert.True(adopted);
-        Assert.Same(received, graph.GetNodeEdge(alice, bob, charlie));
+        var stored = graph.GetNodeEdge(alice, bob, charlie);
+        Assert.NotNull(stored);
+        Assert.NotSame(received, stored);
+        Assert.Equal(((SocialRelation)received.Relationship).Liking, ((SocialRelation)stored.Relationship).Liking, precision: 5);
     }
 
     [Fact]
@@ -79,6 +82,41 @@ public class ConnectionLearningTests
     }
 
     [Fact]
+    public void Learn_DoesNotShareEdgeInstanceWithSender()
+    {
+        // E2-B5: Learn всегда копирует ребро, чтобы отправитель и получатель не делили один экземпляр.
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var charlie = new Node(3);
+        var received = new Edge(bob, charlie, new SocialRelation(liking: 0.6f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+
+        ConnectionLearning.Learn(graph, alice, received, RelationshipWeights.SocialRelation);
+
+        var stored = graph.GetNodeEdge(alice, bob, charlie);
+        Assert.NotSame(received, stored);
+    }
+
+    [Fact]
+    public void Learn_MutatingSenderEdgeAfterwards_DoesNotAffectLearner()
+    {
+        // E2-B5: изменение ребра отправителя после передачи не должно влиять на знание получателя.
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var charlie = new Node(3);
+        var received = new Edge(bob, charlie, new SocialRelation(liking: 0.6f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+
+        ConnectionLearning.Learn(graph, alice, received, RelationshipWeights.SocialRelation);
+
+        // Мутируем исходный экземпляр (в реальности отправитель делает это со своим ребром).
+        received.Relationship = new SocialRelation(liking: -0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f);
+
+        var stored = graph.GetNodeEdge(alice, bob, charlie)!.Relationship as SocialRelation;
+        Assert.Equal(0.6f, stored!.Liking, precision: 5);
+    }
+
+    [Fact]
     public void Learn_ReceivedEqualWeightToExisting_KeepsExisting()
     {
         var graph = new DeepGraph();
@@ -109,7 +147,10 @@ public class ConnectionLearningTests
         bool adopted = ConnectionLearning.Learn(graph, alice, new ConnectionMessage(received), RelationshipWeights.SocialRelation);
 
         Assert.True(adopted);
-        Assert.Same(received, graph.GetNodeEdge(alice, bob, charlie));
+        var stored = graph.GetNodeEdge(alice, bob, charlie);
+        Assert.NotNull(stored);
+        Assert.NotSame(received, stored);
+        Assert.Equal(((SocialRelation)received.Relationship).Liking, ((SocialRelation)stored.Relationship).Liking, precision: 5);
     }
 
     [Fact]
