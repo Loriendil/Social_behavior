@@ -151,6 +151,30 @@ public class OchsReferenceScenarioTests
         Assert.True(fearNeurotic > fearNeutral);
     }
 
+    [Fact]
+    public void BurglarInterrogation_ConfessionThreshold()
+    {
+        // E2-A3: после эмоционального сближения полицейский делится конфиденциальной
+        // информацией — familiarity растёт, и грабитель достигает порога признательности.
+        var s = CreateBurglarScenario();
+        s.Engine.RegisterNpc(Kidnapper);
+        s.Graph.AddNode(new Node(Kidnapper));
+
+        s.Engine.Perceive(Burglar, new GameEvent(Policeman, Arrest, Burglar, dc: 0.8f), time: 0f);
+        s.Engine.Perceive(Burglar, new GameEvent(Policeman, OfferCoffee, Burglar, dc: 0.6f), time: 1f);
+        s.Engine.Perceive(Burglar, new GameEvent(Kidnapper, RecallKidnapping, Burglar, dc: 1f), time: 2f);
+
+        s.Engine.SetInitialRelation(Policeman, Burglar, new SocialRelation(liking: 0.3f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        s.Engine.Perceive(Policeman, new GameEvent(Kidnapper, RecallKidnapping, Burglar, dc: 1f), time: 2f);
+        s.Engine.ObserveExpression(Burglar, Policeman, time: 2f);
+
+        s.Engine.TransferInformation(Policeman, Burglar, confidentiality: 0.8f, time: 3f);
+        s.Engine.TransferInformation(Policeman, Burglar, confidentiality: 1.0f, time: 4f);
+
+        float disclosure = s.Engine.MaxDisclosureLevel(Burglar, Policeman);
+        Assert.True(disclosure > 0.5f, $"MaxDisclosureLevel = {disclosure:F2}, expected > 0.5");
+    }
+
     // ===================== Сценарий 2: собеседование (стр. 292-295, рис. 11) =====================
 
     private const int Director = 1;

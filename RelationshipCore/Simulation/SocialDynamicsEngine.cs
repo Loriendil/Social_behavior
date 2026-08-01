@@ -93,9 +93,78 @@ public sealed class SocialDynamicsEngine
     }
 
     /// <summary>
-    /// Удаляет NPC из реестра движка вместе с узлом графа, всеми его рёбрами (прямыми
-    /// и косвенными, у него и у других узлов) и принятыми им слухами.
+    /// Передача информации от <paramref name="speakerId"/> к <paramref name="listenerId"/>
+    /// (статья, III-D-4): повышает familiarity в отношении listener → speaker пропорционально
+    /// конфиденциальности сказанного. Слушатель воспринимает доверие говорящего, поэтому
+    /// familiarity растёт направлением к источнику информации. confidentiality ∈ [0,1].
     /// </summary>
+    public void TransferInformation(int speakerId, int listenerId, float confidentiality, float time)
+    {
+        if (!_npcs.ContainsKey(speakerId))
+        {
+            throw new InvalidOperationException($"NPC {speakerId} не зарегистрирован в SocialDynamicsEngine.");
+        }
+
+        if (!_npcs.ContainsKey(listenerId))
+        {
+            throw new InvalidOperationException($"NPC {listenerId} не зарегистрирован в SocialDynamicsEngine.");
+        }
+
+        DecayToTime(GetState(speakerId), time);
+        DecayToTime(GetState(listenerId), time);
+
+        var from = Graph.GetNode(listenerId) ?? new Node(listenerId);
+        Graph.AddNode(from);
+        var to = Graph.GetNode(speakerId) ?? new Node(speakerId);
+        Graph.AddNode(to);
+
+        var current = Graph.GetEdge<SocialRelation>(from, to)?.Relationship as SocialRelation ?? SocialRelation.Neutral;
+        var updated = SocialRelationRules.FamiliarityFromInformationTransfer(current, confidentiality);
+        Graph.AddDirectEdge(new Edge(from, to, updated));
+    }
+
+    private const float MaxDisclosureLikingCoefficient = 0.3f;
+    private const float MaxDisclosureFamiliarityCoefficient = 0.5f;
+    private const float MaxDisclosureBaseline = 0.2f;
+
+    /// <summary>
+    /// Максимальная конфиденциальность информации, которую speaker готов сообщить listener
+    /// (статья, III-D-4: «one confides more in another when the former likes the latter»).
+    /// Зависит от liking и familiarity отношения speaker → listener; конкретные веса — расширение модели.
+    /// </summary>
+    public float MaxDisclosureLevel(int speakerId, int listenerId)
+    {
+        if (!_npcs.ContainsKey(speakerId))
+        {
+            throw new InvalidOperationException($"NPC {speakerId} не зарегистрирован в SocialDynamicsEngine.");
+        }
+
+        if (!_npcs.ContainsKey(listenerId))
+        {
+            throw new InvalidOperationException($"NPC {listenerId} не зарегистрирован в SocialDynamicsEngine.");
+        }
+
+        var relation = GetRelation(speakerId, listenerId);
+        return Math.Clamp(
+            MaxDisclosureLikingCoefficient * (relation.Liking + 1f)
+            + MaxDisclosureFamiliarityCoefficient * relation.Familiarity
+            + MaxDisclosureBaseline,
+            0f,
+            1f);
+    }
+
+    private SocialRelation GetRelation(int fromId, int toId)
+    {
+        var from = Graph.GetNode(fromId);
+        var to = Graph.GetNode(toId);
+        if (from is null || to is null)
+        {
+            return SocialRelation.Neutral;
+        }
+
+        return Graph.GetEdge<SocialRelation>(from, to)?.Relationship as SocialRelation ?? SocialRelation.Neutral;
+    }
+
     public bool RemoveNpc(int entityId)
     {
         if (!_npcs.ContainsKey(entityId))
