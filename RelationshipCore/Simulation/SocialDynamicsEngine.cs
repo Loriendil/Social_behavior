@@ -3,6 +3,7 @@ using RelationshipCore.Dynamics.Rules;
 using RelationshipCore.Edges;
 using RelationshipCore.Graphs;
 using RelationshipCore.Learning;
+using RelationshipCore.Nodes;
 
 namespace RelationshipCore.Simulation;
 
@@ -47,6 +48,120 @@ public sealed class SocialDynamicsEngine
         _npcs.TryGetValue(entityId, out var state)
             ? state
             : throw new InvalidOperationException($"NPC {entityId} не зарегистрирован в SocialDynamicsEngine.");
+
+    /// <summary>Пытается получить состояние зарегистрированного NPC.</summary>
+    public bool TryGetState(int entityId, out NpcState state)
+    {
+        if (_npcs.TryGetValue(entityId, out var value))
+        {
+            state = value;
+            return true;
+        }
+
+        state = null!;
+        return false;
+    }
+
+    /// <summary>Идентификаторы всех зарегистрированных NPC в порядке возрастания.</summary>
+    public IReadOnlyList<int> RegisteredNpcIds => _npcs.Keys.OrderBy(id => id).ToList();
+
+    /// <summary>
+    /// Продвигает время для всех зарегистрированных NPC, применяя затухание эмоций.
+    /// Не воспринимает событий — только decay.
+    /// </summary>
+    public void AdvanceTo(float time)
+    {
+        foreach (var state in _npcs.Values)
+        {
+            DecayToTime(state, time);
+        }
+    }
+
+    /// <summary>
+    /// Задаёт стартовое отношение <paramref name="fromId"/> → <paramref name="toId"/>
+    /// как прямое ребро графа. Используется для инициализации отношений между NPC;
+    /// дальнейшее изменение этого ребра идёт через динамику эмоций.
+    /// </summary>
+    public void SetInitialRelation(int fromId, int toId, SocialRelation relation)
+    {
+        var from = Graph.GetNode(fromId) ?? new Node(fromId);
+        Graph.AddNode(from);
+        var to = Graph.GetNode(toId) ?? new Node(toId);
+        Graph.AddNode(to);
+
+        Graph.AddDirectEdge(new Edge(from, to, relation));
+    }
+
+    /// <summary>
+    /// Удаляет NPC из реестра движка вместе с узлом графа, всеми его рёбрами (прямыми
+    /// и косвенными, у него и у других узлов) и принятыми им слухами.
+    /// </summary>
+    public bool RemoveNpc(int entityId)
+    {
+        if (!_npcs.ContainsKey(entityId))
+        {
+            return false;
+        }
+
+        _npcs.Remove(entityId);
+        _rumors.Remove(entityId);
+
+        var removed = Graph.GetNode(entityId);
+        if (removed is not null)
+        {
+            // Удаляем рёбра других узлов, которые ссылаются на удаляемую сущность.
+            foreach (var owner in Graph.Nodes.ToList())
+            {
+                if (owner.EntityId == entityId)
+                {
+                    continue;
+                }
+
+                var edgesToRemove = Graph.GetEdges(owner)
+                    .Where(e => e.From.EntityId == entityId || e.To.EntityId == entityId)
+                    .ToList();
+
+                foreach (var edge in edgesToRemove)
+                {
+                    Graph.RemoveEdge(owner, edge);
+                }
+            }
+
+            Graph.RemoveNode(removed);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Воспринимает событие от имени <paramref name="perceiverId"/> с единой валидацией.
+    /// Возвращает <c>false</c> и сообщение об ошибке, если воспринимающий или обязательные
+    /// участники события отсутствуют в модели.
+    /// </summary>
+    public bool TryPerceive(int perceiverId, GameEvent evt, float time, out string error)
+    {
+        if (!_npcs.TryGetValue(perceiverId, out _))
+        {
+            error = $"NPC {perceiverId} не зарегистрирован в SocialDynamicsEngine.";
+            return false;
+        }
+
+        if (Graph.GetNode(evt.PatientId) is null)
+        {
+            error = $"Узел пациента {evt.PatientId} отсутствует в графе.";
+            return false;
+        }
+
+        if (evt.AgentId > 0 && Graph.GetNode(evt.AgentId) is null)
+        {
+            error = $"Узел агента {evt.AgentId} отсутствует в графе.";
+            return false;
+        }
+
+        Perceive(perceiverId, evt, time);
+        error = string.Empty;
+        return true;
+    }
 
     /// <summary>
     /// Принимает слух от имени узла <paramref name="learnerId"/>, используя правило
@@ -94,6 +209,25 @@ public sealed class SocialDynamicsEngine
         var p = parameters ?? new RumorParameters();
         var relayed = item.ForRelay(tellerId, p.HopDecay, time);
         return ReceiveRumor(listenerId, relayed, time, p);
+    }
+
+    /// <summary>
+    /// Передаёт слух от <paramref name="tellerId"/> к <paramref name="listenerId"/> и,
+    /// если слух принят, воспринимает его как событие модели Ochs. Certainty деградирует
+    /// ровно один раз за хоп внутри этого метода.
+    /// </summary>
+    public bool RelayAndPerceive(
+        int tellerId,
+        int listenerId,
+        KnowledgeItem item,
+        float time,
+        out bool accepted,
+        RumorParameters? parameters = null)
+    {
+        var p = parameters ?? new RumorParameters();
+        var relayed = item.ForRelay(tellerId, p.HopDecay, time);
+        accepted = PerceiveRumor(listenerId, relayed, time, p);
+        return true;
     }
 
     /// <summary>

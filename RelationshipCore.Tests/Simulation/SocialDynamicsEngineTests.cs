@@ -1,6 +1,7 @@
 using RelationshipCore.Dynamics;
 using RelationshipCore.Edges;
 using RelationshipCore.Graphs;
+using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
 using RelationshipCore.Simulation;
 
@@ -354,6 +355,235 @@ public class SocialDynamicsEngineTests
 
         var relation = (SocialRelation)graph.GetEdge(aliceNode, bobNode)!.Relationship;
         Assert.Equal(0f, relation.Familiarity);
+    }
+
+    [Fact]
+    public void TryGetState_Registered_ReturnsTrueAndState()
+    {
+        var engine = CreateEngine(out _, out _);
+        var registered = engine.RegisterNpc(1);
+
+        bool ok = engine.TryGetState(1, out var state);
+
+        Assert.True(ok);
+        Assert.Same(registered, state);
+    }
+
+    [Fact]
+    public void TryGetState_Unregistered_ReturnsFalse()
+    {
+        var engine = CreateEngine(out _, out _);
+
+        bool ok = engine.TryGetState(42, out var state);
+
+        Assert.False(ok);
+        Assert.Null(state);
+    }
+
+    [Fact]
+    public void RegisteredNpcIds_ReturnsOrderedIds()
+    {
+        var engine = CreateEngine(out _, out _);
+        engine.RegisterNpc(5);
+        engine.RegisterNpc(1);
+        engine.RegisterNpc(3);
+
+        Assert.Equal(new[] { 1, 3, 5 }, engine.RegisteredNpcIds);
+    }
+
+    [Fact]
+    public void AdvanceTo_DecaysAllNpcs()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -1f);
+
+        var first = engine.RegisterNpc(1);
+        var second = engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+
+        first.Appraisal.SetAttitude(1, 1f);
+        engine.Perceive(1, new GameEvent(agentId: 2, action: Arrest, patientId: 1, dc: 1f), time: 0f);
+        float distressBefore = first.Emotions[EmotionKind.Distress];
+
+        engine.AdvanceTo(5f);
+
+        Assert.True(first.Emotions[EmotionKind.Distress] < distressBefore);
+        Assert.Equal(5f, first.LastUpdateTime);
+        Assert.Equal(5f, second.LastUpdateTime);
+    }
+
+    [Fact]
+    public void SetInitialRelation_CreatesDirectEdge()
+    {
+        var engine = CreateEngine(out var graph, out _);
+        engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+
+        engine.SetInitialRelation(1, 2, new SocialRelation(0.5f, -0.3f, 0.1f, 0.2f));
+
+        var edge = graph.GetEdge<SocialRelation>(graph.GetNode(1)!, graph.GetNode(2)!);
+        Assert.NotNull(edge);
+        var relation = (SocialRelation)edge!.Relationship;
+        Assert.Equal(0.5f, relation.Liking, precision: 5);
+        Assert.Equal(-0.3f, relation.Dominance, precision: 5);
+        Assert.Equal(0.1f, relation.Familiarity, precision: 5);
+        Assert.Equal(0.2f, relation.Solidarity, precision: 5);
+    }
+
+    [Fact]
+    public void RemoveNpc_RemovesStateNodeEdgesAndRumors()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -1f);
+
+        engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+        graph.AddCommonEdge(graph.GetNode(1)!, graph.GetNode(2)!, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        engine.ReceiveRumor(1, new KnowledgeItem(2, 1, SocialRelation.Neutral, 1f, 2, 0f), 0f);
+        Assert.Single(engine.RumorsOf(1));
+
+        bool removed = engine.RemoveNpc(1);
+
+        Assert.True(removed);
+        Assert.False(engine.TryGetState(1, out _));
+        Assert.Null(graph.GetNode(1));
+        Assert.Empty(engine.RumorsOf(1));
+        Assert.Null(graph.GetEdge<SocialRelation>(graph.GetNode(2)!, graph.GetNode(1)!));
+    }
+
+    [Fact]
+    public void RemoveNpc_RemovesIncomingEdgesFromOtherNodes()
+    {
+        var engine = CreateEngine(out var graph, out _);
+        engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+        graph.AddDirectEdge(new Edge(graph.GetNode(2)!, graph.GetNode(1)!, new SocialRelation(0.5f, 0f, 0f, 0f)));
+
+        engine.RemoveNpc(1);
+
+        Assert.Null(graph.GetEdge<SocialRelation>(graph.GetNode(2)!, graph.GetNode(1)!));
+    }
+
+    [Fact]
+    public void RemoveNpc_RemovesIndirectEdgesMentioningIt()
+    {
+        var engine = CreateEngine(out var graph, out _);
+        engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        engine.RegisterNpc(3);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+        graph.AddNode(new Node(3));
+        // Косвенное ребро у узла 3: "знание 3: 1 -> 2".
+        graph.AddEdge(graph.GetNode(3)!, new Edge(graph.GetNode(1)!, graph.GetNode(2)!, SocialRelation.Neutral));
+
+        engine.RemoveNpc(1);
+
+        Assert.Empty(graph.GetEdges(graph.GetNode(3)!));
+    }
+
+    [Fact]
+    public void RemoveNpc_Twice_ReturnsFalseSecondTime()
+    {
+        var engine = CreateEngine(out var graph, out _);
+        engine.RegisterNpc(1);
+        graph.AddNode(new Node(1));
+
+        Assert.True(engine.RemoveNpc(1));
+        Assert.False(engine.RemoveNpc(1));
+    }
+
+    [Fact]
+    public void TryPerceive_Valid_ReturnsTrue()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -1f);
+
+        var npc = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+        npc.Appraisal.SetAttitude(1, 0.5f);
+
+        bool ok = engine.TryPerceive(1, new GameEvent(agentId: 2, action: Arrest, patientId: 1, dc: 1f), 0f, out string error);
+
+        Assert.True(ok);
+        Assert.Empty(error);
+        Assert.True(npc.Emotions[EmotionKind.Distress] > 0f);
+    }
+
+    [Fact]
+    public void TryPerceive_UnregisteredPerceiver_ReturnsFalse()
+    {
+        var engine = CreateEngine(out _, out _);
+
+        bool ok = engine.TryPerceive(1, new GameEvent(agentId: 2, action: Arrest, patientId: 1, dc: 1f), 0f, out string error);
+
+        Assert.False(ok);
+        Assert.Contains("NPC 1 не зарегистрирован", error);
+    }
+
+    [Fact]
+    public void TryPerceive_MissingPatient_ReturnsFalse()
+    {
+        var engine = CreateEngine(out _, out _);
+        engine.RegisterNpc(1);
+
+        bool ok = engine.TryPerceive(1, new GameEvent(agentId: 2, action: Arrest, patientId: 42, dc: 1f), 0f, out string error);
+
+        Assert.False(ok);
+        Assert.Contains("пациента 42", error);
+    }
+
+    [Fact]
+    public void TryPerceive_MissingAgent_ReturnsFalse()
+    {
+        var engine = CreateEngine(out var graph, out _);
+        engine.RegisterNpc(1);
+        graph.AddNode(new Node(1));
+
+        bool ok = engine.TryPerceive(1, new GameEvent(agentId: 42, action: Arrest, patientId: 1, dc: 1f), 0f, out string error);
+
+        Assert.False(ok);
+        Assert.Contains("агента 42", error);
+    }
+
+    [Fact]
+    public void RelayAndPerceive_Accepted_Perceived()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -1f);
+
+        engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+        graph.AddCommonEdge(graph.GetNode(1)!, graph.GetNode(2)!, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        var item = new KnowledgeItem(1, 2, SocialRelation.Neutral, 1f, 1, 0f);
+        bool ok = engine.RelayAndPerceive(1, 2, item, 0f, out bool accepted);
+
+        Assert.True(ok);
+        Assert.True(accepted);
+        var rumor = Assert.Single(engine.RumorsOf(2));
+        Assert.Equal(0.8f, rumor.Certainty, precision: 5);
+    }
+
+    [Fact]
+    public void ActionDictionary_Remove_ExistingAndMissing()
+    {
+        var actions = new ActionDictionary();
+        actions.SetEffect(Arrest, -0.5f);
+
+        Assert.True(actions.Remove(Arrest));
+        Assert.Equal(0f, actions.GetEffect(Arrest));
+        Assert.False(actions.Remove(Arrest));
     }
 
     private static void FloatAssertEqualPersonality(Personality expected, Personality actual)
