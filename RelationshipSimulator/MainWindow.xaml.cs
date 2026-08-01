@@ -87,14 +87,76 @@ public partial class MainWindow : Window
             return;
         }
 
-        // API ядра не предоставляет удаление NPC из движка, поэтому удаляем только из UI-графа.
-        var node = _graph.GetNode(row.EntityId);
-        if (node is not null)
+        int id = row.EntityId;
+        int affectedRows =
+            Attitudes.Count(r => r.OwnerId == id || r.TargetEntityId == id) +
+            Praises.Count(r => r.OwnerId == id) +
+            Events.Count(r => r.PerceiverId == id || r.AgentId == id || r.PatientId == id) +
+            Rumors.Count(r => r.SourceId == id || r.ListenerId == id || r.AgentId == id || r.PatientId == id);
+
+        string message = affectedRows > 0
+            ? $"Удалить персонажа {id}? Это затронет {affectedRows} строк в других таблицах (отношения, оценки, события, слухи)."
+            : $"Удалить персонажа {id}?";
+
+        if (MessageBox.Show(message, "Подтверждение удаления", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
         {
-            _graph.RemoveNode(node);
+            return;
         }
 
-        Npcs.Remove(row);
+        DeleteNpc(id);
+    }
+
+    /// <summary>
+    /// Удаляет NPC из движка и всех UI-коллекций, каскадно задевая строки, которые на него ссылаются.
+    /// </summary>
+    private void DeleteNpc(int entityId)
+    {
+        _engine.RemoveNpc(entityId);
+
+        var row = Npcs.FirstOrDefault(r => r.EntityId == entityId);
+        if (row is not null)
+        {
+            Npcs.Remove(row);
+        }
+
+        for (int i = Attitudes.Count - 1; i >= 0; i--)
+        {
+            var attitude = Attitudes[i];
+            if (attitude.OwnerId == entityId || attitude.TargetEntityId == entityId)
+            {
+                Attitudes.RemoveAt(i);
+            }
+        }
+
+        for (int i = Praises.Count - 1; i >= 0; i--)
+        {
+            if (Praises[i].OwnerId == entityId)
+            {
+                Praises.RemoveAt(i);
+            }
+        }
+
+        for (int i = Events.Count - 1; i >= 0; i--)
+        {
+            var evt = Events[i];
+            if (evt.PerceiverId == entityId || evt.AgentId == entityId || evt.PatientId == entityId)
+            {
+                Events.RemoveAt(i);
+            }
+        }
+
+        for (int i = Rumors.Count - 1; i >= 0; i--)
+        {
+            var rumor = Rumors[i];
+            if (rumor.SourceId == entityId || rumor.ListenerId == entityId || rumor.AgentId == entityId || rumor.PatientId == entityId)
+            {
+                Rumors.RemoveAt(i);
+            }
+        }
+
+        RefreshStoredRumors();
+        RebuildChart();
+        RefreshGraph();
     }
 
     private void AddAction_Click(object sender, RoutedEventArgs e)
@@ -106,7 +168,55 @@ public partial class MainWindow : Window
 
     private void DeleteAction_Click(object sender, RoutedEventArgs e)
     {
-        if (ActionGrid.SelectedItem is ActionRow row)
+        if (ActionGrid.SelectedItem is not ActionRow row)
+        {
+            return;
+        }
+
+        int actionId = row.ActionId;
+        string message = $"Удалить действие {actionId}? Это затронет связанные оценки, события и слухи.";
+
+        if (MessageBox.Show(message, "Подтверждение удаления", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        DeleteAction(actionId);
+    }
+
+    /// <summary>
+    /// Удаляет действие из словаря эффектов и каскадно удаляет строки, которые на него ссылаются.
+    /// </summary>
+    private void DeleteAction(int actionId)
+    {
+        _actions.Remove(new ActionId(actionId));
+
+        for (int i = Praises.Count - 1; i >= 0; i--)
+        {
+            if (Praises[i].ActionId == actionId)
+            {
+                Praises.RemoveAt(i);
+            }
+        }
+
+        for (int i = Events.Count - 1; i >= 0; i--)
+        {
+            if (Events[i].ActionId == actionId)
+            {
+                Events.RemoveAt(i);
+            }
+        }
+
+        for (int i = Rumors.Count - 1; i >= 0; i--)
+        {
+            if (Rumors[i].ActionId == actionId)
+            {
+                Rumors.RemoveAt(i);
+            }
+        }
+
+        var row = Actions.FirstOrDefault(r => r.ActionId == actionId);
+        if (row is not null)
         {
             Actions.Remove(row);
         }

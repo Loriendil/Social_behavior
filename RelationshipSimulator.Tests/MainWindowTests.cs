@@ -305,6 +305,96 @@ public class MainWindowTests
         });
     }
 
+    [Fact]
+    public void DeleteNpc_RemovedNpcDoesNotSurviveSaveLoad()
+    {
+        // E1-W2: удаление NPC должно доходить до движка — иначе save/load воскрешает его.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+
+            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            engine.SetInitialRelation(1, 2, new SocialRelation(0.5f, 0f, 0f, 0f));
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 2, (_, _, _) => false));
+            window.Praises.Add(new PraiseRow(engine, 1, 1));
+
+            InvokePrivate(window, "DeleteNpc", new[] { typeof(int) }, new object?[] { 1 });
+
+            Assert.Single(window.Npcs);
+            Assert.Equal(2, window.Npcs[0].EntityId);
+            Assert.False(engine.TryGetState(1, out _));
+
+            var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine));
+            var loaded = SnapshotMapper.Restore(SnapshotJson.Deserialize(json));
+            Assert.Single(loaded.Engine.RegisteredNpcIds);
+            Assert.Equal(2, loaded.Engine.RegisteredNpcIds[0]);
+        });
+    }
+
+    [Fact]
+    public void DeleteNpc_CascadesAttitudeAndPraiseRows()
+    {
+        // E1-W2: удаление NPC каскадно убирает строки, которые на него ссылаются.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+
+            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 2, (_, _, _) => false));
+            window.Praises.Add(new PraiseRow(engine, 1, 1));
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1 });
+            window.Rumors.Add(new RumorRow { SourceId = 1, ListenerId = 2, AgentId = 1, ActionId = 1, PatientId = 2 });
+
+            InvokePrivate(window, "DeleteNpc", new[] { typeof(int) }, new object?[] { 1 });
+
+            Assert.Empty(window.Attitudes);
+            Assert.Empty(window.Praises);
+            Assert.Empty(window.Events);
+            Assert.Empty(window.Rumors);
+        });
+    }
+
+    [Fact]
+    public void DeleteAction_RemovesEffectFromDictionary()
+    {
+        // E1-W2: удаление действия убирает эффект из ActionDictionary и каскадно чистит UI-строки.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            window.Actions[0].Effect = -0.7f;
+
+            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            window.Praises.Add(new PraiseRow(engine, 1, 1));
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1 });
+            window.Rumors.Add(new RumorRow { SourceId = 1, ListenerId = 1, AgentId = 1, ActionId = 1, PatientId = 1 });
+
+            InvokePrivate(window, "DeleteAction", new[] { typeof(int) }, new object?[] { 1 });
+
+            Assert.Equal(0f, engine.Actions.GetEffect(new ActionId(1)), precision: 5);
+            Assert.Empty(window.Actions);
+            Assert.Empty(window.Praises);
+            Assert.Empty(window.Events);
+            Assert.Empty(window.Rumors);
+        });
+    }
+
     private static object GetPrivateField(MainWindow window, string name)
     {
         var field = typeof(MainWindow).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
@@ -326,6 +416,18 @@ public class MainWindowTests
         // Обработчики *_Click ждут (sender, e); методы без параметров — пустой список.
         object?[] args = method!.GetParameters().Length == 0 ? Array.Empty<object?>() : new object?[] { null, null };
         method.Invoke(window, args);
+    }
+
+    private static void InvokePrivate(MainWindow window, string name, Type[] paramTypes, object?[] args)
+    {
+        var method = typeof(MainWindow).GetMethod(
+            name,
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+            null,
+            paramTypes,
+            null);
+        Assert.True(method is not null, $"Метод {name} не найден.");
+        method!.Invoke(window, args);
     }
 
     private sealed class TempFile : IDisposable
