@@ -10,25 +10,42 @@ namespace RelationshipCore.Dynamics.Rules;
 /// </summary>
 internal static class EmotionValence
 {
-    /// <summary>Рис. 4: "emotions of i caused by j" → +liking.</summary>
+    /// <summary>
+    /// Рис. 4: "emotions of i caused by j" → +liking.
+    /// Примечание: <see cref="EmotionKind.Pride"/> теоретически попадает сюда, но в текущей
+    /// модели недостижим — pride порождается только при <c>perceiver == agent</c>, а
+    /// <see cref="SocialDynamicsEngine.Perceive"/> отбрасывает социальный эффект для
+    /// самопричинённых эмоций (causeId == perceiverId). См. E2-A6.
+    /// </summary>
     public static readonly EmotionKind[] LikingPositive =
     {
         EmotionKind.Joy, EmotionKind.Hope, EmotionKind.Admiration, EmotionKind.Pride,
     };
 
-    /// <summary>Рис. 4: "emotions of i caused by j" → -liking.</summary>
+    /// <summary>
+    /// Рис. 4: "emotions of i caused by j" → -liking.
+    /// Примечание: <see cref="EmotionKind.Shame"/> теоретически попадает сюда, но в текущей
+    /// модели недостижим по той же причине, что и pride (самопричинённые эмоции не обновляют
+    /// социальное ребро). См. E2-A6.
+    /// </summary>
     public static readonly EmotionKind[] LikingNegative =
     {
         EmotionKind.Distress, EmotionKind.Fear, EmotionKind.Anger, EmotionKind.Shame,
     };
 
-    /// <summary>Рис. 5: "emotions of i caused by j" → +dominance.</summary>
+    /// <summary>
+    /// Рис. 5: "emotions of i caused by j" → +dominance.
+    /// Примечание: <see cref="EmotionKind.Pride"/> здесь недостижим (самопричинённая эмоция
+    /// не обновляет социальное ребро). См. E2-A6.
+    /// </summary>
     public static readonly EmotionKind[] DominancePositive = { EmotionKind.Pride, EmotionKind.Anger };
 
     /// <summary>
     /// Рис. 5: "emotions of i caused by j" → -dominance. Текст статьи (раздел IV-D-2) явно
     /// перечисляет 4 эмоции ("fear, distress, admiration, or shame"), хотя на самой диаграмме
     /// shame визуально отсутствует (вероятно, опечатка в оригинале) — доверяем тексту.
+    /// Примечание: <see cref="EmotionKind.Shame"/> здесь недостижим по той же причине, что и
+    /// pride (самопричинённые эмоции не обновляют социальное ребро). См. E2-A6.
     /// </summary>
     public static readonly EmotionKind[] DominanceNegative =
     {
@@ -38,7 +55,12 @@ internal static class EmotionValence
     /// <summary>Рис. 5: "emotions expressed by j" → +dominance у наблюдателя i. Только эти две.</summary>
     public static readonly EmotionKind[] DominanceExpressedPositive = { EmotionKind.Fear, EmotionKind.Distress };
 
-    /// <summary>Рис. 6: "emotions of i caused by j" → -solidarity.</summary>
+    /// <summary>
+    /// Рис. 6: "emotions of i caused by j" → -solidarity.
+    /// Примечание: <see cref="EmotionKind.Shame"/> здесь недостижим (самопричинённые эмоции не
+    /// обновляют социальное ребро). <see cref="EmotionKind.Anger"/> достижим через слухи или
+    /// чужие действия. См. E2-A6.
+    /// </summary>
     public static readonly EmotionKind[] SolidarityNegative =
     {
         EmotionKind.Distress, EmotionKind.Fear, EmotionKind.Disappointment, EmotionKind.Shame, EmotionKind.Anger,

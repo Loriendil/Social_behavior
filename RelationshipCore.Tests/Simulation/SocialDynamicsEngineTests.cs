@@ -135,19 +135,34 @@ public class SocialDynamicsEngineTests
         Assert.True(npc.Emotions[EmotionKind.Distress] > expectedMinimalDecay - 0.05f);
     }
 
-    [Fact]
-    public void Perceive_SelfInflictedEvent_DoesNotThrowAndSkipsSelfRelation()
+    [Theory]
+    [InlineData(0.7f, EmotionKind.Pride)]
+    [InlineData(-0.7f, EmotionKind.Shame)]
+    public void PrideAndShame_NeverReachSocialUpdate_ByConstruction(float praise, EmotionKind expectedKind)
     {
+        // E2-A6: pride/shame порождаются только при perceiver == agent, но Perceive отбрасывает
+        // социальный эффект для самопричинённых эмоций. Это намеренное свойство модели:
+        // эмоция есть, а ребро "к себе" не обновляется. Документируем тестом, чтобы не искали баг.
         var engine = CreateEngine(out var graph, out var actions);
-        actions.SetEffect(Offer, 1f);
+        var action = new ActionId(7);
+        actions.SetEffect(action, 0.5f);
 
-        var pc = engine.RegisterNpc(1);
-        pc.Appraisal.SetAttitude(1, 0.5f);
+        var perceiver = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
         graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+        engine.SetInitialRelation(1, 2, new SocialRelation(liking: 0.3f, dominance: 0.1f, familiarity: 0f, solidarity: 0.2f));
 
-        engine.Perceive(1, new GameEvent(agentId: 1, action: Offer, patientId: 1, dc: 1f), time: 0f);
+        perceiver.Appraisal.SetAttitude(1, 0.9f);
+        perceiver.Appraisal.SetPraise(action, praise);
 
-        Assert.True(pc.Emotions[EmotionKind.Joy] > 0f);
+        engine.Perceive(1, new GameEvent(agentId: 1, action, patientId: 2, dc: 1f), time: 0f);
+
+        Assert.True(perceiver.Emotions[expectedKind] > 0f);
+        var relation = (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+        Assert.Equal(0.3f, relation.Liking, precision: 5);
+        Assert.Equal(0.1f, relation.Dominance, precision: 5);
+        Assert.Equal(0.2f, relation.Solidarity, precision: 5);
     }
 
     [Fact]
