@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows;
 using RelationshipCore.Dynamics;
@@ -18,17 +18,37 @@ public class MainWindowTests
     /// </summary>
     private static void RunInSta(Action action)
     {
+        Exception? captured = null;
         var thread = new Thread(() =>
         {
-            action();
-            // Явно завершаем Dispatcher WPF, иначе поток не остановится.
-            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvokeShutdown(
-                System.Windows.Threading.DispatcherPriority.Background);
+            try { action(); }
+            catch (Exception ex) { captured = ex; }
+            finally
+            {
+                // Явно завершаем Dispatcher WPF, иначе поток не остановится.
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvokeShutdown(
+                    System.Windows.Threading.DispatcherPriority.Background);
+            }
         });
         thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;               // не держать процесс при таймауте
         thread.Start();
-        thread.Join(TimeSpan.FromSeconds(10));
-        Assert.False(thread.IsAlive, "STA-поток не завершился вовремя.");
+
+        bool finished = thread.Join(TimeSpan.FromSeconds(10));
+        if (captured is not null)
+        {
+            ExceptionDispatchInfo.Capture(captured).Throw();
+        }
+
+        Assert.True(finished, "STA-поток не завершился вовремя.");
+    }
+
+    [Fact]
+    public void RunInSta_PropagatesAssertionFailure()
+    {
+        var ex = Assert.Throws<Xunit.Sdk.XunitException>(() =>
+            RunInSta(() => throw new Xunit.Sdk.XunitException("Намеренный провал для проверки проброса.")));
+        Assert.Contains("Намеренный провал", ex.Message);
     }
 
     [Fact]
@@ -36,17 +56,18 @@ public class MainWindowTests
     {
         RunInSta(() =>
         {
-            var window = new MainWindow();
+            using var host = new WindowHost();
+            var window = host.Window;
             window.Show();
 
             // Добавляем NPC, но не запускаем сценарий — все эмоции должны быть нулевыми.
             var addMethod = typeof(MainWindow).GetMethod("AddNpc_Click", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Debug.Assert(addMethod != null);
+            Assert.NotNull(addMethod);
             addMethod.Invoke(window, new object?[] { null, null });
             addMethod.Invoke(window, new object?[] { null, null });
 
             var buildMethod = typeof(MainWindow).GetMethod("BuildResultsSummary", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Debug.Assert(buildMethod != null);
+            Assert.NotNull(buildMethod);
             string summary = (string)buildMethod.Invoke(window, null)!;
 
             Assert.Contains("Joy=0.00", summary);
@@ -59,8 +80,6 @@ public class MainWindowTests
             Assert.Contains("Shame=0.00", summary);
             Assert.Contains("Admiration=0.00", summary);
             Assert.Contains("Anger=0.00", summary);
-
-            window.Close();
         });
     }
 
@@ -73,14 +92,17 @@ public class MainWindowTests
             var engine = CreateEngineWithData();
             var snapshot = SnapshotMapper.Capture(engine);
 
-            var window = new MainWindow();
+            using var host = new WindowHost();
+            var window = host.Window;
             window.Show();
 
             // Подменяем движок окна на подготовленный, как это делает LoadSimulation_Click.
             var engineField = typeof(MainWindow).GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             var graphField = typeof(MainWindow).GetField("_graph", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             var actionsField = typeof(MainWindow).GetField("_actions", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Debug.Assert(engineField != null && graphField != null && actionsField != null);
+            Assert.NotNull(engineField);
+            Assert.NotNull(graphField);
+            Assert.NotNull(actionsField);
             engineField.SetValue(window, engine);
             graphField.SetValue(window, engine.Graph);
             actionsField.SetValue(window, engine.Actions);
@@ -88,7 +110,7 @@ public class MainWindowTests
             var restoreMethod = typeof(MainWindow).GetMethod(
                 "RestoreCollectionsFromSnapshot",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Debug.Assert(restoreMethod != null);
+            Assert.NotNull(restoreMethod);
             restoreMethod.Invoke(window, new object?[] { snapshot });
 
             var npcsProp = typeof(MainWindow).GetProperty("Npcs");
@@ -108,8 +130,6 @@ public class MainWindowTests
             Assert.Equal(1, Enumerate(attitudes));
             Assert.Equal(1, Enumerate(praises));
             Assert.Equal(0, Enumerate(rumors)); // исходящие слухи не сохраняются
-
-            window.Close();
         });
     }
 
@@ -125,13 +145,16 @@ public class MainWindowTests
             };
             var snapshot = SnapshotMapper.Capture(engine, events);
 
-            var window = new MainWindow();
+            using var host = new WindowHost();
+            var window = host.Window;
             window.Show();
 
             var engineField = typeof(MainWindow).GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             var graphField = typeof(MainWindow).GetField("_graph", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             var actionsField = typeof(MainWindow).GetField("_actions", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Debug.Assert(engineField != null && graphField != null && actionsField != null);
+            Assert.NotNull(engineField);
+            Assert.NotNull(graphField);
+            Assert.NotNull(actionsField);
             engineField.SetValue(window, engine);
             graphField.SetValue(window, engine.Graph);
             actionsField.SetValue(window, engine.Actions);
@@ -139,7 +162,7 @@ public class MainWindowTests
             var restoreMethod = typeof(MainWindow).GetMethod(
                 "RestoreCollectionsFromSnapshot",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Debug.Assert(restoreMethod != null);
+            Assert.NotNull(restoreMethod);
             restoreMethod.Invoke(window, new object?[] { snapshot });
 
             // П. 5.5: события восстановлены в таблицу «Сценарий».
@@ -156,8 +179,6 @@ public class MainWindowTests
             var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
             Assert.Contains("Joy=0.00", resultsText.Text);
             Assert.Empty(window.StoredRumors);
-
-            window.Close();
         });
     }
 
@@ -169,7 +190,8 @@ public class MainWindowTests
         // не торчит в UI; конфигурация таблиц (NPC, действия) при этом сохраняется.
         RunInSta(() =>
         {
-            var window = new MainWindow();
+            using var host = new WindowHost();
+            var window = host.Window;
             window.Show();
 
             InvokePrivate(window, "AddNpc_Click"); // NPC 1
@@ -207,8 +229,6 @@ public class MainWindowTests
             // Блок «Результат» показывает нули, а не прошлые эмоции.
             var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
             Assert.Contains("Distress=0.00", resultsText.Text);
-
-            window.Close();
         });
     }
 
@@ -218,13 +238,12 @@ public class MainWindowTests
         // П. 5.1: до первого сохранения/загрузки индикатор показывает «<новая симуляция>».
         RunInSta(() =>
         {
-            var window = new MainWindow();
+            using var host = new WindowHost();
+            var window = host.Window;
             window.Show();
 
             var indicator = (System.Windows.Controls.TextBlock)GetPrivateField(window, "FileIndicatorText");
             Assert.Equal("Файл: <новая симуляция>", indicator.Text);
-
-            window.Close();
         });
     }
 
@@ -234,26 +253,19 @@ public class MainWindowTests
         // П. 5.1: при заданном пути индикатор показывает имя файла и дату изменения.
         RunInSta(() =>
         {
-            string tempFile = Path.Combine(Path.GetTempPath(), "indicator_smoke_test.json");
-            File.WriteAllText(tempFile, "{}");
-            try
-            {
-                var window = new MainWindow();
-                window.Show();
+            using var tempFile = new TempFile();
+            File.WriteAllText(tempFile.Path, "{}");
 
-                SetPrivateField(window, "_currentFilePath", tempFile);
-                InvokePrivate(window, "UpdateFileIndicator");
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
 
-                var indicator = (System.Windows.Controls.TextBlock)GetPrivateField(window, "FileIndicatorText");
-                Assert.Contains("indicator_smoke_test.json", indicator.Text);
-                Assert.Contains("изменён:", indicator.Text);
+            SetPrivateField(window, "_currentFilePath", tempFile.Path);
+            InvokePrivate(window, "UpdateFileIndicator");
 
-                window.Close();
-            }
-            finally
-            {
-                File.Delete(tempFile);
-            }
+            var indicator = (System.Windows.Controls.TextBlock)GetPrivateField(window, "FileIndicatorText");
+            Assert.Contains(Path.GetFileName(tempFile.Path), indicator.Text);
+            Assert.Contains("изменён:", indicator.Text);
         });
     }
 
@@ -264,7 +276,8 @@ public class MainWindowTests
         // и возвращает индикатор файла в «<новая симуляция>».
         RunInSta(() =>
         {
-            var window = new MainWindow();
+            using var host = new WindowHost();
+            var window = host.Window;
             window.Show();
 
             InvokePrivate(window, "AddNpc_Click");
@@ -289,32 +302,47 @@ public class MainWindowTests
             // Движок пересоздан с нуля: NPC 1 больше не зарегистрирован.
             var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
             Assert.Throws<InvalidOperationException>(() => engine.GetState(1));
-
-            window.Close();
         });
     }
 
     private static object GetPrivateField(MainWindow window, string name)
     {
         var field = typeof(MainWindow).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        Debug.Assert(field != null, $"Поле {name} не найдено.");
-        return field.GetValue(window)!;
+        Assert.True(field is not null, $"Поле {name} не найдено.");
+        return field!.GetValue(window)!;
     }
 
     private static void SetPrivateField(MainWindow window, string name, object? value)
     {
         var field = typeof(MainWindow).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        Debug.Assert(field != null, $"Поле {name} не найдено.");
-        field.SetValue(window, value);
+        Assert.True(field is not null, $"Поле {name} не найдено.");
+        field!.SetValue(window, value);
     }
 
     private static void InvokePrivate(MainWindow window, string name)
     {
         var method = typeof(MainWindow).GetMethod(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        Debug.Assert(method != null, $"Метод {name} не найден.");
+        Assert.True(method is not null, $"Метод {name} не найден.");
         // Обработчики *_Click ждут (sender, e); методы без параметров — пустой список.
-        object?[] args = method.GetParameters().Length == 0 ? Array.Empty<object?>() : new object?[] { null, null };
+        object?[] args = method!.GetParameters().Length == 0 ? Array.Empty<object?>() : new object?[] { null, null };
         method.Invoke(window, args);
+    }
+
+    private sealed class TempFile : IDisposable
+    {
+        public string Path { get; }
+        public TempFile() => Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), System.IO.Path.GetRandomFileName());
+        public void Dispose()
+        {
+            try { if (File.Exists(Path)) File.Delete(Path); } catch { /* игнорируем занятые файлы */ }
+        }
+    }
+
+    private sealed class WindowHost : IDisposable
+    {
+        public MainWindow Window { get; }
+        public WindowHost() => Window = new MainWindow();
+        public void Dispose() => Window.Close();
     }
 
     private static SocialDynamicsEngine CreateEngineWithData()
@@ -351,7 +379,8 @@ public class MainWindowTests
     {
         RunInSta(() =>
         {
-            var window = new MainWindow();
+            using var host = new WindowHost();
+            var window = host.Window;
             window.Show();
 
             // 5 персонажей (EntityId 1..5).
@@ -412,32 +441,23 @@ public class MainWindowTests
             Assert.NotNull(indirectEdge);
 
             // Сохранение и загрузка.
-            string tempFile = Path.Combine(Path.GetTempPath(), "smoke_action_knowledge.json");
-            try
-            {
-                var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine));
-                File.WriteAllText(tempFile, json);
+            using var tempFile = new TempFile();
+            var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine));
+            File.WriteAllText(tempFile.Path, json);
 
-                var loaded = SnapshotMapper.Restore(SnapshotJson.Deserialize(File.ReadAllText(tempFile)));
-                var loadedEngine = loaded.Engine;
-                var loadedGraph = loaded.Graph;
+            var loaded = SnapshotMapper.Restore(SnapshotJson.Deserialize(File.ReadAllText(tempFile.Path)));
+            var loadedEngine = loaded.Engine;
+            var loadedGraph = loaded.Graph;
 
-                var loadedRumor = Assert.Single(loadedEngine.RumorsOf(5));
-                Assert.Equal(0.4f, loadedRumor.Certainty, precision: 5);
-                Assert.IsType<ActionKnowledge>(loadedRumor.Relationship);
+            var loadedRumor = Assert.Single(loadedEngine.RumorsOf(5));
+            Assert.Equal(0.4f, loadedRumor.Certainty, precision: 5);
+            Assert.IsType<ActionKnowledge>(loadedRumor.Relationship);
 
-                var loadedDirect = loadedGraph.GetEdge<SocialRelation>(loadedGraph.GetNode(5)!, loadedGraph.GetNode(1)!);
-                Assert.NotNull(loadedDirect);
-                var loadedIndirect = loadedGraph.GetIndirectEdges(loadedGraph.GetNode(5)!)
-                    .SingleOrDefault(e => e.From.EntityId == 1 && e.To.EntityId == 2);
-                Assert.NotNull(loadedIndirect);
-            }
-            finally
-            {
-                File.Delete(tempFile);
-            }
-
-            window.Close();
+            var loadedDirect = loadedGraph.GetEdge<SocialRelation>(loadedGraph.GetNode(5)!, loadedGraph.GetNode(1)!);
+            Assert.NotNull(loadedDirect);
+            var loadedIndirect = loadedGraph.GetIndirectEdges(loadedGraph.GetNode(5)!)
+                .SingleOrDefault(e => e.From.EntityId == 1 && e.To.EntityId == 2);
+            Assert.NotNull(loadedIndirect);
         });
     }
 }
