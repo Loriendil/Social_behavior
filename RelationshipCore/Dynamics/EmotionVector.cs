@@ -54,5 +54,23 @@ public readonly struct EmotionVector
         return new EmotionVector(values);
     }
 
+    /// <summary>
+    /// Возвращает новый вектор, в котором все компоненты ниже <paramref name="threshold"/>
+    /// обнулены. Используется для порога активации выражаемых эмоций (статья, III-C-3).
+    /// </summary>
+    public EmotionVector Gate(float threshold)
+    {
+        var values = new float[Count];
+        if (_values is not null)
+        {
+            for (int i = 0; i < Count; i++)
+            {
+                values[i] = _values[i] >= threshold ? _values[i] : 0f;
+            }
+        }
+
+        return new EmotionVector(values);
+    }
+
     private static float Clamp(float v) => Math.Clamp(v, 0f, 1f);
 }

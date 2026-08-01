@@ -212,6 +212,106 @@ public class SocialDynamicsEngineTests
     }
 
     [Fact]
+    public void ObserveExpression_SubThresholdEmotion_DoesNotAffectRelation()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        var weakArrest = new ActionId(99);
+        actions.SetEffect(weakArrest, -0.3f);
+        engine.Thresholds = new EmotionThresholds(activation: 0.5f, saturation: 0.9f);
+
+        var observer = engine.RegisterNpc(1);
+        var expresser = engine.RegisterNpc(2);
+        var observerNode = new Node(1);
+        var expresserNode = new Node(2);
+        graph.AddNode(observerNode);
+        graph.AddNode(expresserNode);
+        graph.AddCommonEdge(observerNode, expresserNode, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        expresser.Appraisal.SetAttitude(2, 0.5f);
+        engine.Perceive(2, new GameEvent(agentId: 1, action: weakArrest, patientId: 2, dc: 1f), time: 0f);
+        Assert.True(expresser.Emotions[EmotionKind.Distress] > 0f);
+        Assert.True(expresser.Emotions[EmotionKind.Distress] < 0.5f); // ниже порога активации
+
+        var before = (SocialRelation)graph.GetEdge(observerNode, expresserNode)!.Relationship;
+        engine.ObserveExpression(1, 2, time: 0f);
+        var after = (SocialRelation)graph.GetEdge(observerNode, expresserNode)!.Relationship;
+
+        Assert.Equal(before.Dominance, after.Dominance, precision: 5);
+        Assert.Equal(before.Liking, after.Liking, precision: 5);
+        Assert.Equal(before.Solidarity, after.Solidarity, precision: 5);
+    }
+
+    [Fact]
+    public void ObserveExpression_AboveThreshold_AffectsRelationAsBefore()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -1f);
+        engine.Thresholds = new EmotionThresholds(activation: 0.05f, saturation: 0.9f);
+
+        var observer = engine.RegisterNpc(1);
+        var expresser = engine.RegisterNpc(2);
+        var observerNode = new Node(1);
+        var expresserNode = new Node(2);
+        graph.AddNode(observerNode);
+        graph.AddNode(expresserNode);
+        graph.AddCommonEdge(observerNode, expresserNode, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        expresser.Appraisal.SetAttitude(2, 1f);
+        engine.Perceive(2, new GameEvent(agentId: 1, action: Arrest, patientId: 2, dc: 1f), time: 0f);
+
+        engine.ObserveExpression(1, 2, time: 0f);
+
+        var relation = (SocialRelation)graph.GetEdge(observerNode, expresserNode)!.Relationship;
+        Assert.True(relation.Dominance > 0f);
+    }
+
+    [Fact]
+    public void VisibleEmotions_GatesByActivation()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        var mildArrest = new ActionId(98);
+        actions.SetEffect(mildArrest, -0.5f);
+        engine.Thresholds = new EmotionThresholds(activation: 0.5f, saturation: 0.9f);
+
+        var npc = engine.RegisterNpc(1);
+        npc.Appraisal.SetAttitude(1, 0.5f);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+
+        engine.Perceive(1, new GameEvent(agentId: 2, action: mildArrest, patientId: 1, dc: 1f), time: 0f);
+        Assert.Equal(0.5f, npc.Emotions[EmotionKind.Distress], precision: 4);
+
+        var visible = engine.VisibleEmotions(1, time: 0f);
+        Assert.True(visible[EmotionKind.Distress] > 0f);
+
+        engine.Thresholds = new EmotionThresholds(activation: 0.6f, saturation: 0.9f);
+        visible = engine.VisibleEmotions(1, time: 0f);
+        Assert.Equal(0f, visible[EmotionKind.Distress], precision: 5);
+    }
+
+    [Fact]
+    public void IsOverwhelmed_TrueAboveSaturation()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        var mildArrest = new ActionId(97);
+        actions.SetEffect(mildArrest, -0.5f);
+        engine.Thresholds = new EmotionThresholds(activation: 0.1f, saturation: 0.3f);
+
+        var npc = engine.RegisterNpc(1);
+        npc.Appraisal.SetAttitude(1, 0.5f);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+
+        engine.Perceive(1, new GameEvent(agentId: 2, action: mildArrest, patientId: 1, dc: 1f), time: 0f);
+        Assert.Equal(0.5f, npc.Emotions[EmotionKind.Distress], precision: 4);
+
+        Assert.True(engine.IsOverwhelmed(1, time: 0f));
+
+        engine.Thresholds = new EmotionThresholds(activation: 0.1f, saturation: 0.99f);
+        Assert.False(engine.IsOverwhelmed(1, time: 0f));
+    }
+
+    [Fact]
     public void ObserveExpression_MatchingDistress_IncreasesSolidarity()
     {
         var engine = CreateEngine(out var graph, out var actions);

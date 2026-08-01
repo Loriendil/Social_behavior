@@ -15,6 +15,7 @@ namespace RelationshipCore.Persistence;
 /// <param name="Actions">Все действия словаря в порядке возрастания ActionId.</param>
 /// <param name="Rumors">Все принятые слухи по узлам-хранителям в стабильном порядке (с версии 2).</param>
 /// <param name="Events">События сценария в стабильном порядке (с версии 2, опционально).</param>
+/// <param name="Thresholds">Пороги активации/насыщения эмоций (с версии 3, опционально).</param>
 public sealed record SimulationSnapshot(
     [property: JsonPropertyName("version")] int Version,
     [property: JsonPropertyName("nodeIds")] IReadOnlyList<int> NodeIds,
@@ -22,7 +23,8 @@ public sealed record SimulationSnapshot(
     [property: JsonPropertyName("npcs")] IReadOnlyList<NpcSnapshot> Npcs,
     [property: JsonPropertyName("actions")] IReadOnlyList<ActionSnapshot> Actions,
     [property: JsonPropertyName("rumors")] IReadOnlyList<RumorSnapshot> Rumors,
-    [property: JsonPropertyName("events")] IReadOnlyList<EventSnapshot>? Events = null);
+    [property: JsonPropertyName("events")] IReadOnlyList<EventSnapshot>? Events = null,
+    [property: JsonPropertyName("thresholds")] EmotionThresholds? Thresholds = null);
 
 /// <summary>
 /// Сериализуемое представление одного ребра (прямого или косвенного).

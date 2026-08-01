@@ -14,7 +14,7 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>Текущая версия формата снапшота.</summary>
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -77,7 +77,7 @@ public static class SnapshotMapper
             .ThenBy(e => e.Dc)
             .ToList();
 
-        return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions, rumors, orderedEvents);
+        return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions, rumors, orderedEvents, engine.Thresholds);
     }
 
     /// <summary>
@@ -143,6 +143,11 @@ public static class SnapshotMapper
         }
 
         var engine = new SocialDynamicsEngine(graph, actions);
+        if (snapshot.Version >= 3 && snapshot.Thresholds is not null)
+        {
+            engine.Thresholds = snapshot.Thresholds;
+        }
+
         foreach (var npc in snapshot.Npcs.OrderBy(n => n.EntityId))
         {
             var state = engine.RegisterNpc(npc.EntityId, new Personality(npc.Extraversion, npc.Neuroticism));

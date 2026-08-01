@@ -284,7 +284,7 @@ public class SnapshotTests
     {
         var engine = CreateTestStand(out _, out _, out _, out _, out _);
         var registry = CreateRegistry();
-        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine), registry).Replace("\"version\": 2", "\"version\": 99");
+        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine), registry).Replace("\"version\": 3", "\"version\": 99");
 
         var ex = Assert.Throws<NotSupportedException>(() => SnapshotJson.Deserialize(json, registry));
         Assert.Contains("99", ex.Message);
@@ -437,6 +437,40 @@ public class SnapshotTests
         Assert.Equal(2, first.PatientId);
         Assert.Equal(1.0f, first.Dc, precision: 5);
         Assert.Equal(0.0f, first.Time, precision: 5);
+    }
+
+    [Fact]
+    public void Snapshot_Thresholds_RoundTrip()
+    {
+        var engine = CreateTestStand(out _, out _, out _, out _, out _);
+        engine.Thresholds = new EmotionThresholds(activation: 0.25f, saturation: 0.75f);
+
+        var registry = CreateRegistry();
+        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine), registry);
+        Assert.Contains("\"thresholds\"", json);
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(json, registry));
+        Assert.Equal(0.25f, restored.Engine.Thresholds.Activation, precision: 5);
+        Assert.Equal(0.75f, restored.Engine.Thresholds.Saturation, precision: 5);
+    }
+
+    [Fact]
+    public void Snapshot_PreviousVersion_UsesDefaultThresholds()
+    {
+        const string v2Json = """
+        {
+          "version": 2,
+          "nodeIds": [1, 2],
+          "edges": [],
+          "npcs": [],
+          "actions": [],
+          "rumors": []
+        }
+        """;
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(v2Json));
+        Assert.Equal(0.1f, restored.Engine.Thresholds.Activation, precision: 5);
+        Assert.Equal(0.9f, restored.Engine.Thresholds.Saturation, precision: 5);
     }
 
     [Fact]

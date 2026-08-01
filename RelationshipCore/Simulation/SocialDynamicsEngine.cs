@@ -18,15 +18,22 @@ public sealed class SocialDynamicsEngine
     private readonly Dictionary<int, NpcState> _npcs = new();
     private readonly Dictionary<int, List<KnowledgeItem>> _rumors = new();
 
-    public SocialDynamicsEngine(DeepGraph graph, ActionDictionary actions)
+    public SocialDynamicsEngine(DeepGraph graph, ActionDictionary actions, EmotionThresholds? thresholds = null)
     {
         Graph = graph;
         Actions = actions;
+        Thresholds = thresholds ?? new EmotionThresholds();
     }
 
     public DeepGraph Graph { get; }
 
     public ActionDictionary Actions { get; }
+
+    /// <summary>
+    /// Пороги активации и насыщения эмоций (статья, III-C-3). Можно менять в процессе
+    /// симуляции; новые значения применяются с следующего вызова.
+    /// </summary>
+    public EmotionThresholds Thresholds { get; set; }
 
     /// <summary>Все зарегистрированные NPC в порядке возрастания EntityId — только для чтения, для сериализации снапшота.</summary>
     public IReadOnlyCollection<NpcState> Npcs => _npcs.Values.OrderBy(n => n.EntityId).ToList();
@@ -163,6 +170,36 @@ public sealed class SocialDynamicsEngine
         }
 
         return Graph.GetEdge<SocialRelation>(from, to)?.Relationship as SocialRelation ?? SocialRelation.Neutral;
+    }
+
+    /// <summary>
+    /// Эмоции, видимые наблюдателю (выше порога активации), с ленивым затуханием
+    /// к моменту <paramref name="time"/>.
+    /// </summary>
+    public EmotionVector VisibleEmotions(int entityId, float time)
+    {
+        var state = GetState(entityId);
+        DecayToTime(state, time);
+        return state.Emotions.Gate(Thresholds.Activation);
+    }
+
+    /// <summary>
+    /// Подавлено ли рациональное решение: какая-либо эмоция выше порога насыщения
+    /// (статья, III-C-3).
+    /// </summary>
+    public bool IsOverwhelmed(int entityId, float time)
+    {
+        var state = GetState(entityId);
+        DecayToTime(state, time);
+        foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
+        {
+            if (state.Emotions[kind] >= Thresholds.Saturation)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public bool RemoveNpc(int entityId)
@@ -427,8 +464,9 @@ public sealed class SocialDynamicsEngine
         DecayToTime(observer, time);
         DecayToTime(expresser, time);
 
-        var delta = SocialRelationRules.FromObservedExpression(expresser.Emotions)
-            + SocialRelationRules.FromEmotionalCoincidence(observer.Emotions, expresser.Emotions);
+        var expressed = expresser.Emotions.Gate(Thresholds.Activation);
+        var delta = SocialRelationRules.FromObservedExpression(expressed)
+            + SocialRelationRules.FromEmotionalCoincidence(observer.Emotions, expressed);
 
         UpdateRelation(observerId, expresserId, delta);
     }
