@@ -2,7 +2,7 @@ using RelationshipCore.Dynamics;
 
 namespace RelationshipCore.Learning;
 
-/// <summary>Готовые функции веса для ConnectionLearning.Learn — насколько выражено/уверенно отношение, независимо от знака.</summary>
+/// <summary>Готовые функции веса и доверия для ConnectionLearning.Learn/LearnWithTrust.</summary>
 public static class RelationshipWeights
 {
     /// <summary>
@@ -13,5 +13,52 @@ public static class RelationshipWeights
     public static float SocialRelation(IRelationship relationship) =>
         relationship is SocialRelation sr
             ? MathF.Abs(sr.Liking) + MathF.Abs(sr.Dominance) + sr.Familiarity + sr.Solidarity
+            : 0f;
+
+    /// <summary>
+    /// Вес знания о действии. Само по себе ActionKnowledge не несёт «силы» (это факт,
+    /// а не мнение), поэтому за силу принимается константа: сравнение двух слухов
+    /// о ОДНОМ И ТОМ ЖЕ действии решается множителями trust × certainty в
+    /// <see cref="ConnectionLearning.LearnWithTrust"/>.
+    /// </summary>
+    public static float ActionKnowledge(IRelationship relationship) =>
+        relationship is ActionKnowledge ? 1f : 0f;
+
+    /// <summary>
+    /// Вес по умолчанию: SocialRelation или ActionKnowledge; для прочих типов — 0.
+    /// </summary>
+    public static float Default(IRelationship relationship)
+    {
+        if (relationship is SocialRelation)
+        {
+            return SocialRelation(relationship);
+        }
+
+        if (relationship is ActionKnowledge)
+        {
+            return ActionKnowledge(relationship);
+        }
+
+        return 0f;
+    }
+
+    // Коэффициенты доверия — расширение модели (диссертация О'Коннора формулу не даёт),
+    // но знакочувствительность требуется: друг доверяет, враг — нет.
+    private const float TrustLikingCoefficient = 0.6f;
+    private const float TrustFamiliarityCoefficient = 0.2f;
+    private const float TrustSolidarityCoefficient = 0.2f;
+
+    /// <summary>
+    /// Доверие к источнику по отношению learner → source (дисс., 4.4.2, 6.2.1: «believe a
+    /// friend, ignore an enemy»). Знакочувствительно: liking = -1 → 0, liking = +1 → 1.
+    /// Familiarity и solidarity приподнимают доверие, dominance не участвует.
+    /// </summary>
+    public static float Trust(IRelationship relationship) =>
+        relationship is SocialRelation sr
+            ? Math.Clamp(
+                0.5f * (sr.Liking + 1f) * TrustLikingCoefficient
+                + sr.Familiarity * TrustFamiliarityCoefficient
+                + sr.Solidarity * TrustSolidarityCoefficient,
+                0f, 1f)
             : 0f;
 }

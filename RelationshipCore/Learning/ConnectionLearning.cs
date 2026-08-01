@@ -20,21 +20,12 @@ namespace RelationshipCore.Learning;
 public static class ConnectionLearning
 {
     /// <summary>
-    /// Максимум <see cref="RelationshipWeights.SocialRelation"/> = |Liking|+|Dominance|+Familiarity+Solidarity = 4.
-    /// Используется для нормировки доверия: отношение максимальной силы даёт trust = 1.
-    /// </summary>
-    public const float MaxSocialRelationWeight = 4.0f;
-    /// <summary>
     /// Оценивает присланное ребро received с точки зрения learner. Если у learner ещё нет
     /// знания о паре (received.From, received.To), либо есть, но с меньшим весом, чем у
     /// received, — записывает received в граф от имени learner (прямое ребро, если learner —
     /// сам received.From, иначе косвенное — предположение о чужих отношениях) и возвращает true.
     /// Иначе оставляет существующее знание нетронутым и возвращает false.
     /// </summary>
-    /// <param name="weight">
-    /// Функция должна быть нормирована так, чтобы отношение максимальной силы давало значение
-    /// <see cref="MaxSocialRelationWeight"/>; при превышении trust клампится к 1.
-    /// </param>
     public static bool Learn(DeepGraph graph, INode learner, IEdge received, Func<IRelationship, float> weight)
     {
         var existing = graph.GetNodeEdge(learner, received.From, received.To, received.Relationship.GetType());
@@ -55,17 +46,21 @@ public static class ConnectionLearning
     /// <summary>
     /// Оценивает присланное знание <paramref name="item"/> с точки зрения learner с учётом
     /// доверия к источнику (дисс., §4.4.2, §6.2.1): доверие выводится из отношения
-    /// learner → source через функцию веса, присланный вес умножается на доверие, и только
-    /// если он превышает вес существующего знания — слух принимается и записывается ребром
-    /// в граф от имени learner (прямое, если learner == from, иначе косвенное).
+    /// learner → source через функцию <paramref name="trustOf"/>, присланный вес умножается
+    /// на доверие и на уверенность слуха, и только если он превышает вес существующего знания —
+    /// слух принимается и записывается ребром в граф от имени learner (прямое, если
+    /// learner == from, иначе косвенное).
     /// </summary>
-    /// <param name="weight">
-    /// Функция должна быть нормирована так, чтобы отношение максимальной силы давало значение
-    /// <see cref="MaxSocialRelationWeight"/>; при превышении trust клампится к 1.
+    /// <param name="existingStrength">
+    /// Сила существующего знания (weight × trust × certainty). Если не задана, вычисляется
+    /// через <paramref name="weight"/> от relationship, уже хранящегося в графе.
     /// </param>
     public static bool LearnWithTrust(
         DeepGraph graph, INode learner, KnowledgeItem item,
-        Func<IRelationship, float> weight, RumorParameters parameters)
+        Func<IRelationship, float> weight,
+        Func<IRelationship, float> trustOf,
+        RumorParameters parameters,
+        float existingStrength = -1f)
     {
         var source = graph.GetNode(item.SourceId)
             ?? throw new InvalidOperationException($"Узел-источник слуха {item.SourceId} отсутствует в графе.");
@@ -74,12 +69,15 @@ public static class ConnectionLearning
         var to = graph.GetNode(item.ToId)
             ?? throw new InvalidOperationException($"Узел-цель отношения {item.ToId} отсутствует в графе.");
 
-        float trust = ComputeTrust(graph, learner, source, weight, parameters.TrustFloor);
+        float trust = ComputeTrust(graph, learner, source, trustOf, parameters.TrustFloor);
 
         var existing = graph.GetNodeEdge(learner, from, to, item.Relationship.GetType());
-        float receivedWeight = weight(item.Relationship) * trust;
+        float existingWeight = existing is not null && existingStrength < 0f
+            ? weight(existing.Relationship)
+            : existingStrength;
+        float receivedWeight = weight(item.Relationship) * trust * item.Certainty;
 
-        if (existing is not null && weight(existing.Relationship) >= receivedWeight)
+        if (existing is not null && existingWeight >= receivedWeight)
         {
             return false;
         }
@@ -89,11 +87,10 @@ public static class ConnectionLearning
     }
 
     private static float ComputeTrust(
-        DeepGraph graph, INode learner, INode source, Func<IRelationship, float> weight, float trustFloor)
+        DeepGraph graph, INode learner, INode source, Func<IRelationship, float> trustOf, float trustFloor)
     {
         var relationEdge = graph.GetEdge<SocialRelation>(learner, source);
-        float relationWeight = relationEdge is not null ? weight(relationEdge.Relationship) : 0f;
-        float rawTrust = relationWeight / MaxSocialRelationWeight;
+        float rawTrust = relationEdge is not null ? trustOf(relationEdge.Relationship) : 0f;
         return Math.Clamp(rawTrust, trustFloor, 1f);
     }
 }

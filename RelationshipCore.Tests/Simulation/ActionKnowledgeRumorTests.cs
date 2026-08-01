@@ -52,11 +52,38 @@ public class ActionKnowledgeRumorTests
     }
 
     [Fact]
-    public void PerceiveRumor_ActionKnowledge_Rejected_NoSideEffects()
+    public void PerceiveRumor_ActionKnowledge_MoreCertainSecondReport_IsAccepted()
     {
         var (engine, graph) = CreateStand();
 
-        // Первый слух принят — создаёт знание о паре (1,2), эмоции и ребро 5→1.
+        var weak = new KnowledgeItem(
+            fromId: 1,
+            toId: 2,
+            new ActionKnowledge(agentId: 1, actionId: Hit.Value, patientId: 2),
+            certainty: 0.5f,
+            sourceId: 4,
+            time: 0f);
+        Assert.True(engine.PerceiveRumor(5, weak, time: 0f, Parameters));
+
+        var strong = new KnowledgeItem(
+            fromId: 1,
+            toId: 2,
+            new ActionKnowledge(agentId: 1, actionId: Hit.Value, patientId: 2),
+            certainty: 1.0f,
+            sourceId: 4,
+            time: 1f);
+        Assert.True(engine.PerceiveRumor(5, strong, time: 1f, Parameters));
+
+        // Сохранён последний (более сильный) слух.
+        var stored = Assert.Single(engine.RumorsOf(5));
+        Assert.Equal(1.0f, stored.Certainty, precision: 5);
+    }
+
+    [Fact]
+    public void PerceiveRumor_ActionKnowledge_LessCertainSecondReport_IsRejected()
+    {
+        var (engine, graph) = CreateStand();
+
         var strong = new KnowledgeItem(
             fromId: 1,
             toId: 2,
@@ -64,24 +91,21 @@ public class ActionKnowledgeRumorTests
             certainty: 1.0f,
             sourceId: 4,
             time: 0f);
-        engine.PerceiveRumor(5, strong, time: 0f, Parameters);
+        Assert.True(engine.PerceiveRumor(5, strong, time: 0f, Parameters));
 
         var emotionsAfterAccepted = engine.GetState(5).Emotions;
         var edgeAfterAccepted = (SocialRelation)graph
             .GetEdge<SocialRelation>(graph.GetNode(5)!, graph.GetNode(1)!)!.Relationship;
 
-        // Повторный слух о той же паре отвергается правилом принятия
-        // (существующее знание того же типа имеет вес не меньше присланного).
-        var rejected = new KnowledgeItem(
+        var weak = new KnowledgeItem(
             fromId: 1,
             toId: 2,
             new ActionKnowledge(agentId: 1, actionId: Hit.Value, patientId: 2),
             certainty: 0.5f,
             sourceId: 4,
             time: 1f);
-        engine.PerceiveRumor(5, rejected, time: 1f, Parameters);
+        Assert.False(engine.PerceiveRumor(5, weak, time: 1f, Parameters));
 
-        // Ни эмоций, ни рёбер от отвергнутого слуха; в хранилище он не сохранён.
         foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
         {
             Assert.Equal(emotionsAfterAccepted[kind], engine.GetState(5).Emotions[kind], precision: 5);
@@ -90,6 +114,36 @@ public class ActionKnowledgeRumorTests
             .GetEdge<SocialRelation>(graph.GetNode(5)!, graph.GetNode(1)!)!.Relationship;
         Assert.Equal(edgeAfterAccepted.Liking, edgeNow.Liking, precision: 5);
         Assert.Single(engine.RumorsOf(5));
+    }
+
+    [Fact]
+    public void PerceiveRumor_ActionKnowledge_SameFactFromMoreTrustedSource_IsAccepted()
+    {
+        var (engine, graph) = CreateStand();
+
+        // Первый слух от ненадёжного источника 4 (нейтральное отношение 5→4).
+        var fromNeutral = new KnowledgeItem(
+            fromId: 1,
+            toId: 2,
+            new ActionKnowledge(agentId: 1, actionId: Hit.Value, patientId: 2),
+            certainty: 1.0f,
+            sourceId: 4,
+            time: 0f);
+        Assert.True(engine.PerceiveRumor(5, fromNeutral, time: 0f, Parameters));
+
+        // Второй слух о том же факте от друга 3 (положительное отношение 5→3).
+        engine.SetInitialRelation(5, 3, new SocialRelation(liking: 0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        var fromFriend = new KnowledgeItem(
+            fromId: 1,
+            toId: 2,
+            new ActionKnowledge(agentId: 1, actionId: Hit.Value, patientId: 2),
+            certainty: 1.0f,
+            sourceId: 3,
+            time: 1f);
+        Assert.True(engine.PerceiveRumor(5, fromFriend, time: 1f, Parameters));
+
+        var stored = Assert.Single(engine.RumorsOf(5));
+        Assert.Equal(3, stored.SourceId);
     }
 
     private static (SocialDynamicsEngine Engine, DeepGraph Graph) CreateStand()
@@ -108,6 +162,8 @@ public class ActionKnowledgeRumorTests
             engine.RegisterNpc(id);
         }
         engine.SetInitialRelation(5, 2, new SocialRelation(liking: 0.85f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        // Отношение 5→4 нужно, чтобы доверие к источнику слухов было ненулевым.
+        engine.SetInitialRelation(5, 4, new SocialRelation(liking: 0.2f, dominance: 0f, familiarity: 0f, solidarity: 0f));
         return (engine, graph);
     }
 }

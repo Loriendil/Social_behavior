@@ -150,7 +150,7 @@ public class ConnectionLearningTests
             time: 0f);
 
         bool accepted = ConnectionLearning.LearnWithTrust(
-            graph, learner, received, _ => 10f, new RumorParameters { TrustFloor = 0f });
+            graph, learner, received, _ => 10f, RelationshipWeights.Trust, new RumorParameters { TrustFloor = 0f });
 
         Assert.False(accepted);
     }
@@ -158,9 +158,10 @@ public class ConnectionLearningTests
     [Fact]
     public void LearnWithTrust_CustomWeight_DocumentedBehavior()
     {
-        // Пользовательская весовая функция, нормированная на MaxSocialRelationWeight=4:
-        // отношение максимальной силы (liking=1, dominance=1, familiarity=1, solidarity=1)
-        // даёт вес 4, trust=1. Слабый слух не вытесняет сильное знание.
+        // Пользовательская весовая функция: отношение максимальной силы
+        // (liking=1, dominance=1, familiarity=1, solidarity=1) даёт вес 4.
+        // Доверие выводится из отношения learner → source через RelationshipWeights.Trust.
+        // Слабый слух не вытесняет сильное знание.
         var graph = new DeepGraph();
         var learner = new Node(1);
         var source = new Node(2);
@@ -187,7 +188,7 @@ public class ConnectionLearningTests
                 ? MathF.Abs(sr.Liking) + MathF.Abs(sr.Dominance) + sr.Familiarity + sr.Solidarity
                 : 0f;
 
-        bool accepted = ConnectionLearning.LearnWithTrust(graph, learner, weakRumor, CustomWeight, new RumorParameters { TrustFloor = 0.1f });
+        bool accepted = ConnectionLearning.LearnWithTrust(graph, learner, weakRumor, CustomWeight, RelationshipWeights.Trust, new RumorParameters { TrustFloor = 0.1f });
 
         Assert.False(accepted);
         var current = (SocialRelation)graph.GetNodeEdge(learner, from, to)!.Relationship;

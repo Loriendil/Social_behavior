@@ -165,8 +165,9 @@ public sealed class SocialDynamicsEngine
 
     /// <summary>
     /// Принимает слух от имени узла <paramref name="learnerId"/>, используя правило
-    /// доверия к источнику (§4.4.2, §6.2.1 дисс. О'Коннора). Если знание принято,
-    /// оно сохраняется в хранилище слухов узла для будущей ретрансляции.
+    /// доверия к источнику (§4.4.2, §6.2.1 дисс. О'Коннора). Вес присланного знания =
+    /// сила знания × доверие к источнику × уверенность в слухе. Если знание принято,
+    /// оно заменяет ранее принятый слух о той же паре и типе в хранилище слухов узла.
     /// </summary>
     public bool ReceiveRumor(int learnerId, KnowledgeItem item, float time, RumorParameters? parameters = null)
     {
@@ -174,7 +175,13 @@ public sealed class SocialDynamicsEngine
             ?? throw new InvalidOperationException($"Узел {learnerId} отсутствует в графе.");
 
         var p = parameters ?? new RumorParameters();
-        bool accepted = ConnectionLearning.LearnWithTrust(Graph, learner, item, RelationshipWeights.SocialRelation, p);
+        float existingStrength = ComputeExistingRumorStrength(learnerId, item, p.TrustFloor);
+        bool accepted = ConnectionLearning.LearnWithTrust(
+            Graph, learner, item,
+            RelationshipWeights.Default,
+            RelationshipWeights.Trust,
+            p,
+            existingStrength);
 
         if (accepted)
         {
@@ -184,10 +191,55 @@ public sealed class SocialDynamicsEngine
                 _rumors[learnerId] = list;
             }
 
-            list.Add(item);
+            int existingIndex = list.FindIndex(r =>
+                r.FromId == item.FromId &&
+                r.ToId == item.ToId &&
+                r.Relationship.GetType() == item.Relationship.GetType());
+            if (existingIndex >= 0)
+            {
+                list[existingIndex] = item;
+            }
+            else
+            {
+                list.Add(item);
+            }
         }
 
         return accepted;
+    }
+
+    private float ComputeExistingRumorStrength(int learnerId, KnowledgeItem item, float trustFloor)
+    {
+        if (!_rumors.TryGetValue(learnerId, out var list))
+        {
+            return -1f;
+        }
+
+        var prev = list.FirstOrDefault(r =>
+            r.FromId == item.FromId &&
+            r.ToId == item.ToId &&
+            r.Relationship.GetType() == item.Relationship.GetType());
+        if (prev is null)
+        {
+            return -1f;
+        }
+
+        float prevTrust = ComputeTrust(learnerId, prev.SourceId, trustFloor);
+        return RelationshipWeights.Default(prev.Relationship) * prevTrust * prev.Certainty;
+    }
+
+    private float ComputeTrust(int learnerId, int sourceId, float trustFloor)
+    {
+        var learner = Graph.GetNode(learnerId);
+        var source = Graph.GetNode(sourceId);
+        if (learner is null || source is null)
+        {
+            return trustFloor;
+        }
+
+        var edge = Graph.GetEdge<SocialRelation>(learner, source);
+        float rawTrust = edge is not null ? RelationshipWeights.Trust(edge.Relationship) : 0f;
+        return Math.Clamp(rawTrust, trustFloor, 1f);
     }
 
     /// <summary>Список слухов, которые узел <paramref name="entityId"/> принял и может пересказать.</summary>
