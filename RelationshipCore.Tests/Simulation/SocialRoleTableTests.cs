@@ -46,6 +46,55 @@ public class SocialRoleTableTests
     }
 
     [Fact]
+    public void Resolve_WithLocalUniverse_NormalisesSolidarity()
+    {
+        // Тот же француз за границей (в окружении иностранцев) даёт большую нормированную
+        // solidarity, чем во Франции, где есть более близкие соотечественники.
+        var table = new SocialRoleTable();
+        table.Set("french", "french", new SocialRelation(0f, 0f, 0f, 0.5f));
+        table.Set("french", "close_friend", new SocialRelation(0f, 0f, 0f, 0.8f));
+        table.Set("french", "foreigner", new SocialRelation(0f, 0f, 0f, 0.1f));
+
+        var abroad = new[] { new[] { "foreigner" }, new[] { "foreigner" } };
+        var inFrance = new[] { new[] { "french" }, new[] { "close_friend" } };
+
+        var abroadRelation = table.Resolve(new[] { "french" }, new[] { "french" }, abroad);
+        var franceRelation = table.Resolve(new[] { "french" }, new[] { "french" }, inFrance);
+
+        Assert.True(abroadRelation.Solidarity > franceRelation.Solidarity);
+        Assert.Equal(1f, abroadRelation.Solidarity, precision: 5);
+        Assert.Equal(0.625f, franceRelation.Solidarity, precision: 5);
+    }
+
+    [Fact]
+    public void Resolve_SingleCounterpartUniverse_MatchesLegacyOverload()
+    {
+        // Окружение из одного собеседника с той же ролью — нормировка тождественна.
+        var table = new SocialRoleTable();
+        table.Set("cop", "gangster", new SocialRelation(0.5f, 0f, 0f, 0.4f));
+
+        var relation = table.Resolve(new[] { "cop" }, new[] { "gangster" }, new[] { new[] { "gangster" } });
+        var legacy = table.Resolve(new[] { "cop" }, new[] { "gangster" });
+
+        Assert.Equal(legacy.Liking, relation.Liking, precision: 5);
+        Assert.Equal(legacy.Solidarity, relation.Solidarity, precision: 5);
+    }
+
+    [Fact]
+    public void Resolve_ZeroMaxSolidarity_DoesNotDivideByZero()
+    {
+        var table = new SocialRoleTable();
+        table.Set("cop", "gangster", new SocialRelation(0f, 0f, 0f, 0f));
+
+        var relation = table.Resolve(
+            new[] { "cop" },
+            new[] { "gangster" },
+            new[] { new[] { "gangster" } });
+
+        Assert.Equal(0f, relation.Solidarity, precision: 5);
+    }
+
+    [Fact]
     public void ApplyTo_CreatesIndependentEdgesInBothDirections()
     {
         var table = new SocialRoleTable();

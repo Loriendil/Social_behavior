@@ -48,6 +48,41 @@ public sealed class SocialRoleTable
     }
 
     /// <summary>
+    /// Разрешает стартовое отношение с нормировкой solidarity по локальному социальному
+    /// окружению (статья, III-D-2): значение делится на максимальную солидарность роли
+    /// fromRoles с ролями любого персонажа из localUniverse.
+    /// </summary>
+    public SocialRelation Resolve(
+        IEnumerable<string> fromRoles,
+        IEnumerable<string> toRoles,
+        IEnumerable<IEnumerable<string>> localUniverse)
+    {
+        var baseRelation = Resolve(fromRoles, toRoles);
+        float maxSolidarity = 0f;
+        foreach (var counterpartRoles in localUniverse)
+        {
+            var relation = Resolve(fromRoles, counterpartRoles);
+            if (relation.Solidarity > maxSolidarity)
+            {
+                maxSolidarity = relation.Solidarity;
+            }
+        }
+
+        // Если максимум совпадает с базовым значением (окружение из одного собеседника
+        // с той же ролью) или равен нулю — нормировка тождественна/невозможна.
+        if (maxSolidarity <= 0f || MathF.Abs(maxSolidarity - baseRelation.Solidarity) < 1e-6f)
+        {
+            return baseRelation;
+        }
+
+        return new SocialRelation(
+            baseRelation.Liking,
+            baseRelation.Dominance,
+            baseRelation.Familiarity,
+            MathF.Min(1f, baseRelation.Solidarity / maxSolidarity));
+    }
+
+    /// <summary>
     /// Инициализирует пару встречных прямых рёбер from&lt;-&gt;to значениями, усреднёнными из
     /// таблицы ролей независимо для каждого направления (SocialRelation несимметричен), через
     /// DeepGraph.AddCommonEdge.
@@ -57,6 +92,23 @@ public sealed class SocialRoleTable
     {
         var forward = Resolve(fromRoles, toRoles);
         var backward = Resolve(toRoles, fromRoles);
+        graph.AddCommonEdge(from, to, forward, backward);
+    }
+
+    /// <summary>
+    /// Инициализирует пару встречных прямых рёбер from&lt;-&gt;to с нормировкой solidarity по
+    /// локальному социальному окружению.
+    /// </summary>
+    public void ApplyTo(
+        DeepGraph graph,
+        INode from,
+        INode to,
+        IEnumerable<string> fromRoles,
+        IEnumerable<string> toRoles,
+        IEnumerable<IEnumerable<string>> localUniverse)
+    {
+        var forward = Resolve(fromRoles, toRoles, localUniverse);
+        var backward = Resolve(toRoles, fromRoles, localUniverse);
         graph.AddCommonEdge(from, to, forward, backward);
     }
 }
