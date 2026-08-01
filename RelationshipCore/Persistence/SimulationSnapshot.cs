@@ -104,12 +104,16 @@ public sealed record RumorSnapshot(
 /// <param name="AgentId">Агент события (кто совершил действие).</param>
 /// <param name="ActionId">Идентификатор действия.</param>
 /// <param name="PatientId">Пациент события (над кем совершено действие).</param>
-/// <param name="Dc">Достоверность события ∈ [0,1].</param>
+/// <param name="Dc">Достоверность события ∈ [0,1] (вычисляемая, сохраняется для обратной совместимости).</param>
 /// <param name="Time">Момент времени события.</param>
+/// <param name="Status">Статус события (с версии 4).</param>
+/// <param name="Certainty">Уверенность в событии при статусе Prospective (с версии 4).</param>
 public sealed record EventSnapshot(
     [property: JsonPropertyName("perceiverId")] int PerceiverId,
     [property: JsonPropertyName("agentId")] int AgentId,
     [property: JsonPropertyName("actionId")] int ActionId,
     [property: JsonPropertyName("patientId")] int PatientId,
     [property: JsonPropertyName("dc")] float Dc,
-    [property: JsonPropertyName("time")] float Time);
+    [property: JsonPropertyName("time")] float Time,
+    [property: JsonPropertyName("status")] EventStatus Status = EventStatus.Occurred,
+    [property: JsonPropertyName("certainty")] float Certainty = 1f);

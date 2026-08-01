@@ -284,7 +284,7 @@ public class SnapshotTests
     {
         var engine = CreateTestStand(out _, out _, out _, out _, out _);
         var registry = CreateRegistry();
-        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine), registry).Replace("\"version\": 3", "\"version\": 99");
+        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine), registry).Replace("\"version\": 4", "\"version\": 99");
 
         var ex = Assert.Throws<NotSupportedException>(() => SnapshotJson.Deserialize(json, registry));
         Assert.Contains("99", ex.Message);
@@ -471,6 +471,55 @@ public class SnapshotTests
         var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(v2Json));
         Assert.Equal(0.1f, restored.Engine.Thresholds.Activation, precision: 5);
         Assert.Equal(0.9f, restored.Engine.Thresholds.Saturation, precision: 5);
+    }
+
+    [Fact]
+    public void Snapshot_EventStatus_RoundTrip()
+    {
+        var engine = CreateTestStand(out _, out _, out _, out _, out _);
+        var events = new[]
+        {
+            new EventSnapshot(1, 2, 1, 3, 1f, 0f, EventStatus.Occurred, 1f),
+            new EventSnapshot(1, 2, 1, 3, 0.5f, 1f, EventStatus.Prospective, 0.5f),
+            new EventSnapshot(1, 2, 1, 3, 0f, 2f, EventStatus.Disconfirmed, 0f),
+        };
+
+        var registry = CreateRegistry();
+        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine, events), registry);
+        Assert.Contains("\"status\"", json);
+        Assert.Contains("\"certainty\"", json);
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(json, registry));
+        Assert.Equal(3, restored.Events.Count);
+        Assert.Contains(restored.Events, e => e.Status == EventStatus.Occurred && e.Certainty == 1f);
+        Assert.Contains(restored.Events, e => e.Status == EventStatus.Prospective && e.Certainty == 0.5f);
+        Assert.Contains(restored.Events, e => e.Status == EventStatus.Disconfirmed && e.Certainty == 0f);
+    }
+
+    [Fact]
+    public void Snapshot_V3_WithoutStatus_BackwardCompatible()
+    {
+        const string v3Json = """
+        {
+          "version": 3,
+          "nodeIds": [1, 2],
+          "edges": [],
+          "npcs": [],
+          "actions": [],
+          "rumors": [],
+          "events": [
+            { "perceiverId": 1, "agentId": 2, "actionId": 3, "patientId": 4, "dc": 1, "time": 0 },
+            { "perceiverId": 1, "agentId": 2, "actionId": 3, "patientId": 4, "dc": 0.5, "time": 1 },
+            { "perceiverId": 1, "agentId": 2, "actionId": 3, "patientId": 4, "dc": 0, "time": 2 }
+          ]
+        }
+        """;
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(v3Json));
+        Assert.Equal(3, restored.Events.Count);
+        Assert.Contains(restored.Events, e => e.Status == EventStatus.Occurred && e.Certainty == 1f);
+        Assert.Contains(restored.Events, e => e.Status == EventStatus.Prospective && e.Certainty == 0.5f);
+        Assert.Contains(restored.Events, e => e.Status == EventStatus.Disconfirmed && e.Certainty == 0f);
     }
 
     [Fact]

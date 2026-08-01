@@ -1,8 +1,9 @@
 namespace RelationshipCore.Dynamics;
 
 /// <summary>
-/// Событие: кортеж ⟨agent, action, patient, dc⟩ (раздел IV статьи Ochs).
-/// dc ∈ [0,1] — степень уверенности воспринимающего (1 — очевидец, 0 — ожидаемое не произошло).
+/// Событие: кортеж ⟨agent, action, patient, status, certainty⟩ (раздел IV статьи Ochs).
+/// <see cref="Dc"/> сохраняется как вычисляемое свойство для обратной совместимости:
+/// Occurred → 1, Prospective → Certainty, Disconfirmed → 0.
 /// </summary>
 public readonly struct GameEvent
 {
@@ -12,12 +13,27 @@ public readonly struct GameEvent
     /// <summary>Воспринимающий не знает, кто совершил действие («кто-то украл сокровище») — ⊥.</summary>
     public const int UnknownAgent = int.MinValue + 1;
 
+    /// <summary>
+    /// Устаревший конструктор от <paramref name="dc"/>. Сохранён для совместимости со старым
+    /// кодом и снапшотами; новый код должен использовать явный статус через
+    /// <see cref="Occurred"/>, <see cref="Prospective"/> или <see cref="Disconfirmed"/>.
+    /// </summary>
+    [Obsolete("Используйте конструктор с EventStatus или фабрики Occurred/Prospective/Disconfirmed.")]
     public GameEvent(int agentId, ActionId action, int patientId, float dc)
     {
         AgentId = agentId;
         Action = action;
         PatientId = patientId;
-        Dc = Math.Clamp(dc, 0f, 1f);
+        (Status, Certainty) = MapLegacyDc(dc);
+    }
+
+    public GameEvent(int agentId, ActionId action, int patientId, EventStatus status, float certainty)
+    {
+        AgentId = agentId;
+        Action = action;
+        PatientId = patientId;
+        Status = status;
+        Certainty = Math.Clamp(certainty, 0f, 1f);
     }
 
     public int AgentId { get; }
@@ -26,10 +42,52 @@ public readonly struct GameEvent
 
     public int PatientId { get; }
 
-    public float Dc { get; }
+    /// <summary>Статус события (Occurred / Prospective / Disconfirmed).</summary>
+    public EventStatus Status { get; }
+
+    /// <summary>
+    /// Уверенность в том, что событие произойдёт. Имеет смысл только при
+    /// <see cref="Status"/> == <see cref="EventStatus.Prospective"/>.
+    /// </summary>
+    public float Certainty { get; }
+
+    /// <summary>
+    /// Вычисляемая достоверность для совместимости со старой моделью: Occurred → 1,
+    /// Prospective → Certainty, Disconfirmed → 0.
+    /// </summary>
+    public float Dc => Status switch
+    {
+        EventStatus.Occurred => 1f,
+        EventStatus.Prospective => Certainty,
+        EventStatus.Disconfirmed => 0f,
+        _ => 0f,
+    };
 
     /// <summary>
     /// <c>true</c>, если агент идентифицирован (не <see cref="NoAgent"/> и не <see cref="UnknownAgent"/>).
     /// </summary>
     public bool HasIdentifiedAgent => AgentId != NoAgent && AgentId != UnknownAgent;
+
+    /// <summary>Событие свершилось.</summary>
+    public static GameEvent Occurred(int agentId, ActionId action, int patientId) =>
+        new(agentId, action, patientId, EventStatus.Occurred, 1f);
+
+    /// <summary>Событие ожидается с уверенностью <paramref name="certainty"/> ∈ (0,1).</summary>
+    public static GameEvent Prospective(int agentId, ActionId action, int patientId, float certainty) =>
+        new(agentId, action, patientId, EventStatus.Prospective, certainty);
+
+    /// <summary>Ожидавшееся событие не произошло.</summary>
+    public static GameEvent Disconfirmed(int agentId, ActionId action, int patientId) =>
+        new(agentId, action, patientId, EventStatus.Disconfirmed, 0f);
+
+    internal static (EventStatus Status, float Certainty) MapLegacyDc(float dc)
+    {
+        float clamped = Math.Clamp(dc, 0f, 1f);
+        return clamped switch
+        {
+            <= 0f => (EventStatus.Disconfirmed, 0f),
+            >= 1f => (EventStatus.Occurred, 1f),
+            _ => (EventStatus.Prospective, clamped),
+        };
+    }
 }

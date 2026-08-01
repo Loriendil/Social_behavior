@@ -33,45 +33,41 @@ public static class EmotionRules
             float desirability = effectSign * attitudeSign;
 
             float intensity = Average(MathF.Abs(attitude), MathF.Abs(effect));
-            result = ApplyDesirabilityTrigger(result, desirability, evt.Dc, intensity);
+            result = ApplyDesirabilityTrigger(result, desirability, evt.Status, evt.Certainty, intensity);
         }
 
         // Рис. 2: ветки pride/admiration/shame/anger отделены веткой dc=1 от prospect-эмоций,
         // но это НЕ означает, что они доступны только очевидцу. Для слухов dc=certainty<1
         // атрибутивные эмоции должны сохраняться, иначе вся система слухов теряет половину
-        // модели атрибуции. Масштабирование на dc — аналогично hope/fear.
-        // При dc=0 ожидаемое событие не произошло, похвальное/постыдное действие совершено
+        // модели атрибуции. Масштабирование на certainty — аналогично hope/fear.
+        // При Disconfirmed ожидаемое событие не произошло, похвальное/постыдное действие совершено
         // не было, поэтому attribution-эмоции не порождаются.
         float praise = perceiverAppraisal.GetPraise(evt.Action);
-        if (praise != 0f && evt.Dc > 0f)
+        if (praise != 0f && evt.Status != EventStatus.Disconfirmed && evt.Certainty > 0f)
         {
             bool perceiverIsAgent = perceiverId == evt.AgentId;
-            result = ApplyPraiseTrigger(result, praise, perceiverIsAgent, evt.Dc);
+            result = ApplyPraiseTrigger(result, praise, perceiverIsAgent, evt.Certainty);
         }
 
         return result;
     }
 
     /// <summary>
-    /// dc=1 (очевидец) → joy/distress; dc∈(0,1) (ожидание) → hope/fear, масштабировано dc;
-    /// dc=0 (ожидаемое не случилось) → disappointment (не случилось хорошее) / relief (не случилось плохое).
+    /// Occurred → joy/distress; Prospective → hope/fear, масштабировано на certainty;
+    /// Disconfirmed → disappointment (не случилось хорошее) / relief (не случилось плохое).
     /// </summary>
     private static EmotionVector ApplyDesirabilityTrigger(
-        EmotionVector vector, float desirability, float dc, float intensity)
+        EmotionVector vector, float desirability, EventStatus status, float certainty, float intensity)
     {
         bool desirable = desirability > 0f;
 
-        if (dc >= 1f)
+        return status switch
         {
-            return vector.With(desirable ? EmotionKind.Joy : EmotionKind.Distress, intensity);
-        }
-
-        if (dc > 0f)
-        {
-            return vector.With(desirable ? EmotionKind.Hope : EmotionKind.Fear, intensity * dc);
-        }
-
-        return vector.With(desirable ? EmotionKind.Disappointment : EmotionKind.Relief, intensity);
+            EventStatus.Occurred => vector.With(desirable ? EmotionKind.Joy : EmotionKind.Distress, intensity),
+            EventStatus.Prospective => vector.With(desirable ? EmotionKind.Hope : EmotionKind.Fear, intensity * certainty),
+            EventStatus.Disconfirmed => vector.With(desirable ? EmotionKind.Disappointment : EmotionKind.Relief, intensity),
+            _ => vector,
+        };
     }
 
     /// <summary>

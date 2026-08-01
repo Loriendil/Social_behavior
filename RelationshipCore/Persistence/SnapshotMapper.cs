@@ -14,7 +14,7 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>Текущая версия формата снапшота.</summary>
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -69,7 +69,8 @@ public static class SnapshotMapper
             .ToList();
 
         var orderedEvents = events
-            ?.OrderBy(e => e.Time)
+            ?.Select(NormalizeEventSnapshot)
+            .OrderBy(e => e.Time)
             .ThenBy(e => e.PerceiverId)
             .ThenBy(e => e.AgentId)
             .ThenBy(e => e.ActionId)
@@ -175,6 +176,7 @@ public static class SnapshotMapper
 
         IReadOnlyList<EventSnapshot> events = snapshot.Version >= 2 && snapshot.Events is not null
             ? snapshot.Events
+                .Select(e => snapshot.Version < 4 ? NormalizeEventSnapshot(e) : e)
                 .OrderBy(e => e.Time)
                 .ThenBy(e => e.PerceiverId)
                 .ThenBy(e => e.AgentId)
@@ -185,6 +187,33 @@ public static class SnapshotMapper
             : Array.Empty<EventSnapshot>();
 
         return new SnapshotRestored(graph, actions, engine, events);
+    }
+
+    private static EventSnapshot NormalizeEventSnapshot(EventSnapshot e)
+    {
+        // Старые EventSnapshot создавались только от Dc (status по умолчанию Occurred,
+        // certainty = 1). Если Dc не соответствует Occurred, восстанавливаем статус из Dc.
+        if (e.Status == EventStatus.Occurred && e.Certainty == 1f && MathF.Abs(e.Dc - 1f) > 1e-6f)
+        {
+            var (status, certainty) = GameEvent.MapLegacyDc(e.Dc);
+            float normalizedDc = status switch
+            {
+                EventStatus.Occurred => 1f,
+                EventStatus.Prospective => certainty,
+                EventStatus.Disconfirmed => 0f,
+                _ => e.Dc,
+            };
+            return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, normalizedDc, e.Time, status, certainty);
+        }
+
+        float computedDc = e.Status switch
+        {
+            EventStatus.Occurred => 1f,
+            EventStatus.Prospective => e.Certainty,
+            EventStatus.Disconfirmed => 0f,
+            _ => e.Dc,
+        };
+        return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, computedDc, e.Time, e.Status, e.Certainty);
     }
 
     private static RumorSnapshot ToRumorSnapshot(int ownerId, KnowledgeItem item) =>

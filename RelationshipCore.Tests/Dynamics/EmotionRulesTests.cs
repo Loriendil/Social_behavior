@@ -134,6 +134,47 @@ public class EmotionRulesTests
         Assert.Equal(0f, stimulus[EmotionKind.Anger]);
     }
 
+    [Theory]
+    [InlineData(EventStatus.Occurred, 1f, 1f)]
+    [InlineData(EventStatus.Prospective, 0.5f, 0.5f)]
+    [InlineData(EventStatus.Disconfirmed, 0f, 0f)]
+    public void GameEvent_StatusToDc_Mapping(EventStatus status, float certainty, float expectedDc)
+    {
+        var evt = new GameEvent(AgentId, Action, PatientId, status, certainty);
+
+        Assert.Equal(status, evt.Status);
+        Assert.Equal(certainty, evt.Certainty, precision: 5);
+        Assert.Equal(expectedDc, evt.Dc, precision: 5);
+    }
+
+    [Theory]
+    [InlineData(1f, EventStatus.Occurred, 1f)]
+    [InlineData(0.5f, EventStatus.Prospective, 0.5f)]
+    [InlineData(0f, EventStatus.Disconfirmed, 0f)]
+    public void GameEvent_LegacyDcConstructor_MapsToExpectedStatus(float dc, EventStatus expectedStatus, float expectedCertainty)
+    {
+#pragma warning disable CS0618
+        var evt = new GameEvent(AgentId, Action, PatientId, dc);
+#pragma warning restore CS0618
+
+        Assert.Equal(expectedStatus, evt.Status);
+        Assert.Equal(expectedCertainty, evt.Certainty, precision: 5);
+    }
+
+    [Fact]
+    public void EmotionRules_BranchesByStatusNotFloatComparison()
+    {
+        // Prospective с certainty=0 — это ещё не "не произошло", поэтому не должно давать
+        // relief/disappointment. Старое поведение сравнивало float dc==0 и дало бы relief.
+        var (actions, appraisal) = BuildDictionaries(effect: -0.6f, attitude: 0.4f);
+        var evt = new GameEvent(AgentId, Action, PatientId, EventStatus.Prospective, certainty: 0f);
+
+        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+
+        Assert.Equal(0f, stimulus[EmotionKind.Relief], precision: 5);
+        Assert.Equal(0f, stimulus[EmotionKind.Disappointment], precision: 5);
+    }
+
     private static (ActionDictionary Actions, Appraisal Appraisal) BuildDictionaries(float effect, float attitude)
     {
         var actions = new ActionDictionary();
