@@ -33,6 +33,12 @@ public sealed class NpcState
     public EmotionVector Emotions { get; set; }
 
     /// <summary>
+    /// Идентификатор сущности, вызвавшей последние триггернутые эмоции (статья, рис. 6:
+    /// условие «not caused by j» для роста solidarity). Обновляется в <see cref="SocialDynamicsEngine.Perceive"/>.
+    /// </summary>
+    public int? LastEmotionCauseId { get; set; }
+
+    /// <summary>
     /// Фильтр выражения эмоций (статья, III-B): персонаж может выражать не то, что чувствует.
     /// null — выражается всё, что переживается (после порога активации).
     /// </summary>

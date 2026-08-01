@@ -37,26 +37,34 @@ public static class SocialRelationRules
     /// Раздел IV-B статьи (иллюстративный сценарий допроса грабителя, стр. 291) прямым текстом:
     /// "the congruence of the triggered emotion of the burglar and the emotion expressed by the
     /// policeman... induce an increase of the solidarity AND, BY SIDE EFFECT, of the degree of
-    /// liking" — подтверждено также визуально по рис. 10 (значения liking и solidarity растут
-    /// на одном и том же шаге сценария). Раздел IV-D-4 (формулы) отдельной формулы для этого
-    /// побочного эффекта не даёт, поэтому используем то же приращение, что и для solidarity.
+    /// liking" — подтверждено также визуально по рис. 10. Рис. 6 (III-D-3) добавляет условие:
+    /// рост solidarity от конгруэнтности возможен, только если переживаемая эмоция i НЕ вызвана j.
+    /// Несовпадение эмоций (incongruent pairs) снижает только solidarity; статья не даёт
+    /// симметричного правила для liking, поэтому отрицательная часть направляется исключительно
+    /// в solidarity (см. задачу E2-A10).
     /// </summary>
-    public static SocialRelationDelta FromEmotionalCoincidence(EmotionVector ownEmotion, EmotionVector otherEmotion)
+    public static SocialRelationDelta FromEmotionalCoincidence(
+        EmotionVector ownEmotion,
+        EmotionVector otherEmotion,
+        bool ownEmotionCausedByExpresser = false)
     {
-        float congruenceDelta = 0f;
-
+        float positive = 0f;
         foreach (var kind in EmotionValence.CoincidenceKinds)
         {
-            congruenceDelta += MathF.Min(ownEmotion[kind], otherEmotion[kind]);
+            positive += MathF.Min(ownEmotion[kind], otherEmotion[kind]);
         }
 
+        float negative = 0f;
         foreach (var (own, other) in EmotionValence.IncongruentPairs)
         {
-            congruenceDelta -= MathF.Min(ownEmotion[own], otherEmotion[other]);
+            negative += MathF.Min(ownEmotion[own], otherEmotion[other]);
         }
 
-        // Переменная используется и для liking, и для solidarity: осознанный побочный эффект из статьи Ochs (IV-B).
-        return new SocialRelationDelta(liking: congruenceDelta, solidarity: congruenceDelta);
+        // Рис. 6: положительная конгруэнтность не начисляется, если эмоция i вызвана самим j.
+        float effectivePositive = ownEmotionCausedByExpresser ? 0f : positive;
+
+        // Побочный эффект на liking (IV-B) идёт только от положительной конгруэнтности.
+        return new SocialRelationDelta(liking: effectivePositive, solidarity: effectivePositive - negative);
     }
 
     /// <summary>

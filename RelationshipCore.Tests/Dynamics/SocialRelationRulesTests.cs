@@ -114,14 +114,45 @@ public class SocialRelationRulesTests
     }
 
     [Fact]
-    public void FromEmotionalCoincidence_IncongruentEmotions_AlsoDecreasesLikingAsSideEffect()
+    public void FromEmotionalCoincidence_IncongruentEmotions_DoesNotAffectLiking()
     {
+        // Несовпадение эмоций снижает solidarity, но liking не меняет: статья не предусматривает
+        // симметричного правила для liking (E2-A10).
         var own = EmotionVector.Single(EmotionKind.Joy, 0.6f);
         var other = EmotionVector.Single(EmotionKind.Distress, 0.6f);
 
         var delta = SocialRelationRules.FromEmotionalCoincidence(own, other);
 
-        Assert.True(delta.Liking < 0f);
+        FloatAssert.Approximately(0f, delta.Liking);
+        Assert.True(delta.Solidarity < 0f);
+    }
+
+    [Fact]
+    public void FromEmotionalCoincidence_OwnEmotionCausedByExpresser_NoSolidarityGain()
+    {
+        // Рис. 6 (III-D-3): положительная конгруэнтность не начисляется, если эмоция i вызвана j.
+        var own = EmotionVector.Single(EmotionKind.Distress, 0.6f);
+        var other = EmotionVector.Single(EmotionKind.Distress, 0.5f);
+
+        var delta = SocialRelationRules.FromEmotionalCoincidence(own, other, ownEmotionCausedByExpresser: true);
+
+        FloatAssert.Approximately(0f, delta.Solidarity);
+        FloatAssert.Approximately(0f, delta.Liking);
+    }
+
+    [Fact]
+    public void FromEmotionalCoincidence_Congruent_RaisesBoth()
+    {
+        // Регрессия: при отсутствии причинной связи положительная конгруэнтность растёт и в
+        // solidarity, и в liking (IV-B, рис. 10).
+        var own = EmotionVector.Single(EmotionKind.Distress, 0.6f);
+        var other = EmotionVector.Single(EmotionKind.Distress, 0.5f);
+
+        var delta = SocialRelationRules.FromEmotionalCoincidence(own, other);
+
+        Assert.True(delta.Solidarity > 0f);
+        Assert.True(delta.Liking > 0f);
+        FloatAssert.Approximately(delta.Solidarity, delta.Liking);
     }
 
     [Fact]

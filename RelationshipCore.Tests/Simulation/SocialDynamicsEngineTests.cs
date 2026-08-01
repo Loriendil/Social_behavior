@@ -4,6 +4,7 @@ using RelationshipCore.Graphs;
 using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
 using RelationshipCore.Simulation;
+using RelationshipCore.Tests.Dynamics;
 
 namespace RelationshipCore.Tests.Simulation;
 
@@ -395,6 +396,73 @@ public class SocialDynamicsEngineTests
         Assert.True(relation.Solidarity > 0f);
         // Раздел IV-B статьи: совпадение выражаемых эмоций поднимает liking "побочным эффектом" от solidarity.
         Assert.True(relation.Liking > 0f);
+    }
+
+    [Fact]
+    public void ObserveExpression_MatchingEmotionCausedByExpresser_DoesNotRaiseSolidarityOrLiking()
+    {
+        // Рис. 6 (III-D-3): конгруэнтность не начисляется, если переживаемая эмоция i вызвана j.
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -1f);
+
+        var alice = engine.RegisterNpc(1);
+        var bob = engine.RegisterNpc(2);
+        var aliceNode = new Node(1);
+        var bobNode = new Node(2);
+        graph.AddNode(aliceNode);
+        graph.AddNode(bobNode);
+        graph.AddCommonEdge(aliceNode, bobNode, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        alice.Appraisal.SetAttitude(1, 1f);
+        bob.Appraisal.SetAttitude(2, 1f);
+        // Эмоция alice вызвана bob; bob выражает то же distress.
+        engine.Perceive(1, new GameEvent(agentId: 2, action: Arrest, patientId: 1, dc: 1f), time: 0f);
+        engine.Perceive(2, new GameEvent(agentId: 2, action: Arrest, patientId: 2, dc: 1f), time: 0f);
+
+        var before = (SocialRelation)graph.GetEdge(aliceNode, bobNode)!.Relationship;
+        engine.ObserveExpression(1, 2, time: 0f);
+        var after = (SocialRelation)graph.GetEdge(aliceNode, bobNode)!.Relationship;
+
+        // FromObservedExpression от distress bob всё ещё может поднимать dominance, но
+        // solidarity и liking от конгруэнтности не должны расти.
+        FloatAssert.Approximately(before.Solidarity, after.Solidarity);
+        FloatAssert.Approximately(before.Liking, after.Liking);
+    }
+
+    [Fact]
+    public void ObserveExpression_IncongruentEmotions_LowersSolidarityButNotLiking()
+    {
+        // E2-A10: несовпадение эмоций снижает solidarity, но liking не трогает.
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -1f);
+        var offer = new ActionId(20);
+        actions.SetEffect(offer, 1f);
+
+        var alice = engine.RegisterNpc(1);
+        var bob = engine.RegisterNpc(2);
+        var aliceNode = new Node(1);
+        var bobNode = new Node(2);
+        graph.AddNode(aliceNode);
+        graph.AddNode(bobNode);
+        // Начинаем с положительного solidarity, чтобы clamp [0,1] не скрыл уменьшение.
+        graph.AddCommonEdge(
+            aliceNode,
+            bobNode,
+            new SocialRelation(liking: 0f, dominance: 0f, familiarity: 0f, solidarity: 0.5f),
+            SocialRelation.Neutral);
+
+        alice.Appraisal.SetAttitude(1, 1f);
+        bob.Appraisal.SetAttitude(2, 1f);
+        // Alice радуется, Bob страдает — несовпадение.
+        engine.Perceive(1, new GameEvent(agentId: 2, action: offer, patientId: 1, dc: 1f), time: 0f);
+        engine.Perceive(2, new GameEvent(agentId: 1, action: Arrest, patientId: 2, dc: 1f), time: 0f);
+
+        var before = (SocialRelation)graph.GetEdge(aliceNode, bobNode)!.Relationship;
+        engine.ObserveExpression(1, 2, time: 0f);
+        var after = (SocialRelation)graph.GetEdge(aliceNode, bobNode)!.Relationship;
+
+        Assert.True(after.Solidarity < before.Solidarity);
+        FloatAssert.Approximately(before.Liking, after.Liking);
     }
 
     [Fact]

@@ -440,6 +440,7 @@ public sealed class SocialDynamicsEngine
         perceiver.Emotions = DecayRules.Merge(perceiver.Emotions, triggered);
 
         int causeId = evt.AgentId;
+        perceiver.LastEmotionCauseId = causeId;
         if (causeId != perceiverId && evt.HasIdentifiedAgent)
         {
             UpdateRelation(perceiverId, causeId, SocialRelationRules.FromOwnEmotion(triggered));
@@ -465,8 +466,9 @@ public sealed class SocialDynamicsEngine
         DecayToTime(expresser, time);
 
         var expressed = expresser.ExpressedEmotions(Thresholds);
+        bool ownEmotionCausedByExpresser = observer.LastEmotionCauseId == expresserId;
         var delta = SocialRelationRules.FromObservedExpression(expressed)
-            + SocialRelationRules.FromEmotionalCoincidence(observer.Emotions, expressed);
+            + SocialRelationRules.FromEmotionalCoincidence(observer.Emotions, expressed, ownEmotionCausedByExpresser);
 
         UpdateRelation(observerId, expresserId, delta);
     }
