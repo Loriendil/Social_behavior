@@ -65,6 +65,8 @@ public class GroupRelationsTests
     public void HasInheritedRelationship_NoDirectRelation_InheritsFromGroup()
     {
         // "враг группы — враг каждого члена" (дисс. О'Коннора, рис. 3.3).
+        // По умолчанию наследование опирается на знание члена: member должен хранить косвенное
+        // ребро group->enemy, чтобы знать о групповом отношении.
         var graph = new DeepGraph();
         var group = new Node(1);
         var member = new Node(2);
@@ -73,6 +75,7 @@ public class GroupRelationsTests
 
         graph.AddDirectEdge(new Edge(member, group, MemberRelationship.Instance));
         graph.AddDirectEdge(new Edge(group, enemy, new SocialRelation(liking: -0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+        graph.AddEdge(member, new Edge(group, enemy, new SocialRelation(liking: -0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
 
         Assert.True(GroupRelations.HasInheritedRelationship(graph, member, enemy, enemyPattern));
     }
@@ -128,6 +131,7 @@ public class GroupRelationsTests
     public void HasInheritedRelationship_WideEdge_GroupEdgeSameFix()
     {
         // Аналогично: group->target WideEdge, pattern должен найти SocialRelation, даже если он не первый.
+        // В режиме MemberBelief member хранит копию group->target WideEdge.
         var graph = new DeepGraph();
         var group = new Node(1);
         var member = new Node(2);
@@ -140,8 +144,77 @@ public class GroupRelationsTests
         graph.AddDirectEdge(new Edge(member, group, MemberRelationship.Instance));
         graph.AddDirectEdge(new Edge(group, target, MemberRelationship.Instance));
         graph.AddDirectEdge(new Edge(group, target, new SocialRelation(liking: 0.8f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+        graph.AddEdge(member, new Edge(group, target, MemberRelationship.Instance));
+        graph.AddEdge(member, new Edge(group, target, new SocialRelation(liking: 0.8f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
 
         Assert.True(GroupRelations.HasInheritedRelationship(graph, member, target, pattern));
+    }
+
+    [Fact]
+    public void HasInheritedRelationship_MemberBelief_UsesMembersIndirectEdge()
+    {
+        // Дисс. О'Коннора 3.1.1: персонаж действует по своей картине мира.
+        var graph = new DeepGraph();
+        var group = new Node(1);
+        var member = new Node(2);
+        var enemy = new Node(3);
+        var enemyPattern = new SocialRelationPattern { Liking = FloatRange.AtMost(-0.5f) };
+
+        graph.AddDirectEdge(new Edge(member, group, MemberRelationship.Instance));
+        graph.AddDirectEdge(new Edge(group, enemy, new SocialRelation(liking: -0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+        graph.AddEdge(member, new Edge(group, enemy, new SocialRelation(liking: -0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+
+        Assert.True(GroupRelations.HasInheritedRelationship(graph, member, enemy, enemyPattern));
+    }
+
+    [Fact]
+    public void HasInheritedRelationship_MemberBelief_FalseWhenMemberUnaware()
+    {
+        // Группа враждует с целью, но member об этом не знает — наследования нет.
+        var graph = new DeepGraph();
+        var group = new Node(1);
+        var member = new Node(2);
+        var enemy = new Node(3);
+        var enemyPattern = new SocialRelationPattern { Liking = FloatRange.AtMost(-0.5f) };
+
+        graph.AddDirectEdge(new Edge(member, group, MemberRelationship.Instance));
+        graph.AddDirectEdge(new Edge(group, enemy, new SocialRelation(liking: -0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+
+        Assert.False(GroupRelations.HasInheritedRelationship(graph, member, enemy, enemyPattern));
+    }
+
+    [Fact]
+    public void HasInheritedRelationship_MemberBelief_CanBeWrong()
+    {
+        // Member считает, что группа враждует с target, хотя группа относится к target нейтрально.
+        var graph = new DeepGraph();
+        var group = new Node(1);
+        var member = new Node(2);
+        var target = new Node(3);
+        var enemyPattern = new SocialRelationPattern { Liking = FloatRange.AtMost(-0.5f) };
+
+        graph.AddDirectEdge(new Edge(member, group, MemberRelationship.Instance));
+        graph.AddDirectEdge(new Edge(group, target, SocialRelation.Neutral));
+        graph.AddEdge(member, new Edge(group, target, new SocialRelation(liking: -0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+
+        Assert.True(GroupRelations.HasInheritedRelationship(graph, member, target, enemyPattern));
+    }
+
+    [Fact]
+    public void HasInheritedRelationship_Objective_MatchesLegacyBehaviour()
+    {
+        // Всеведущий режим: member наследует объективное отношение группы без хранения косвенного ребра.
+        var graph = new DeepGraph();
+        var group = new Node(1);
+        var member = new Node(2);
+        var enemy = new Node(3);
+        var enemyPattern = new SocialRelationPattern { Liking = FloatRange.AtMost(-0.5f) };
+
+        graph.AddDirectEdge(new Edge(member, group, MemberRelationship.Instance));
+        graph.AddDirectEdge(new Edge(group, enemy, new SocialRelation(liking: -0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+
+        Assert.True(GroupRelations.HasInheritedRelationship(
+            graph, member, enemy, enemyPattern, KnowledgeSource.Objective));
     }
 
     [Fact]

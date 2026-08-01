@@ -177,11 +177,14 @@ public class SnapshotTests
         Assert.Contains(members, n => n.EntityId == 2);
 
         var hostilePattern = new SocialRelationPattern { Liking = new FloatRange(-1f, -0.1f) };
+        // Этот тест проверяет сохранение объективной структуры группы, а не субъективное знание
+        // члена, поэтому используется KnowledgeSource.Objective.
         Assert.True(GroupRelations.HasInheritedRelationship(
             restored.Graph,
             restored.Graph.GetNode(1)!,
             restored.Graph.GetNode(1)!,
-            hostilePattern));
+            hostilePattern,
+            KnowledgeSource.Objective));
     }
 
     [Fact]
