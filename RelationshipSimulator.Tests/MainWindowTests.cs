@@ -393,9 +393,9 @@ public class MainWindowTests
             InvokePrivate(window, "AddAction_Click");
             window.Actions[0].Effect = -1f;
 
-            // attitude(5 → 2) = 0.85.
+            // attitude(5 → 2) = 0.85 — задаётся через прямое ребро (статья, III-A-2).
             var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
-            engine.GetState(5).Appraisal.SetAttitude(2, 0.85f);
+            engine.SetInitialRelation(5, 2, new SocialRelation(0.85f, 0f, 0f, 0f));
 
             // Слух типа «Действие»: источник 4, получатель 5, агент 1, действие 1, пациент 2, certainty 0.5.
             var row = new RumorRow

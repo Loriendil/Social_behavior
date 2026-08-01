@@ -152,7 +152,7 @@ public sealed class SocialDynamicsEngine
             return false;
         }
 
-        if (evt.AgentId > 0 && Graph.GetNode(evt.AgentId) is null)
+        if (evt.HasIdentifiedAgent && Graph.GetNode(evt.AgentId) is null)
         {
             error = $"Узел агента {evt.AgentId} отсутствует в графе.";
             return false;
@@ -275,13 +275,14 @@ public sealed class SocialDynamicsEngine
         var perceiver = GetState(perceiverId);
         DecayToTime(perceiver, time);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, Actions, perceiver.Appraisal, perceiverId);
+        var attitudeSource = new EngineAttitudeSource(this, perceiverId, perceiver.Appraisal);
+        var stimulus = EmotionRules.ComputeStimulus(evt, Actions, attitudeSource, perceiver.Appraisal, perceiverId);
         var triggered = PersonalityRules.Modulate(perceiver.Personality, stimulus);
 
         perceiver.Emotions = DecayRules.Merge(perceiver.Emotions, triggered);
 
         int causeId = evt.AgentId;
-        if (causeId != perceiverId)
+        if (causeId != perceiverId && evt.HasIdentifiedAgent)
         {
             UpdateRelation(perceiverId, causeId, SocialRelationRules.FromOwnEmotion(triggered));
         }
@@ -321,15 +322,19 @@ public sealed class SocialDynamicsEngine
         }
     }
 
-    private void UpdateRelation(int fromId, int toId, SocialRelationDelta delta)
+    private bool UpdateRelation(int fromId, int toId, SocialRelationDelta delta)
     {
         if (fromId == toId)
         {
-            return;
+            return false;
         }
 
-        var from = Graph.GetNode(fromId) ?? throw new InvalidOperationException($"Узел {fromId} отсутствует в графе.");
-        var to = Graph.GetNode(toId) ?? throw new InvalidOperationException($"Узел {toId} отсутствует в графе.");
+        var from = Graph.GetNode(fromId);
+        var to = Graph.GetNode(toId);
+        if (from is null || to is null)
+        {
+            return false;
+        }
 
         // Типизированный поиск — на паре узлов может параллельно жить и другое Relationship
         // (например, структурное MEMBER слоя O'Connor, Этап 5), untyped GetEdge мог бы вернуть его.
@@ -337,6 +342,7 @@ public sealed class SocialDynamicsEngine
         var updated = SocialRelationRules.Apply(current, delta);
 
         Graph.AddDirectEdge(new Edge(from, to, updated));
+        return true;
     }
 
     /// <summary>
@@ -349,6 +355,54 @@ public sealed class SocialDynamicsEngine
         foreach (var kv in rumors)
         {
             _rumors[kv.Key] = new List<KnowledgeItem>(kv.Value);
+        }
+    }
+
+    /// <summary>
+    /// Источник attitude для <see cref="EmotionRules.ComputeStimulus"/>:
+    /// attitude к NPC берётся из Liking прямого ребра perceiver → target (статья, III-A-2),
+    /// attitude к себе и к не-NPC сущностям — из Appraisal.
+    /// </summary>
+    private sealed class EngineAttitudeSource : IAttitudeSource
+    {
+        private readonly SocialDynamicsEngine _engine;
+        private readonly int _perceiverId;
+        private readonly Appraisal _appraisal;
+
+        public EngineAttitudeSource(SocialDynamicsEngine engine, int perceiverId, Appraisal appraisal)
+        {
+            _engine = engine;
+            _perceiverId = perceiverId;
+            _appraisal = appraisal;
+        }
+
+        public float GetAttitude(int targetEntityId)
+        {
+            // Attitude к себе всегда из Appraisal (self-esteem не является социальным ребром).
+            if (targetEntityId == _perceiverId)
+            {
+                return _appraisal.GetAttitude(targetEntityId);
+            }
+
+            // Attitude к зарегистрированному NPC — из Liking прямого ребра.
+            if (_engine._npcs.ContainsKey(targetEntityId))
+            {
+                var from = _engine.Graph.GetNode(_perceiverId);
+                var to = _engine.Graph.GetNode(targetEntityId);
+                if (from is not null && to is not null)
+                {
+                    var edge = _engine.Graph.GetEdge<SocialRelation>(from, to);
+                    if (edge is not null)
+                    {
+                        return ((SocialRelation)edge.Relationship).Liking;
+                    }
+                }
+
+                return SocialRelation.Neutral.Liking;
+            }
+
+            // Attitude к предметам, локациям и прочим сущностям — из Appraisal.
+            return _appraisal.GetAttitude(targetEntityId);
         }
     }
 }

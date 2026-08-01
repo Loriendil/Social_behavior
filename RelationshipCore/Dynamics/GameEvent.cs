@@ -6,6 +6,12 @@ namespace RelationshipCore.Dynamics;
 /// </summary>
 public readonly struct GameEvent
 {
+    /// <summary>Действие не требует агента («Боб мёртв») — ∅ в статье, раздел III-A-3.</summary>
+    public const int NoAgent = int.MinValue;
+
+    /// <summary>Воспринимающий не знает, кто совершил действие («кто-то украл сокровище») — ⊥.</summary>
+    public const int UnknownAgent = int.MinValue + 1;
+
     public GameEvent(int agentId, ActionId action, int patientId, float dc)
     {
         AgentId = agentId;
@@ -21,4 +27,9 @@ public readonly struct GameEvent
     public int PatientId { get; }
 
     public float Dc { get; }
+
+    /// <summary>
+    /// <c>true</c>, если агент идентифицирован (не <see cref="NoAgent"/> и не <see cref="UnknownAgent"/>).
+    /// </summary>
+    public bool HasIdentifiedAgent => AgentId != NoAgent && AgentId != UnknownAgent;
 }

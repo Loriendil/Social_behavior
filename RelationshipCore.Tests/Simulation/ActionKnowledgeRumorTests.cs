@@ -107,7 +107,7 @@ public class ActionKnowledgeRumorTests
         {
             engine.RegisterNpc(id);
         }
-        engine.GetState(5).Appraisal.SetAttitude(2, 0.85f);
+        engine.SetInitialRelation(5, 2, new SocialRelation(liking: 0.85f, dominance: 0f, familiarity: 0f, solidarity: 0f));
         return (engine, graph);
     }
 }

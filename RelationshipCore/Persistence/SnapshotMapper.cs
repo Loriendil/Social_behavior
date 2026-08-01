@@ -32,6 +32,12 @@ public static class SnapshotMapper
             .OrderBy(id => id)
             .ToList();
 
+        if (nodeIds.Contains(GameEvent.NoAgent) || nodeIds.Contains(GameEvent.UnknownAgent))
+        {
+            throw new InvalidOperationException(
+                "Служебные идентификаторы NoAgent/UnknownAgent не должны попадать в узлы графа.");
+        }
+
         var edges = graph.Nodes
             .SelectMany(owner => graph.GetEdges(owner).Select(edge => (Owner: owner, Edge: edge)))
             .Select(x => ToEdgeSnapshot(x.Owner.EntityId, x.Edge))

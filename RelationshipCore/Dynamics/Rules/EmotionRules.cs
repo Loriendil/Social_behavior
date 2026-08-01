@@ -11,14 +11,17 @@ public static class EmotionRules
 {
     /// <summary>
     /// Вычисляет вектор эмоционального стимула, вызванного событием evt у сущности perceiverId.
+    /// Attitude к целевой сущности берётся из <paramref name="attitudeSource"/>
+    /// (статья, III-A-2: для NPC — из Liking социального отношения),
+    /// praise действия — из <paramref name="perceiverAppraisal"/>.
     /// </summary>
     public static EmotionVector ComputeStimulus(
-        GameEvent evt, ActionDictionary actions, Appraisal perceiverAppraisal, int perceiverId)
+        GameEvent evt, ActionDictionary actions, IAttitudeSource attitudeSource, Appraisal perceiverAppraisal, int perceiverId)
     {
         var result = EmotionVector.Zero;
 
         float effect = actions.GetEffect(evt.Action);
-        float attitude = perceiverAppraisal.GetAttitude(evt.PatientId);
+        float attitude = attitudeSource.GetAttitude(evt.PatientId);
 
         // Рис. 2: верхняя ветка — (effect >= 0 И attitude > 0) ИЛИ (effect < 0 И attitude < 0);
         // effect = 0 считается "положительным" наравне с effect > 0 — это НЕ обычный знак (sign(0) = 0),

@@ -5,7 +5,7 @@ namespace RelationshipCore.Dynamics;
 /// (персонажам, предметам, локациям — все они адресуются через EntityId) и praise к действиям.
 /// В отличие от ActionDictionary.GetEffect, эти значения свои у каждого NPC.
 /// </summary>
-public sealed class Appraisal
+public sealed class Appraisal : IAttitudeSource
 {
     private readonly Dictionary<int, float> _attitudes = new();
     private readonly Dictionary<int, float> _praises = new();

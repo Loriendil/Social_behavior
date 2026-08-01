@@ -118,8 +118,8 @@ public class OchsReferenceScenarioTests
         s.Engine.Perceive(Burglar, new GameEvent(Kidnapper, RecallKidnapping, Burglar, dc: 1f), time: 2f);
 
         // Полицейский тоже сочувственно воспринимает эту историю ("expression of distress").
-        var policeman = s.Engine.GetState(Policeman);
-        policeman.Appraisal.SetAttitude(Burglar, 0.3f);
+        // Attitude к NPC Burglar выводится из Liking ребра policeman → burglar (статья, III-A-2).
+        s.Engine.SetInitialRelation(Policeman, Burglar, new SocialRelation(liking: 0.3f, dominance: 0f, familiarity: 0f, solidarity: 0f));
         s.Engine.Perceive(Policeman, new GameEvent(Kidnapper, RecallKidnapping, Burglar, dc: 1f), time: 2f);
 
         var before = BurglarRelationOf(s);
@@ -157,7 +157,6 @@ public class OchsReferenceScenarioTests
     private const int PC = 2;
     private const int GoodSellerConcept = 100;
     private const int MoneyConcept = 101;
-    private const int LifeCircumstances = 999; // безличный "агент" фоновых событий (финансовый кризис и т.п.)
 
     private static readonly ActionId ClaimExperience = new(10);
     private static readonly ActionId ExpressHardship = new(11);
@@ -181,7 +180,6 @@ public class OchsReferenceScenarioTests
         var pcNode = new Node(PC);
         graph.AddNode(directorNode);
         graph.AddNode(pcNode);
-        graph.AddNode(new Node(LifeCircumstances));
 
         // Раздел IV-B (стр. 292): "the initial value of the director's dominance is low... the
         // initial value of solidarity is null."
@@ -225,8 +223,8 @@ public class OchsReferenceScenarioTests
         pc.Appraisal.SetAttitude(PC, 0.9f);
 
         // Утверждения 3-4: и директор, и PC выражают огорчение из-за финансовых трудностей.
-        s.Engine.Perceive(Director, new GameEvent(agentId: LifeCircumstances, ExpressHardship, patientId: Director, dc: 1f), time: 1f);
-        s.Engine.Perceive(PC, new GameEvent(agentId: LifeCircumstances, ExpressHardship, patientId: PC, dc: 1f), time: 1f);
+        s.Engine.Perceive(Director, new GameEvent(agentId: GameEvent.NoAgent, ExpressHardship, patientId: Director, dc: 1f), time: 1f);
+        s.Engine.Perceive(PC, new GameEvent(agentId: GameEvent.NoAgent, ExpressHardship, patientId: PC, dc: 1f), time: 1f);
 
         var before = DirectorRelationOf(s);
         s.Engine.ObserveExpression(Director, PC, time: 1f);
@@ -243,7 +241,7 @@ public class OchsReferenceScenarioTests
         pc.Appraisal.SetAttitude(PC, 0.9f);
 
         // Утверждение 5: PC боится не получить работу — выражение fear (рис. 5, "emotions expressed by j").
-        s.Engine.Perceive(PC, new GameEvent(agentId: LifeCircumstances, ExpressFearOfJoblessness, patientId: PC, dc: 0.6f), time: 2f);
+        s.Engine.Perceive(PC, new GameEvent(agentId: GameEvent.NoAgent, ExpressFearOfJoblessness, patientId: PC, dc: 0.6f), time: 2f);
 
         var before = DirectorRelationOf(s);
         s.Engine.ObserveExpression(Director, PC, time: 2f);

@@ -97,12 +97,14 @@ public class SocialDynamicsEngineTests
         graph.AddNode(agentNode);
         graph.AddNode(patientNode);
 
-        agent.Appraisal.SetAttitude(2, 0.2f); // agent любит пациента, но собственное действие ему вредит
+        // agent любит пациента (Liking ребра 1→2 = 0.2), но собственное действие ему вредит.
+        engine.SetInitialRelation(1, 2, new SocialRelation(0.2f, 0f, 0f, 0f));
 
         engine.Perceive(1, new GameEvent(agentId: 1, action: Offer, patientId: 2, dc: 1f), time: 0f);
 
         Assert.True(agent.Emotions[EmotionKind.Distress] > 0f); // эмоция всё равно возникает
-        Assert.Null(graph.GetEdge<SocialRelation>(agentNode, patientNode)); // но отношение не создаётся/не меняется
+        var relation = (SocialRelation)graph.GetEdge<SocialRelation>(agentNode, patientNode)!.Relationship;
+        Assert.Equal(0.2f, relation.Liking, precision: 5); // но отношение не меняется
     }
 
     [Fact]
@@ -261,9 +263,8 @@ public class SocialDynamicsEngineTests
     [InlineData(-0.6f, EmotionKind.Distress)]
     public void Perceive_AttitudeTowardArbitraryPatient_TriggersJoyOrDistressFamily(float attitudeTowardPatient, EmotionKind expectedKind)
     {
-        // Задача 1: attitude воспринимающего к ПАЦИЕНТУ события (не к себе) должно доходить до
-        // движка через Appraisal-словарь — раньше UI умел задавать только attitude к себе, из-за
-        // чего события с patientId != perceiverId никогда не триггерили эмоций.
+        // Attitude воспринимающего к ПАЦИЕНТУ события (NPC) выводится из Liking ребра
+        // perceiver → patient (статья, III-A-2).
         const int perceiverId = 1;
         const int agentId = 2;
         const int patientId = 3;
@@ -279,7 +280,7 @@ public class SocialDynamicsEngineTests
         graph.AddNode(new Node(agentId));
         graph.AddNode(new Node(patientId));
 
-        perceiver.Appraisal.SetAttitude(patientId, attitudeTowardPatient);
+        engine.SetInitialRelation(perceiverId, patientId, new SocialRelation(attitudeTowardPatient, 0f, 0f, 0f));
 
         engine.Perceive(perceiverId, new GameEvent(agentId, action, patientId, dc: 1f), time: 0f);
 
@@ -552,6 +553,56 @@ public class SocialDynamicsEngineTests
 
         Assert.False(ok);
         Assert.Contains("агента 42", error);
+    }
+
+    [Fact]
+    public void Perceive_NoAgent_TriggersEmotionButNoRelationEdge()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -0.8f);
+
+        var npc = engine.RegisterNpc(1);
+        graph.AddNode(new Node(1));
+        npc.Appraisal.SetAttitude(1, 0.9f);
+
+        engine.Perceive(1, new GameEvent(GameEvent.NoAgent, Arrest, patientId: 1, dc: 1f), time: 0f);
+
+        Assert.True(npc.Emotions[EmotionKind.Distress] > 0f);
+        Assert.Null(graph.GetNode(GameEvent.NoAgent));
+        Assert.Empty(graph.GetDirectEdges(graph.GetNode(1)!));
+    }
+
+    [Fact]
+    public void Perceive_UnknownAgent_TriggersEmotionButNoRelationEdge()
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -0.8f);
+
+        var npc = engine.RegisterNpc(1);
+        graph.AddNode(new Node(1));
+        npc.Appraisal.SetAttitude(1, 0.9f);
+
+        engine.Perceive(1, new GameEvent(GameEvent.UnknownAgent, Arrest, patientId: 1, dc: 1f), time: 0f);
+
+        Assert.True(npc.Emotions[EmotionKind.Distress] > 0f);
+        Assert.Null(graph.GetNode(GameEvent.UnknownAgent));
+        Assert.Empty(graph.GetDirectEdges(graph.GetNode(1)!));
+    }
+
+    [Fact]
+    public void Perceive_NoAgent_DoesNotThrowWhenNodeMissing()
+    {
+        var engine = CreateEngine(out _, out var actions);
+        actions.SetEffect(Arrest, -0.8f);
+
+        var npc = engine.RegisterNpc(1);
+        npc.Appraisal.SetAttitude(1, 0.9f);
+
+        var exception = Record.Exception(() =>
+            engine.Perceive(1, new GameEvent(GameEvent.NoAgent, Arrest, patientId: 1, dc: 1f), time: 0f));
+
+        Assert.Null(exception);
+        Assert.True(npc.Emotions[EmotionKind.Distress] > 0f);
     }
 
     [Fact]
