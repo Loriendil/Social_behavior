@@ -178,6 +178,7 @@
                         <Button Content="Добавить событие" Padding="8,4" Click="AddEvent_Click" />
                         <Button Content="Удалить выделенную строку" Padding="8,4" Margin="8,0,0,0" Click="DeleteEvent_Click" />
                         <Button Content="Запустить сценарий" Padding="8,4" Margin="8,0,0,0" Click="RunScenario_Click" />
+                        <Button Content="Продолжить с текущего состояния" Padding="8,4" Margin="8,0,0,0" Click="ContinueScenario_Click" />
                     </StackPanel>
 
                     <DataGrid x:Name="EventGrid" Grid.Row="1" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
@@ -212,7 +213,7 @@
                     <TextBox x:Name="ResultsText" Grid.Row="3" Margin="8" IsReadOnly="True" TextWrapping="Wrap"
                              VerticalScrollBarVisibility="Auto" FontFamily="Consolas" />
                     <TextBlock Grid.Row="4" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
-                               Text="dc — достоверность события [0..1]: 1 (очевидец), 0..1 (ожидание), 0 (не произошло). Время — момент времени события (для затухания эмоций)." />
+                               Text="«Запустить сценарий» всегда сбрасывает состояние движка перед прогоном (идемпотентность). «Продолжить с текущего состояния» прогоняет события поверх накопленного состояния. dc — достоверность события [0..1]: 1 (очевидец), 0..1 (ожидание), 0 (не произошло). Время — момент времени события (для затухания эмоций)." />
                 </Grid>
             </TabItem>
             <TabItem Header="Слухи">

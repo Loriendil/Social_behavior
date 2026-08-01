@@ -656,24 +656,23 @@ public partial class MainWindow : Window
     private bool AttitudeWouldDuplicate(AttitudeRow row, int ownerId, int targetId) =>
         Attitudes.Any(r => !ReferenceEquals(r, row) && r.OwnerId == ownerId && r.TargetEntityId == targetId);
 
-    private void RunScenario_Click(object sender, RoutedEventArgs e)
+    private void RunScenario_Click(object sender, RoutedEventArgs e) => RunScenario(reset: true);
+
+    private void ContinueScenario_Click(object sender, RoutedEventArgs e) => RunScenario(reset: false);
+
+    private void RunScenario(bool reset)
     {
         try
         {
             CommitAllGridEdits();
 
-            // П. 5.2: пустая таблица событий — сбрасываем движок, чтобы «Результат», граф
-            // и панель слухов не показывали состояние, оставшееся от предыдущих прогонов.
-            if (Events.Count == 0)
+            if (reset)
             {
+                // E1-W4: запуск сценария всегда идемпотентен — сбрасываем движок перед прогоном.
                 ResetEnginePreservingConfig();
-                ResultsText.Text = BuildResultsSummary();
-                RebuildChart();
-                RefreshStoredRumors();
-                return;
+                _emotionSamples.Clear();
             }
 
-            _emotionSamples.Clear();
             foreach (var row in Events.OrderBy(r => r.Time))
             {
                 _engine.Perceive(
@@ -684,7 +683,12 @@ public partial class MainWindow : Window
                 _emotionSamples.Add((row.PerceiverId, row.Time, _engine.GetState(row.PerceiverId).Emotions));
             }
 
-            ResultsText.Text = BuildResultsSummary();
+            var sb = new StringBuilder(BuildResultsSummary());
+            sb.AppendLine();
+            sb.AppendLine(reset
+                ? "[Запуск сценария: состояние сброшено перед прогоном]"
+                : "[Продолжить: состояние накоплено поверх текущего]");
+            ResultsText.Text = sb.ToString();
 
             if (ChartNpcSelector.SelectedItem is null && Npcs.Count > 0)
             {
@@ -694,6 +698,8 @@ public partial class MainWindow : Window
             {
                 RebuildChart();
             }
+
+            RefreshGraph();
         }
         catch (InvalidOperationException ex)
         {

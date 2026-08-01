@@ -201,8 +201,9 @@ public class MainWindowTests
 
             // Эмоция joy/distress требует ненулевого attitude воспринимающего к пациенту
             // (EmotionRules: ветка desirability срабатывает только при attitude != 0).
+            // E1-W4: запуск всегда сбрасывает движок из таблиц, поэтому attitude задаём через UI-таблицу.
             var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
-            engine.GetState(1).Appraisal.SetAttitude(1, 0.8f);
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
 
             // Событие: NPC 1 сам себе вредит (effect = -1, dc = 1) → Distress > 0.
             window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f });
@@ -392,6 +393,95 @@ public class MainWindowTests
             Assert.Empty(window.Praises);
             Assert.Empty(window.Events);
             Assert.Empty(window.Rumors);
+        });
+    }
+
+    [Fact]
+    public void RunScenario_Twice_ProducesIdenticalState()
+    {
+        // E1-W4: повторный запуск сценария даёт то же состояние, что и первый (идемпотентность).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            window.Actions[0].Effect = -1f;
+
+            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            engine.GetState(1).Appraisal.SetAttitude(1, 0.8f);
+
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f, Time = 0f });
+
+            InvokePrivate(window, "RunScenario_Click");
+            var json1 = SnapshotJson.Serialize(SnapshotMapper.Capture(engine));
+
+            InvokePrivate(window, "RunScenario_Click");
+            var json2 = SnapshotJson.Serialize(SnapshotMapper.Capture(engine));
+
+            Assert.Equal(json1, json2);
+        });
+    }
+
+    [Fact]
+    public void ContinueScenario_AccumulatesState()
+    {
+        // E1-W4: «Продолжить» прогоняет события поверх накопленного состояния.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            window.Actions[0].Effect = -1f;
+
+            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
+
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f, Time = 0f });
+            InvokePrivate(window, "RunScenario_Click");
+            var jsonAfterRun = SnapshotJson.Serialize(SnapshotMapper.Capture((SocialDynamicsEngine)GetPrivateField(window, "_engine")));
+
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Dc = 1f, Time = 1f });
+            InvokePrivate(window, "ContinueScenario_Click");
+            var jsonAfterContinue = SnapshotJson.Serialize(SnapshotMapper.Capture((SocialDynamicsEngine)GetPrivateField(window, "_engine")));
+
+            Assert.NotEqual(jsonAfterRun, jsonAfterContinue);
+        });
+    }
+
+    [Fact]
+    public void RunScenario_ChartAndSummaryAgree()
+    {
+        // E1-W4: график содержит ровно одну точку на событие одного прогона.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            window.Actions[0].Effect = -1f;
+
+            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            engine.GetState(1).Appraisal.SetAttitude(1, 0.8f);
+
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f, Time = 0f });
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f, Time = 2f });
+
+            InvokePrivate(window, "RunScenario_Click");
+
+            var samples = (System.Collections.IList)GetPrivateField(window, "_emotionSamples");
+            Assert.Equal(2, samples.Count);
+
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.Contains("[Запуск сценария: состояние сброшено перед прогоном]", resultsText.Text);
         });
     }
 
