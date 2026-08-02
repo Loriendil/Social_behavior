@@ -79,6 +79,8 @@ public class RumorEngineTests
             sourceId: 1,
             time: 0f);
 
+        // A знает слух как очевидец; теперь может передать B.
+        Assert.True(engine.ReceiveRumor(1, original, time: 0f, Parameters));
         // A → B
         Assert.True(engine.RelayRumor(1, 2, original, time: 1f, Parameters));
         // B → C
@@ -88,6 +90,138 @@ public class RumorEngineTests
         Assert.Single(rumorsAtC);
         Assert.Equal(0.64f, rumorsAtC[0].Certainty, precision: 5);
         Assert.Equal(2, rumorsAtC[0].SourceId); // источник у C — B (предыдущий хоп)
+    }
+
+    [Fact]
+    public void ReceiveRumor_SamePairAndType_ReplacesPreviousItem()
+    {
+        var graph = new DeepGraph();
+        var a = new Node(1);
+        var b = new Node(2);
+        var c = new Node(3);
+        graph.AddNode(a);
+        graph.AddNode(b);
+        graph.AddNode(c);
+
+        var engine = new SocialDynamicsEngine(graph, new ActionDictionary());
+        engine.RegisterNpc(1);
+
+        var first = new KnowledgeItem(
+            fromId: 2,
+            toId: 3,
+            new SocialRelation(liking: 0.5f, dominance: 0f, familiarity: 0f, solidarity: 0f),
+            certainty: 0.5f,
+            sourceId: 2,
+            time: 0f);
+        var second = new KnowledgeItem(
+            fromId: 2,
+            toId: 3,
+            new SocialRelation(liking: 0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f),
+            certainty: 1.0f,
+            sourceId: 2,
+            time: 1f);
+
+        Assert.True(engine.ReceiveRumor(1, first, time: 0f, Parameters));
+        Assert.True(engine.ReceiveRumor(1, second, time: 1f, Parameters));
+
+        var rumors = engine.RumorsOf(1);
+        Assert.Single(rumors);
+        Assert.Equal(0.9f, ((SocialRelation)rumors[0].Relationship).Liking);
+    }
+
+    [Fact]
+    public void RelayRumor_TellerDoesNotKnowIt_Fails()
+    {
+        var graph = new DeepGraph();
+        var a = new Node(1);
+        var b = new Node(2);
+        var c = new Node(3);
+        graph.AddNode(a);
+        graph.AddNode(b);
+        graph.AddNode(c);
+
+        var engine = new SocialDynamicsEngine(graph, new ActionDictionary());
+        engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+
+        var foreign = new KnowledgeItem(
+            fromId: 2,
+            toId: 3,
+            new SocialRelation(liking: 0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f),
+            certainty: 1.0f,
+            sourceId: 99,
+            time: 0f);
+
+        Assert.False(engine.RelayRumor(1, 2, foreign, time: 1f, Parameters));
+    }
+
+    [Fact]
+    public void RelayRumor_ByPairLookup_UsesCurrentItem()
+    {
+        var graph = new DeepGraph();
+        var a = new Node(1);
+        var b = new Node(2);
+        var c = new Node(3);
+        graph.AddNode(a);
+        graph.AddNode(b);
+        graph.AddNode(c);
+
+        var engine = new SocialDynamicsEngine(graph, new ActionDictionary());
+        engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        engine.RegisterNpc(3);
+
+        var original = new KnowledgeItem(
+            fromId: 2,
+            toId: 3,
+            new SocialRelation(liking: 0.99f, dominance: 0f, familiarity: 0f, solidarity: 0f),
+            certainty: 1.0f,
+            sourceId: 1,
+            time: 0f);
+
+        // Teller 1 должен владеть слухом до ретрансляции (E2-B6: валидация владения).
+        Assert.True(engine.ReceiveRumor(1, original, time: 0f, Parameters));
+        Assert.True(engine.RelayRumor(1, 2, original, time: 1f, Parameters));
+        Assert.True(engine.RelayRumor(2, 3, fromId: 2, toId: 3, typeof(SocialRelation), time: 2f, Parameters));
+
+        var rumorsAtC = engine.RumorsOf(3);
+        Assert.Single(rumorsAtC);
+        Assert.Equal(0.64f, rumorsAtC[0].Certainty, precision: 5);
+        Assert.Equal(2, rumorsAtC[0].SourceId);
+    }
+
+    [Fact]
+    public void Rumors_ExceedingCap_EvictsOldest()
+    {
+        var graph = new DeepGraph();
+        var engine = new SocialDynamicsEngine(graph, new ActionDictionary());
+        engine.RegisterNpc(1);
+        engine.MaxRumorsPerNpc = 3;
+        // ReceiveRumor требует, чтобы узел learner'а присутствовал в графе.
+        graph.AddNode(new Node(1));
+
+        for (int i = 0; i < 5; i++)
+        {
+            // LearnWithTrust требует в графе и источник, и цель отношения (fromId, toId).
+            graph.AddNode(new Node(i + 2));
+            graph.AddNode(new Node(i + 3));
+            var rumor = new KnowledgeItem(
+                fromId: i + 2,
+                toId: i + 3,
+                new SocialRelation(liking: 0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f),
+                certainty: 1.0f,
+                sourceId: i + 2,
+                time: i);
+            Assert.True(engine.ReceiveRumor(1, rumor, time: i, Parameters));
+        }
+
+        var rumors = engine.RumorsOf(1);
+        Assert.Equal(3, rumors.Count);
+        Assert.DoesNotContain(rumors, r => r.FromId == 2);
+        Assert.DoesNotContain(rumors, r => r.FromId == 3);
+        Assert.Contains(rumors, r => r.FromId == 4);
+        Assert.Contains(rumors, r => r.FromId == 5);
+        Assert.Contains(rumors, r => r.FromId == 6);
     }
 
     [Fact]

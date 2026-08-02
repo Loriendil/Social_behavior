@@ -897,7 +897,11 @@ public class SocialDynamicsEngineTests
         graph.AddNode(new Node(2));
         graph.AddCommonEdge(graph.GetNode(1)!, graph.GetNode(2)!, SocialRelation.Neutral, SocialRelation.Neutral);
 
-        var item = new KnowledgeItem(1, 2, SocialRelation.Neutral, 1f, 1, 0f);
+        // Ненулевое отношение, иначе weight=0 и ReceiveRumor отвергнет слух правилом
+        // «больший вес побеждает» при равенстве (Neutral уже на ребре 1→2).
+        var item = new KnowledgeItem(1, 2, new SocialRelation(0.5f, 0f, 0f, 0f), 1f, 1, 0f);
+        // Teller 1 должен владеть слухом до ретрансляции (E2-B6: валидация владения).
+        Assert.True(engine.ReceiveRumor(1, item, 0f));
         bool ok = engine.RelayAndPerceive(1, 2, item, 0f, out bool accepted);
 
         Assert.True(ok);

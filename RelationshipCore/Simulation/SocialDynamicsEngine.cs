@@ -35,6 +35,12 @@ public sealed class SocialDynamicsEngine
     /// </summary>
     public EmotionThresholds Thresholds { get; set; }
 
+    /// <summary>
+    /// Максимальное количество слухов, которое один NPC может хранить одновременно.
+    /// При превышении вытесняются самые старые по <see cref="KnowledgeItem.Time"/>.
+    /// </summary>
+    public int MaxRumorsPerNpc { get; set; } = 256;
+
     /// <summary>Все зарегистрированные NPC в порядке возрастания EntityId — только для чтения, для сериализации снапшота.</summary>
     public IReadOnlyCollection<NpcState> Npcs => _npcs.Values.OrderBy(n => n.EntityId).ToList();
 
@@ -309,9 +315,25 @@ public sealed class SocialDynamicsEngine
             {
                 list.Add(item);
             }
+
+            EvictOldestRumorsIfNeeded(list);
         }
 
         return accepted;
+    }
+
+    private void EvictOldestRumorsIfNeeded(List<KnowledgeItem> list)
+    {
+        if (list.Count <= MaxRumorsPerNpc)
+        {
+            return;
+        }
+
+        int removeCount = list.Count - MaxRumorsPerNpc;
+        foreach (var old in list.OrderBy(r => r.Time).Take(removeCount).ToList())
+        {
+            list.Remove(old);
+        }
     }
 
     private float ComputeExistingRumorStrength(int learnerId, KnowledgeItem item, float trustFloor)
@@ -361,12 +383,54 @@ public sealed class SocialDynamicsEngine
     /// <summary>
     /// Передаёт слух от <paramref name="tellerId"/> к <paramref name="listenerId"/>.
     /// Certainty деградирует ровно один раз за хоп (здесь, не в <see cref="ReceiveRumor"/>).
+    /// Перед передачей проверяется, что teller действительно владеет этим знанием
+    /// (по паре from/to и типу отношения) — иначе передача отклоняется.
     /// </summary>
     public bool RelayRumor(int tellerId, int listenerId, KnowledgeItem item, float time, RumorParameters? parameters = null)
     {
+        if (!TellerKnows(tellerId, item))
+        {
+            return false;
+        }
+
         var p = parameters ?? new RumorParameters();
         var relayed = item.ForRelay(tellerId, p.HopDecay, time);
         return ReceiveRumor(listenerId, relayed, time, p);
+    }
+
+    /// <summary>
+    /// Передаёт слух от <paramref name="tellerId"/> к <paramref name="listenerId"/>,
+    /// доставая актуальное знание из хранилища teller по паре и типу отношения.
+    /// Это предпочтительная перегрузка для UI, так как гарантирует, что передаётся именно
+    /// то знание, которое teller хранит, а не произвольный <see cref="KnowledgeItem"/>.
+    /// </summary>
+    public bool RelayRumor(
+        int tellerId,
+        int listenerId,
+        int fromId,
+        int toId,
+        Type relationshipType,
+        float time,
+        RumorParameters? parameters = null)
+    {
+        var item = RumorsOf(tellerId).FirstOrDefault(r =>
+            r.FromId == fromId &&
+            r.ToId == toId &&
+            r.Relationship.GetType() == relationshipType);
+        if (item is null)
+        {
+            return false;
+        }
+
+        return RelayRumor(tellerId, listenerId, item, time, parameters);
+    }
+
+    private bool TellerKnows(int tellerId, KnowledgeItem item)
+    {
+        return RumorsOf(tellerId).Any(r =>
+            r.FromId == item.FromId &&
+            r.ToId == item.ToId &&
+            r.Relationship.GetType() == item.Relationship.GetType());
     }
 
     /// <summary>
@@ -383,6 +447,12 @@ public sealed class SocialDynamicsEngine
         RumorParameters? parameters = null)
     {
         var p = parameters ?? new RumorParameters();
+        if (!TellerKnows(tellerId, item))
+        {
+            accepted = false;
+            return false;
+        }
+
         var relayed = item.ForRelay(tellerId, p.HopDecay, time);
         accepted = PerceiveRumor(listenerId, relayed, time, p);
         return true;
