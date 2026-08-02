@@ -39,4 +39,30 @@ public class EmotionVectorTests
             Assert.Equal(0f, gated[kind], precision: 5);
         }
     }
+
+    [Fact]
+    public void Count_IsTen()
+    {
+        Assert.Equal(10, EmotionVector.Count);
+    }
+
+    [Fact]
+    public void AllKinds_ContainsEveryEmotionKindExactlyOnce()
+    {
+        var allKinds = EmotionVector.AllKinds.ToArray();
+
+        Assert.Equal(EmotionVector.Count, allKinds.Length);
+        Assert.Equal(Enum.GetValues<EmotionKind>(), allKinds);
+    }
+
+    [Fact]
+    public void AllKinds_IsCachedSameInstance()
+    {
+        // Enum.GetValues<T> аллоцирует новый массив на каждый вызов; AllKinds должен отдавать
+        // один и тот же закэшированный массив — иначе смысл кэша теряется.
+        var first = EmotionVector.AllKinds.ToArray();
+        var second = EmotionVector.AllKinds.ToArray();
+
+        Assert.Equal(first, second);
+    }
 }

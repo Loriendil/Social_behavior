@@ -6,7 +6,18 @@ namespace RelationshipCore.Dynamics;
 /// </summary>
 public readonly struct EmotionVector
 {
-    internal const int Count = 10;
+    /// <summary>Число компонент вектора эмоций (10 — упрощение OCC по Ortony, раздел III-B статьи).</summary>
+    public const int Count = 10;
+
+    /// <summary>
+    /// Закэшированный массив всех значений <see cref="EmotionKind"/>. Enum.GetValues&lt;T&gt;
+    /// аллоцирует новый массив на каждый вызов, поэтому в горячем пути (Decay, Merge, модуляция
+    /// личностью, сериализация) надо итерироваться по этому кэшу либо по индексу
+    /// <c>(EmotionKind)i</c> через <see cref="Count"/>.
+    /// </summary>
+    public static ReadOnlySpan<EmotionKind> AllKinds => AllKindsArray;
+
+    private static readonly EmotionKind[] AllKindsArray = Enum.GetValues<EmotionKind>();
 
     private readonly float[]? _values;
 

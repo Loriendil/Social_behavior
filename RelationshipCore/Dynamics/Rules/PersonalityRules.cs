@@ -1,5 +1,3 @@
-using RelationshipCore.Dynamics;
-
 namespace RelationshipCore.Dynamics.Rules;
 
 /// <summary>
@@ -24,9 +22,9 @@ public static class PersonalityRules
     {
         var values = new float[EmotionVector.Count];
 
-        foreach (var kind in Enum.GetValues<EmotionKind>())
+        for (int i = 0; i < EmotionVector.Count; i++)
         {
-            values[(int)kind] = stimulus[kind];
+            values[i] = stimulus[(EmotionKind)i];
         }
 
         float extraversionFactor = 1f + (0.5f * personality.Extraversion);
@@ -41,9 +39,9 @@ public static class PersonalityRules
             values[(int)kind] *= neuroticismFactor;
         }
 
-        foreach (var kind in Enum.GetValues<EmotionKind>())
+        for (int i = 0; i < EmotionVector.Count; i++)
         {
-            values[(int)kind] = Math.Clamp(values[(int)kind], 0f, 1f);
+            values[i] = Math.Clamp(values[i], 0f, 1f);
         }
 
         return EmotionVector.FromBuffer(values);

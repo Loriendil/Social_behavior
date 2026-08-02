@@ -197,9 +197,9 @@ public sealed class SocialDynamicsEngine
     {
         var state = GetState(entityId);
         DecayToTime(state, time);
-        foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
+        for (int i = 0; i < EmotionVector.Count; i++)
         {
-            if (state.Emotions[kind] >= Thresholds.Saturation)
+            if (state.Emotions[(EmotionKind)i] >= Thresholds.Saturation)
             {
                 return true;
             }

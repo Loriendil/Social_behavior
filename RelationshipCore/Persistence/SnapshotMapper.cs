@@ -261,10 +261,10 @@ public static class SnapshotMapper
 
     private static NpcSnapshot ToNpcSnapshot(NpcState state)
     {
-        var emotions = new float[10];
-        foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
+        var emotions = new float[EmotionVector.Count];
+        for (int i = 0; i < EmotionVector.Count; i++)
         {
-            emotions[(int)kind] = state.Emotions[kind];
+            emotions[i] = state.Emotions[(EmotionKind)i];
         }
 
         return new NpcSnapshot(
@@ -285,18 +285,20 @@ public static class SnapshotMapper
 
     private static EmotionVector ToEmotionVector(IReadOnlyList<float> values)
     {
-        if (values.Count != 10)
+        if (values.Count != EmotionVector.Count)
         {
-            throw new ArgumentException($"Ожидался массив из 10 эмоций, получено {values.Count}.", nameof(values));
+            throw new ArgumentException($"Ожидался массив из {EmotionVector.Count} эмоций, получено {values.Count}.", nameof(values));
         }
 
-        var vector = EmotionVector.Zero;
-        foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
+        // Одна аллокация вместо десяти последовательных With (E4-P2): заполняем буфер и
+        // передаём во владение через internal-фабрику FromBuffer.
+        var buffer = new float[EmotionVector.Count];
+        for (int i = 0; i < EmotionVector.Count; i++)
         {
-            vector = vector.With(kind, values[(int)kind]);
+            buffer[i] = values[i];
         }
 
-        return vector;
+        return EmotionVector.FromBuffer(buffer);
     }
 
     private static Node ResolveNode(Dictionary<int, Node> nodes, int entityId, string role)

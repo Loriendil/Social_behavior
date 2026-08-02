@@ -1,5 +1,3 @@
-using RelationshipCore.Dynamics;
-
 namespace RelationshipCore.Dynamics.Rules;
 
 /// <summary>Экспоненциальное затухание эмоций во времени (раздел IV-A статьи Ochs: e(t) = e(t-1) * exp(-decayRate * dt)).</summary>
@@ -13,9 +11,9 @@ public static class DecayRules
         float factor = MathF.Exp(-decayRate * deltaTime);
         var values = new float[EmotionVector.Count];
 
-        foreach (var kind in Enum.GetValues<EmotionKind>())
+        for (int i = 0; i < EmotionVector.Count; i++)
         {
-            values[(int)kind] = Math.Clamp(emotions[kind] * factor, 0f, 1f);
+            values[i] = Math.Clamp(emotions[(EmotionKind)i] * factor, 0f, 1f);
         }
 
         return EmotionVector.FromBuffer(values);
@@ -29,9 +27,9 @@ public static class DecayRules
     {
         var values = new float[EmotionVector.Count];
 
-        foreach (var kind in Enum.GetValues<EmotionKind>())
+        for (int i = 0; i < EmotionVector.Count; i++)
         {
-            values[(int)kind] = MathF.Max(decayedOld[kind], trigger[kind]);
+            values[i] = MathF.Max(decayedOld[(EmotionKind)i], trigger[(EmotionKind)i]);
         }
 
         return EmotionVector.FromBuffer(values);
