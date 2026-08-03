@@ -131,6 +131,36 @@ public class DeepGraph : Graph
 
     public bool RemoveDirectEdge(IEdge edge) => RemoveEdge(edge.From, edge);
 
+    /// <summary>
+    /// Удаляет ребро у owner по паре (from, to) и (опционально) типу Relationship — вся остальная
+    /// адресация графа идёт по EntityId, а не по ссылке на IEdge (E4-K4). При relationshipType=null
+    /// удаляется первое найденное ребро пары. Возвращает true, если ребро было найдено и удалено.
+    /// </summary>
+    public bool RemoveEdge(INode owner, INode from, INode to, Type? relationshipType = null)
+    {
+        var edge = FindEdge(owner, from, to, relationshipType);
+        return edge is not null && RemoveEdge(owner, edge);
+    }
+
+    /// <summary>
+    /// Удаляет ВСЕ рёбра пары (from, to) у owner независимо от типа Relationship (WideEdge).
+    /// Возвращает число удалённых рёбер.
+    /// </summary>
+    public int RemoveEdges(INode owner, INode from, INode to)
+    {
+        var edges = GetEdges(owner, from, to);
+        int removed = 0;
+        foreach (var edge in edges)
+        {
+            if (RemoveEdge(owner, edge))
+            {
+                removed++;
+            }
+        }
+
+        return removed;
+    }
+
     public bool ClearEdges(INode node)
     {
         if (!IsGraphed(node))

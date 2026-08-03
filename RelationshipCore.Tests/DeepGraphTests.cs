@@ -259,4 +259,65 @@ public class DeepGraphTests
         Assert.Single(graph.GetEdges(alice));
         Assert.Equal(bob.EntityId, graph.GetEdges(alice)[0].To.EntityId);
     }
+
+    [Fact]
+    public void RemoveEdge_ByFromToAndType_DeletesWithoutReference()
+    {
+        // E4-K4: удаление ребра по паре (from, to) и типу Relationship, не сохраняя исходный IEdge.
+        // Весь остальной API графа адресуется по EntityId — RemoveEdge(IEdge) был исключением.
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var social = new SocialRelation(liking: 0.5f, dominance: 0f, familiarity: 0f, solidarity: 0f);
+        graph.AddDirectEdge(new Edge(alice, bob, social));
+        // Не сохраняем ссылку на Edge — эмулируем «исходный объект потерян».
+
+        bool removed = graph.RemoveEdge(alice, alice, bob, typeof(SocialRelation));
+
+        Assert.True(removed);
+        Assert.Null(graph.GetEdge<SocialRelation>(alice, bob));
+    }
+
+    [Fact]
+    public void RemoveEdge_ByFromToOnly_DeletesFirstOfWideEdge()
+    {
+        // E4-K4: при relationshipType=null удаляется первое найденное ребро пары (WideEdge).
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        graph.AddDirectEdge(new Edge(alice, bob, new NamedRelationship("MEMBER")));
+        graph.AddDirectEdge(new Edge(alice, bob, new SocialRelation(0.5f, 0f, 0f, 0f)));
+
+        bool removed = graph.RemoveEdge(alice, alice, bob);
+
+        Assert.True(removed);
+        Assert.Single(graph.GetEdges(alice, alice, bob));
+    }
+
+    [Fact]
+    public void RemoveEdges_RemovesAllParallelRelationships()
+    {
+        // E4-K4: RemoveEdges удаляет ВСЕ параллельные Relationship пары (WideEdge) и возвращает число.
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        graph.AddDirectEdge(new Edge(alice, bob, new NamedRelationship("MEMBER")));
+        graph.AddDirectEdge(new Edge(alice, bob, new SocialRelation(0.5f, 0f, 0f, 0f)));
+
+        int removed = graph.RemoveEdges(alice, alice, bob);
+
+        Assert.Equal(2, removed);
+        Assert.Empty(graph.GetEdges(alice, alice, bob));
+    }
+
+    [Fact]
+    public void RemoveEdge_ByType_MissingEdge_ReturnsFalse()
+    {
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+
+        Assert.False(graph.RemoveEdge(alice, alice, bob, typeof(SocialRelation)));
+        Assert.Equal(0, graph.RemoveEdges(alice, alice, bob));
+    }
 }
