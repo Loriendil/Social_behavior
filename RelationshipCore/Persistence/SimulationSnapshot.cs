@@ -22,7 +22,7 @@ public sealed record SimulationSnapshot(
     [property: JsonPropertyName("edges")] IReadOnlyList<EdgeSnapshot> Edges,
     [property: JsonPropertyName("npcs")] IReadOnlyList<NpcSnapshot> Npcs,
     [property: JsonPropertyName("actions")] IReadOnlyList<ActionSnapshot> Actions,
-    [property: JsonPropertyName("rumors")] IReadOnlyList<RumorSnapshot> Rumors,
+    [property: JsonPropertyName("rumors")] IReadOnlyList<RumorSnapshot>? Rumors,
     [property: JsonPropertyName("events")] IReadOnlyList<EventSnapshot>? Events = null,
     [property: JsonPropertyName("thresholds")] EmotionThresholds? Thresholds = null);
 

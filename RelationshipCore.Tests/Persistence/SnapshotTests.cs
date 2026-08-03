@@ -576,8 +576,15 @@ public class SnapshotTests
         }
         """;
 
-        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(v1Json));
+        var snapshot = SnapshotJson.Deserialize(v1Json);
+        // E4-K8: v1-JSON не содержит поля rumors/events — тип теперь честно nullable,
+        // Restore гарантирует non-null поведение (пустые коллекции) и не падает на NRE.
+        Assert.Null(snapshot.Rumors);
+        Assert.Null(snapshot.Events);
+
+        var restored = SnapshotMapper.Restore(snapshot);
         Assert.Empty(restored.Engine.RumorsOf(1));
+        Assert.Empty(restored.Events);
         Assert.Equal(2, restored.Graph.Nodes.Count);
         Assert.Single(restored.Engine.GetNpcsOrdered());
     }
