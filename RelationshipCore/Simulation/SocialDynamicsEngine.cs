@@ -41,8 +41,12 @@ public sealed class SocialDynamicsEngine
     /// </summary>
     public int MaxRumorsPerNpc { get; set; } = 256;
 
-    /// <summary>Все зарегистрированные NPC в порядке возрастания EntityId — только для чтения, для сериализации снапшота.</summary>
-    public IReadOnlyCollection<NpcState> Npcs => _npcs.Values.OrderBy(n => n.EntityId).ToList();
+    /// <summary>
+    /// Все зарегистрированные NPC в порядке возрастания EntityId. Метод (не свойство), т.к.
+    /// выполняет OrderBy + ToList на каждый вызов — имя сигнализирует стоимость (E4-P3).
+    /// Для частого доступа по id без аллокаций используйте <see cref="RegisteredNpcIds"/> + <see cref="GetState"/>.
+    /// </summary>
+    public IReadOnlyList<NpcState> GetNpcsOrdered() => _npcs.Values.OrderBy(n => n.EntityId).ToList();
 
     /// <summary>Регистрирует NPC в реестре движка. Повторная регистрация того же EntityId возвращает уже существующее состояние (как Graph.AddNode).</summary>
     public NpcState RegisterNpc(int entityId, Personality personality = default)
@@ -376,8 +380,11 @@ public sealed class SocialDynamicsEngine
             ? list
             : Array.Empty<KnowledgeItem>();
 
-    /// <summary>Все принятые слухи по узлам-хранителям — только для сериализации снапшота.</summary>
-    internal IReadOnlyDictionary<int, IReadOnlyList<KnowledgeItem>> AllRumors =>
+    /// <summary>
+    /// Все принятые слухи по узлам-хранителям — копия для сериализации снапшота. Метод (не свойство),
+    /// т.к. выполняет ToDictionary на каждый вызов — имя сигнализирует стоимость (E4-P3).
+    /// </summary>
+    internal IReadOnlyDictionary<int, IReadOnlyList<KnowledgeItem>> GetAllRumors() =>
         _rumors.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<KnowledgeItem>)kv.Value);
 
     /// <summary>

@@ -48,7 +48,7 @@ public static class SnapshotMapper
             .ThenBy(e => e.Relationships.Count > 0 ? e.Relationships[0].GetType().FullName : string.Empty)
             .ToList();
 
-        var npcs = engine.Npcs
+        var npcs = engine.GetNpcsOrdered()
             .Select(ToNpcSnapshot)
             .OrderBy(n => n.EntityId)
             .ToList();
@@ -58,7 +58,7 @@ public static class SnapshotMapper
             .OrderBy(a => a.ActionId)
             .ToList();
 
-        var rumors = engine.AllRumors
+        var rumors = engine.GetAllRumors()
             .SelectMany(kv => kv.Value.Select(item => ToRumorSnapshot(kv.Key, item)))
             .OrderBy(r => r.OwnerId)
             .ThenBy(r => r.FromId)

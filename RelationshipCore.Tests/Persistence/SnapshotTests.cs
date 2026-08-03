@@ -354,7 +354,7 @@ public class SnapshotTests
             SnapshotJson.Serialize(SnapshotMapper.Capture(engine), registry), registry));
 
         Assert.Empty(restored.Graph.Nodes);
-        Assert.Empty(restored.Engine.Npcs);
+        Assert.Empty(restored.Engine.GetNpcsOrdered());
         Assert.Equal(0f, restored.Actions.GetEffect(new ActionId(1)));
     }
 
@@ -579,7 +579,7 @@ public class SnapshotTests
         var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(v1Json));
         Assert.Empty(restored.Engine.RumorsOf(1));
         Assert.Equal(2, restored.Graph.Nodes.Count);
-        Assert.Single(restored.Engine.Npcs);
+        Assert.Single(restored.Engine.GetNpcsOrdered());
     }
 
     // ===== Вспомогательные методы =====
@@ -613,7 +613,7 @@ public class SnapshotTests
 
     private static SimulationState CaptureState(SocialDynamicsEngine engine, DeepGraph graph)
     {
-        var npcs = engine.Npcs
+        var npcs = engine.GetNpcsOrdered()
             .Select(n => new NpcStateCapture(
                 n.EntityId,
                 n.Emotions,
