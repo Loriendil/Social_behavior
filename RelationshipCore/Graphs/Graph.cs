@@ -17,12 +17,38 @@ public class Graph
 
     public bool HasEdges(INode node) => _edges.TryGetValue(node.EntityId, out var edges) && edges.Count > 0;
 
-    public void AddNode(INode node)
+    /// <summary>
+    /// Добавляет узел в граф. Идемпотентно: повторное добавление того же экземпляра — no-op,
+    /// возвращает false. Возвращает true, если узел был добавлен; false, если узел с этим
+    /// EntityId уже зарегистрирован (любым экземпляром) (E4-K5).
+    /// </summary>
+    public bool AddNode(INode node)
     {
+        ArgumentNullException.ThrowIfNull(node);
         if (_nodes.TryAdd(node.EntityId, node))
         {
             _edges.Add(node.EntityId, new List<IEdge>());
+            return true;
         }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Добавляет узел, бросая <see cref="ArgumentException"/>, если EntityId уже занят
+    /// ДРУГИМ экземпляром (повторное добавление того же экземпляра — no-op). Используется
+    /// в WPF, чтобы новый персонаж случайно не унаследовал чужой узел с рёбрами (E4-K5, E6-W3).
+    /// </summary>
+    public void AddNodeOrThrow(INode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (_nodes.TryGetValue(node.EntityId, out var existing) && !ReferenceEquals(existing, node))
+        {
+            throw new ArgumentException(
+                $"Узел с EntityId {node.EntityId} уже зарегистрирован другим экземпляром.", nameof(node));
+        }
+
+        AddNode(node);
     }
 
     /// <summary>
