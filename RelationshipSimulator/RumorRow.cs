@@ -249,7 +249,7 @@ public sealed class RumorRow : INotifyPropertyChanged
                 CultureInfo.InvariantCulture,
                 "{{\"type\":\"ActionKnowledge\",\"agentId\":{0},\"actionId\":{1},\"patientId\":{2}}}",
                 actionKnowledge.AgentId,
-                actionKnowledge.ActionId,
+                actionKnowledge.ActionValue,
                 actionKnowledge.PatientId);
         }
 

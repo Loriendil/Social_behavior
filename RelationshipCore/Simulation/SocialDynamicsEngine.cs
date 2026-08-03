@@ -491,7 +491,7 @@ public sealed class SocialDynamicsEngine
 
         if (item.Relationship is IActionCarrying carrier)
         {
-            var evt = carrier.ToEvent(item.Certainty, time);
+            var evt = carrier.ToEvent(item.Certainty);
             if (evt.HasValue)
             {
                 Perceive(perceiverId, evt.Value, time);

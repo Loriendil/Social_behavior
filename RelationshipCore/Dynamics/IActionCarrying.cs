@@ -9,8 +9,9 @@ namespace RelationshipCore.Dynamics;
 public interface IActionCarrying
 {
     /// <summary>
-    /// Преобразует отношение-действие в событие. <paramref name="dc"/> передаётся
-    /// извне (например, certainty слуха); <paramref name="time"/> — момент симуляции.
+    /// Преобразует отношение-действие в событие. <paramref name="dc"/> передаётся извне
+    /// (например, certainty слуха). Момент симуляции не входит в событие — время задаёт
+    /// вызывающая сторона при <c>Perceive(perceiverId, evt, time)</c>, поэтому тут его нет (E4-K10).
     /// </summary>
-    GameEvent? ToEvent(float dc, float time);
+    GameEvent? ToEvent(float dc);
 }

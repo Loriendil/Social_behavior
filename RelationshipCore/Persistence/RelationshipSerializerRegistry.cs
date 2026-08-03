@@ -153,7 +153,7 @@ public sealed class RelationshipSerializerRegistry
         public void WritePayload(Utf8JsonWriter writer, ActionKnowledge relationship, JsonSerializerOptions options)
         {
             writer.WriteNumber("agentId", relationship.AgentId);
-            writer.WriteNumber("actionId", relationship.ActionId);
+            writer.WriteNumber("actionId", relationship.ActionValue);
             writer.WriteNumber("patientId", relationship.PatientId);
         }
     }

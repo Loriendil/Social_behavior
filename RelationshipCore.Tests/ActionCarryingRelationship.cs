@@ -23,7 +23,7 @@ internal sealed class ActionCarryingRelationship : IRelationship, IActionCarryin
 
     public int PatientId { get; }
 
-    public GameEvent? ToEvent(float dc, float time) =>
+    public GameEvent? ToEvent(float dc) =>
         new GameEvent(AgentId, Action, PatientId, dc);
 
     public bool Matches(IRelationship other) =>

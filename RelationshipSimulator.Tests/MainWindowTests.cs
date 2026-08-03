@@ -615,7 +615,7 @@ public class MainWindowTests
             Assert.Equal(0.4f, rumor.Certainty, precision: 5);
             var knowledge = Assert.IsType<ActionKnowledge>(rumor.Relationship);
             Assert.Equal(1, knowledge.AgentId);
-            Assert.Equal(1, knowledge.ActionId);
+            Assert.Equal(1, knowledge.ActionValue);
             Assert.Equal(2, knowledge.PatientId);
 
             // Эмоции NPC 5 ненулевые (Fear > 0 при effect < 0 и attitude > 0).

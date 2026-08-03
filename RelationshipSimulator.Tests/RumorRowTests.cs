@@ -76,7 +76,7 @@ public class RumorRowTests
         Assert.Equal(2f, item.Time);
         var knowledge = Assert.IsType<ActionKnowledge>(item.Relationship);
         Assert.Equal(1, knowledge.AgentId);
-        Assert.Equal(1, knowledge.ActionId);
+        Assert.Equal(1, knowledge.ActionValue);
         Assert.Equal(2, knowledge.PatientId);
         Assert.Empty(error);
     }

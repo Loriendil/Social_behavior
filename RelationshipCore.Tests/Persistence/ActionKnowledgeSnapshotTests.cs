@@ -40,7 +40,7 @@ public class ActionKnowledgeSnapshotTests
         Assert.Equal(4, rumor.SourceId);
         var knowledge = Assert.IsType<ActionKnowledge>(rumor.Relationship);
         Assert.Equal(1, knowledge.AgentId);
-        Assert.Equal(1, knowledge.ActionId);
+        Assert.Equal(1, knowledge.ActionValue);
         Assert.Equal(2, knowledge.PatientId);
     }
 

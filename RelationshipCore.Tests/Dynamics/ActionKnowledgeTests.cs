@@ -9,13 +9,23 @@ public class ActionKnowledgeTests
     {
         var knowledge = new ActionKnowledge(agentId: 1, actionId: 1, patientId: 2);
 
-        var evt = knowledge.ToEvent(0.8f, time: 5f);
+        // E4-K10: ToEvent больше не принимает time — момент симуляции задаётся вызывающей стороной.
+        var evt = knowledge.ToEvent(0.8f);
 
         Assert.True(evt.HasValue);
         Assert.Equal(1, evt.Value.AgentId);
         Assert.Equal(new ActionId(1), evt.Value.Action);
         Assert.Equal(2, evt.Value.PatientId);
         Assert.Equal(0.8f, evt.Value.Dc, precision: 5);
+    }
+
+    [Fact]
+    public void ActionKnowledge_ActionValue_DoesNotShadowType()
+    {
+        // E4-K9: свойство переименовано из ActionId в ActionValue, чтобы не затенять тип ActionId.
+        var knowledge = new ActionKnowledge(agentId: 1, actionId: 3, patientId: 2);
+
+        Assert.Equal(3, knowledge.ActionValue);
     }
 
     [Fact]

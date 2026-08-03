@@ -12,8 +12,12 @@ public sealed class ActionKnowledge : IRelationship, IActionCarrying
     /// <summary>Кто совершил действие (агент события).</summary>
     public int AgentId { get; }
 
-    /// <summary>Идентификатор действия из словаря игры.</summary>
-    public int ActionId { get; }
+    /// <summary>
+    /// Числовое значение идентификатора действия из словаря игры. Имя свойства — ActionValue,
+    /// не ActionId, чтобы не затенять тип <see cref="ActionId"/> (E4-K9); конструктор по-прежнему
+    /// принимает int. JSON-ключ остаётся "actionId" для обратной совместимости (см. ActionKnowledgeSerializer).
+    /// </summary>
+    public int ActionValue { get; }
 
     /// <summary>Над кем совершено действие (пациент события).</summary>
     public int PatientId { get; }
@@ -21,28 +25,28 @@ public sealed class ActionKnowledge : IRelationship, IActionCarrying
     public ActionKnowledge(int agentId, int actionId, int patientId)
     {
         AgentId = agentId;
-        ActionId = actionId;
+        ActionValue = actionId;
         PatientId = patientId;
     }
 
     /// <summary>
-    /// Преобразует знание в событие модели Ochs ⟨agent, action, patient, dc⟩:
-    /// dc передаётся извне (certainty слуха), время события задаётся оркестратором
-    /// при вызове Perceive, поэтому <paramref name="time"/> здесь не используется.
+    /// Преобразует знание в событие модели Ochs ⟨agent, action, patient, dc⟩.
+    /// dc передаётся извне (certainty слуха); момент симуляции не входит в событие —
+    /// время задаётся вызывающей стороной при Perceive(perceiverId, evt, time) (E4-K10).
     /// </summary>
-    public GameEvent? ToEvent(float dc, float time) =>
-        new GameEvent(AgentId, new ActionId(ActionId), PatientId, dc);
+    public GameEvent? ToEvent(float dc) =>
+        new GameEvent(AgentId, new ActionId(ActionValue), PatientId, dc);
 
-    /// <summary>Структурное равенство по тройке (AgentId, ActionId, PatientId).</summary>
+    /// <summary>Структурное равенство по тройке (AgentId, ActionValue, PatientId).</summary>
     public bool Matches(IRelationship other) =>
         other is ActionKnowledge knowledge && Equals(knowledge);
 
     public override bool Equals(object? obj) =>
         obj is ActionKnowledge other &&
         other.AgentId == AgentId &&
-        other.ActionId == ActionId &&
+        other.ActionValue == ActionValue &&
         other.PatientId == PatientId;
 
     public override int GetHashCode() =>
-        HashCode.Combine(AgentId, ActionId, PatientId);
+        HashCode.Combine(AgentId, ActionValue, PatientId);
 }
