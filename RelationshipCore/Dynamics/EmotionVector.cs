@@ -4,7 +4,7 @@ namespace RelationshipCore.Dynamics;
 /// Вектор интенсивностей десяти эмоций, каждая в [0,1] (раздел III статьи Ochs).
 /// Immutable: любое изменение возвращает новый вектор через <see cref="With"/>.
 /// </summary>
-public readonly struct EmotionVector
+public readonly struct EmotionVector : IEquatable<EmotionVector>
 {
     /// <summary>Число компонент вектора эмоций (10 — упрощение OCC по Ortony, раздел III-B статьи).</summary>
     public const int Count = 10;
@@ -84,6 +84,63 @@ public readonly struct EmotionVector
     }
 
     private static float Clamp(float v) => Math.Clamp(v, 0f, 1f);
+
+    // Доступ к компоненте по индексу с трактовкой null-буфера (Zero = default) как десяти нулей —
+    // нужен покомпонентному равенству и хеш-коду, чтобы Zero (default) равнялся вектору из десяти
+    // нулей, построенному через With/Builder (E4-K1).
+    private float Component(int i) => _values is null ? 0f : _values[i];
+
+    /// <summary>
+    /// Покомпонентное равенство (включая вектор из десяти нулей, построенный через With/Builder,
+    /// и <see cref="Zero"/> = default). Без этой реализации ValueType.Equals ушёл бы в рефлексию
+    /// и сравнил ссылки на массивы, что сделало бы Zero ≠ new Builder().Build() (E4-K1).
+    /// </summary>
+    public bool Equals(EmotionVector other)
+    {
+        for (int i = 0; i < Count; i++)
+        {
+            if (Component(i) != other.Component(i))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public override bool Equals(object? obj) => obj is EmotionVector other && Equals(other);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        for (int i = 0; i < Count; i++)
+        {
+            hash.Add(Component(i));
+        }
+
+        return hash.ToHashCode();
+    }
+
+    public static bool operator ==(EmotionVector left, EmotionVector right) => left.Equals(right);
+
+    public static bool operator !=(EmotionVector left, EmotionVector right) => !left.Equals(right);
+
+    /// <summary>
+    /// Покомпонентное сравнение с допуском <paramref name="epsilon"/> — для вещественной арифметики
+    /// затухания/обновления, где точное равенство непрактично. По умолчанию epsilon = 1e-6.
+    /// </summary>
+    public bool ApproximatelyEquals(EmotionVector other, float epsilon = 1e-6f)
+    {
+        for (int i = 0; i < Count; i++)
+        {
+            if (MathF.Abs(Component(i) - other.Component(i)) > epsilon)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// Пакетный построитель вектора: накапливает значения в один буфер и строит

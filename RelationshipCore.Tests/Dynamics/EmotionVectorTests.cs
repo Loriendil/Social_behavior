@@ -83,4 +83,54 @@ public class EmotionVectorTests
         // Незаданные эмоции — нули.
         Assert.Equal(0.0f, vector[EmotionKind.Distress], precision: 5);
     }
+
+    [Fact]
+    public void Zero_EqualsExplicitlyBuiltZeroVector()
+    {
+        // E4-K1: Zero (default, _values == null) должен равняться вектору из десяти нулей,
+        // построенному через Builder. Без покомпонентного Equals ValueType сравнивал бы
+        // ссылки на массивы и признал бы их неравными.
+        var explicitZero = new EmotionVector.Builder().Build();
+
+        Assert.Equal(EmotionVector.Zero, explicitZero);
+        Assert.True(EmotionVector.Zero == explicitZero);
+        Assert.False(EmotionVector.Zero != explicitZero);
+    }
+
+    [Fact]
+    public void Equals_IsComponentwise()
+    {
+        var a = new EmotionVector.Builder().Set(EmotionKind.Joy, 0.5f).Build();
+        var same = new EmotionVector.Builder().Set(EmotionKind.Joy, 0.5f).Build();
+        var diff = new EmotionVector.Builder().Set(EmotionKind.Joy, 0.6f).Build();
+        var diffKind = new EmotionVector.Builder().Set(EmotionKind.Fear, 0.5f).Build();
+
+        Assert.Equal(a, same);
+        Assert.NotEqual(a, diff);
+        Assert.NotEqual(a, diffKind);
+        // object.Equals тоже покомпонентный.
+        Assert.True(a.Equals((object)same));
+        Assert.False(a.Equals((object)diff));
+        Assert.False(a.Equals(null));
+    }
+
+    [Fact]
+    public void GetHashCode_ConsistentWithEquals()
+    {
+        var a = new EmotionVector.Builder().Set(EmotionKind.Joy, 0.5f).Build();
+        var same = new EmotionVector.Builder().Set(EmotionKind.Joy, 0.5f).Build();
+
+        Assert.Equal(a.GetHashCode(), same.GetHashCode());
+    }
+
+    [Fact]
+    public void ApproximatelyEquals_TrueWithinEpsilon()
+    {
+        var a = new EmotionVector.Builder().Set(EmotionKind.Joy, 0.5f).Build();
+        var close = new EmotionVector.Builder().Set(EmotionKind.Joy, 0.5000005f).Build();
+        var far = new EmotionVector.Builder().Set(EmotionKind.Joy, 0.6f).Build();
+
+        Assert.True(a.ApproximatelyEquals(close, epsilon: 1e-4f));
+        Assert.False(a.ApproximatelyEquals(far, epsilon: 1e-4f));
+    }
 }
