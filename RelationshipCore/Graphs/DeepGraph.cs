@@ -70,16 +70,19 @@ public class DeepGraph : Graph
     /// <summary>Все рёбра, хранящиеся у узла (и прямые, и косвенные).</summary>
     public IReadOnlyList<IEdge> GetEdges(INode node) => EdgesOf(node);
 
-    /// <summary>Прямые рёбра узла — те, где сам узел является источником (From).</summary>
-    public IReadOnlyList<IEdge> GetDirectEdges(INode node) =>
-        EdgesOf(node).Where(e => e.From.EntityId == node.EntityId).ToList();
+    /// <summary>
+    /// Прямые рёбра узла — те, где сам узел является источником (From). Ленивая фильтрация без
+    /// аллокации списка (E4-P4); вызывающему, кому нужен именно список, надо явно вызвать ToList().
+    /// </summary>
+    public IEnumerable<IEdge> GetDirectEdges(INode node) =>
+        EdgesOf(node).Where(e => e.From.EntityId == node.EntityId);
 
     /// <summary>
     /// Косвенные рёбра узла — его предположения об отношениях между двумя другими сущностями;
-    /// не обязательно совпадают с реальным прямым ребром между ними.
+    /// не обязательно совпадают с реальным прямым ребром между ними. Ленивая фильтрация (E4-P4).
     /// </summary>
-    public IReadOnlyList<IEdge> GetIndirectEdges(INode node) =>
-        EdgesOf(node).Where(e => e.From.EntityId != node.EntityId).ToList();
+    public IEnumerable<IEdge> GetIndirectEdges(INode node) =>
+        EdgesOf(node).Where(e => e.From.EntityId != node.EntityId);
 
     /// <summary>
     /// Прямое ребро from -&gt; to, если оно есть. Если между этой парой узлов хранится несколько

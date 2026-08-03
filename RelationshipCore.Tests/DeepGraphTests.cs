@@ -52,8 +52,8 @@ public class DeepGraphTests
 
         var edges = graph.GetDirectEdges(alice);
 
-        Assert.Single(edges);
-        Assert.True(edges[0].Relationship.Matches(Enemy));
+        var edge = Assert.Single(edges);
+        Assert.True(edge.Relationship.Matches(Enemy));
     }
 
     [Fact]
