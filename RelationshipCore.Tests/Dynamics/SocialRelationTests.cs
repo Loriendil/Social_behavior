@@ -53,4 +53,41 @@ public class SocialRelationTests
 
         Assert.True(relation.Matches(dominanceOnlyPattern));
     }
+
+    [Fact]
+    public void Equals_IsExactComponentwise()
+    {
+        // E4-K2: Equals — точное покомпонентное равенство (без эпсилон), в отличие от Matches.
+        var a = new SocialRelation(0.5f, -0.3f, 0.1f, 0.2f);
+        var same = new SocialRelation(0.5f, -0.3f, 0.1f, 0.2f);
+        var diff = new SocialRelation(0.5f, -0.3f, 0.1f, 0.25f);
+
+        Assert.Equal(a, same);
+        Assert.NotEqual(a, diff);
+        Assert.True(a.Equals(same));
+        Assert.False(a.Equals(diff));
+        Assert.True(a.Equals((object)same));
+        Assert.False(a.Equals((object)null));
+    }
+
+    [Fact]
+    public void Equals_DiffersFromMatches_ForTinyDelta()
+    {
+        // E4-K2: Matches использует эпсилон ≈0.001, Equals — точное. Различие на 5e-6:
+        // Matches=true (внутри эпсилон), Equals=false (не точно равно).
+        var a = new SocialRelation(0.5f, 0f, 0f, 0f);
+        var tiny = new SocialRelation(0.500005f, 0f, 0f, 0f);
+
+        Assert.True(a.Matches(tiny));    // эпсилон-допуск
+        Assert.False(a.Equals(tiny));    // точное равенство
+    }
+
+    [Fact]
+    public void GetHashCode_ConsistentWithEquals()
+    {
+        var a = new SocialRelation(0.5f, -0.3f, 0.1f, 0.2f);
+        var same = new SocialRelation(0.5f, -0.3f, 0.1f, 0.2f);
+
+        Assert.Equal(a.GetHashCode(), same.GetHashCode());
+    }
 }

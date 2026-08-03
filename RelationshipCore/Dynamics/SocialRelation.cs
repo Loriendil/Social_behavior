@@ -7,7 +7,7 @@ namespace RelationshipCore.Dynamics;
 /// Immutable: обновление ребра графа выполняется присваиванием нового значения в
 /// IEdge.Relationship, а не мутацией полей (важно для будущего HistoryEdge — Этап 4).
 /// </summary>
-public sealed class SocialRelation : IRelationship
+public sealed class SocialRelation : IRelationship, IEquatable<SocialRelation>
 {
     public SocialRelation(float liking, float dominance, float familiarity, float solidarity)
     {
@@ -32,6 +32,13 @@ public sealed class SocialRelation : IRelationship
     /// по приблизительному числовому совпадению (эпсилон нужен, т.к. значения — результат
     /// вещественной арифметики затухания/обновления).
     /// </summary>
+    /// <remarks>
+    /// <b>Внимание: Matches ≠ Equals.</b> <see cref="Matches"/> использует эпсилон-допуск
+    /// (≈0.001) — для сравнения «одна ли это пара отношений» в логике графа (наследование
+    /// групп, поиск рёбер). <see cref="Equals(SocialRelation)"/> — точное покомпонентное
+    /// равенство без допуска, для коллекций/словарей и asserts. Не путайте: два отношения,
+    /// различающихся на 1e-5, дадут Equals=false, но Matches=true.
+    /// </remarks>
     public bool Matches(IRelationship other) => other switch
     {
         SocialRelationPattern pattern => pattern.Matches(this),
@@ -44,6 +51,21 @@ public sealed class SocialRelation : IRelationship
         MathF.Abs(Dominance - other.Dominance) < epsilon &&
         MathF.Abs(Familiarity - other.Familiarity) < epsilon &&
         MathF.Abs(Solidarity - other.Solidarity) < epsilon;
+
+    /// <summary>
+    /// Точное покомпонентное равенство (без эпсилон-допуска). См. замечание о различии с
+    /// <see cref="Matches"/> в XML-комментарии выше.
+    /// </summary>
+    public bool Equals(SocialRelation? other) =>
+        other is not null &&
+        Liking == other.Liking &&
+        Dominance == other.Dominance &&
+        Familiarity == other.Familiarity &&
+        Solidarity == other.Solidarity;
+
+    public override bool Equals(object? obj) => obj is SocialRelation other && Equals(other);
+
+    public override int GetHashCode() => HashCode.Combine(Liking, Dominance, Familiarity, Solidarity);
 
     private static float ClampSigned(float v) => Math.Clamp(v, -1f, 1f);
 
