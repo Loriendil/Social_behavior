@@ -926,4 +926,26 @@ public class SocialDynamicsEngineTests
         Assert.Equal(expected.Extraversion, actual.Extraversion);
         Assert.Equal(expected.Neuroticism, actual.Neuroticism);
     }
+
+    [Fact]
+    public void Perceive_CauseNodeMissing_RegistersItImplicitly()
+    {
+        // E4-K6: ранее UpdateRelation тихо возвращал false, если узел causeId отсутствовал в графе,
+        // и ребро отношения не создавалось — диссонанс с AddEdge, который узлы регистрирует неявно.
+        // Теперь политика единая: узел создаётся и регистрируется, ребро строится.
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(Arrest, -0.8f);
+
+        engine.RegisterNpc(1);
+        graph.AddNode(new Node(1));
+        // Узел causeId (2) НЕ добавляем намеренно.
+        engine.GetState(1).Appraisal.SetAttitude(2, 0.9f);
+
+        engine.Perceive(1, GameEvent.Occurred(agentId: 2, Arrest, patientId: 1), time: 0f);
+
+        // Узел 2 создан неявно, ребро 1→2 построено.
+        Assert.NotNull(graph.GetNode(2));
+        var edge = graph.GetEdge<SocialRelation>(graph.GetNode(1)!, graph.GetNode(2)!);
+        Assert.NotNull(edge);
+    }
 }

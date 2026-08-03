@@ -101,10 +101,8 @@ public sealed class SocialDynamicsEngine
     /// </summary>
     public void SetInitialRelation(int fromId, int toId, SocialRelation relation)
     {
-        var from = Graph.GetNode(fromId) ?? new Node(fromId);
-        Graph.AddNode(from);
-        var to = Graph.GetNode(toId) ?? new Node(toId);
-        Graph.AddNode(to);
+        var from = Graph.GetNode(fromId) ?? CreateAndRegisterNode(fromId);
+        var to = Graph.GetNode(toId) ?? CreateAndRegisterNode(toId);
 
         Graph.AddDirectEdge(new Edge(from, to, relation));
     }
@@ -130,10 +128,8 @@ public sealed class SocialDynamicsEngine
         DecayToTime(GetState(speakerId), time);
         DecayToTime(GetState(listenerId), time);
 
-        var from = Graph.GetNode(listenerId) ?? new Node(listenerId);
-        Graph.AddNode(from);
-        var to = Graph.GetNode(speakerId) ?? new Node(speakerId);
-        Graph.AddNode(to);
+        var from = Graph.GetNode(listenerId) ?? CreateAndRegisterNode(listenerId);
+        var to = Graph.GetNode(speakerId) ?? CreateAndRegisterNode(speakerId);
 
         var current = Graph.GetEdge<SocialRelation>(from, to)?.Relationship as SocialRelation ?? SocialRelation.Neutral;
         var updated = SocialRelationRules.FamiliarityFromInformationTransfer(current, confidentiality);
@@ -180,6 +176,19 @@ public sealed class SocialDynamicsEngine
         }
 
         return Graph.GetEdge<SocialRelation>(from, to)?.Relationship as SocialRelation ?? SocialRelation.Neutral;
+    }
+
+    /// <summary>
+    /// Возвращает узел по EntityId, создавая и регистрируя его в графе при отсутствии. Единая
+    /// точка политики неявной регистрации узла (E4-K6) — раньше тот же паттерн
+    /// «GetNode ?? new Node + AddNode» дублировался в SetInitialRelation/TransferInformation,
+    /// а UpdateRelation вместо этого тихо возвращал false.
+    /// </summary>
+    private INode CreateAndRegisterNode(int entityId)
+    {
+        var node = new Node(entityId);
+        Graph.AddNode(node);
+        return node;
     }
 
     /// <summary>
@@ -571,12 +580,13 @@ public sealed class SocialDynamicsEngine
             return false;
         }
 
-        var from = Graph.GetNode(fromId);
-        var to = Graph.GetNode(toId);
-        if (from is null || to is null)
-        {
-            return false;
-        }
+        // Неявная регистрация узлов (E4-K6): если узла ещё нет в графе — создаём, как это делает
+        // AddEdge через MutableEdgesOf. Раньше тут был тихий return false, что создавало диссонанс
+        // с соседним AddEdge (неявная регистрация) и заставляло вызывающую сторону помнить о двух
+        // разных политиках. Теперь обе точки ведут себя одинаково. На горячем пути (Perceive/
+        // ObserveExpression) узлы уже зарегистрированы — ветка практически не срабатывает.
+        var from = Graph.GetNode(fromId) ?? CreateAndRegisterNode(fromId);
+        var to = Graph.GetNode(toId) ?? CreateAndRegisterNode(toId);
 
         // Типизированный поиск — на паре узлов может параллельно жить и другое Relationship
         // (например, структурное MEMBER слоя O'Connor, Этап 5), untyped GetEdge мог бы вернуть его.
