@@ -65,4 +65,22 @@ public class EmotionVectorTests
 
         Assert.Equal(first, second);
     }
+
+    [Fact]
+    public void Builder_BuildsVectorInOneAllocation()
+    {
+        // Builder накапливает значения в один буфер и строит вектор за одну аллокацию
+        // вместо цепочки With (E4-P2). Проверяем корректность и кламп значений.
+        var vector = new EmotionVector.Builder()
+            .Set(EmotionKind.Joy, 0.7f)
+            .Set(EmotionKind.Fear, 1.5f)   // клампится в 1.0
+            .Set(EmotionKind.Hope, -0.2f)  // клампится в 0.0
+            .Build();
+
+        Assert.Equal(0.7f, vector[EmotionKind.Joy], precision: 5);
+        Assert.Equal(1.0f, vector[EmotionKind.Fear], precision: 5);
+        Assert.Equal(0.0f, vector[EmotionKind.Hope], precision: 5);
+        // Незаданные эмоции — нули.
+        Assert.Equal(0.0f, vector[EmotionKind.Distress], precision: 5);
+    }
 }

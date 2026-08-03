@@ -18,7 +18,8 @@ public static class EmotionRules
     public static EmotionVector ComputeStimulus(
         GameEvent evt, ActionDictionary actions, IAttitudeSource attitudeSource, Appraisal perceiverAppraisal, int perceiverId)
     {
-        var result = EmotionVector.Zero;
+        // Один Builder на весь стимул — одна аллокация буфера вместо цепочки With (E4-P2).
+        var builder = new EmotionVector.Builder();
 
         float effect = actions.GetEffect(evt.Action);
         float attitude = attitudeSource.GetAttitude(evt.PatientId);
@@ -33,7 +34,11 @@ public static class EmotionRules
             float desirability = effectSign * attitudeSign;
 
             float intensity = Average(MathF.Abs(attitude), MathF.Abs(effect));
-            result = ApplyDesirabilityTrigger(result, desirability, evt.Status, evt.Certainty, intensity);
+            var desirabilityKind = DesirabilityEmotion(desirability, evt.Status);
+            if (desirabilityKind is { } kind)
+            {
+                builder.Set(kind, evt.Status == EventStatus.Prospective ? intensity * evt.Certainty : intensity);
+            }
         }
 
         // Рис. 2: ветки pride/admiration/shame/anger отделены веткой dc=1 от prospect-эмоций,
@@ -46,50 +51,44 @@ public static class EmotionRules
         if (praise != 0f && evt.Status != EventStatus.Disconfirmed && evt.Certainty > 0f)
         {
             bool perceiverIsAgent = perceiverId == evt.AgentId;
-            result = ApplyPraiseTrigger(result, praise, perceiverIsAgent, evt.Certainty);
+            builder.Set(PraiseEmotion(praise, perceiverIsAgent), MathF.Abs(praise) * evt.Certainty);
         }
 
-        return result;
+        return builder.Build();
     }
 
     /// <summary>
-    /// Occurred → joy/distress; Prospective → hope/fear, масштабировано на certainty;
-    /// Disconfirmed → disappointment (не случилось хорошее) / relief (не случилось плохое).
+    /// Occurred → joy/distress; Prospective → hope/fear; Disconfirmed → disappointment/relief.
+    /// Возвращает null, если статус не сопоставлен с эмоцией.
     /// </summary>
-    private static EmotionVector ApplyDesirabilityTrigger(
-        EmotionVector vector, float desirability, EventStatus status, float certainty, float intensity)
+    private static EmotionKind? DesirabilityEmotion(float desirability, EventStatus status)
     {
         bool desirable = desirability > 0f;
 
         return status switch
         {
-            EventStatus.Occurred => vector.With(desirable ? EmotionKind.Joy : EmotionKind.Distress, intensity),
-            EventStatus.Prospective => vector.With(desirable ? EmotionKind.Hope : EmotionKind.Fear, intensity * certainty),
-            EventStatus.Disconfirmed => vector.With(desirable ? EmotionKind.Disappointment : EmotionKind.Relief, intensity),
-            _ => vector,
+            EventStatus.Occurred => desirable ? EmotionKind.Joy : EmotionKind.Distress,
+            EventStatus.Prospective => desirable ? EmotionKind.Hope : EmotionKind.Fear,
+            EventStatus.Disconfirmed => desirable ? EmotionKind.Disappointment : EmotionKind.Relief,
+            _ => null,
         };
     }
 
     /// <summary>
     /// praise + роль воспринимающего в событии: сам совершил похвальное/постыдное
     /// действие → pride/shame; чужое похвальное/постыдное действие → admiration/anger.
-    /// Интенсивность масштабируется на достоверность события dc, чтобы слухи с certainty<1
-    /// порождали атрибутивные эмоции, но слабее очевидческого восприятия.
     /// </summary>
-    private static EmotionVector ApplyPraiseTrigger(EmotionVector vector, float praise, bool perceiverIsAgent, float dc)
+    private static EmotionKind PraiseEmotion(float praise, bool perceiverIsAgent)
     {
         bool praiseworthy = praise > 0f;
-        float intensity = MathF.Abs(praise) * dc;
 
-        EmotionKind kind = (perceiverIsAgent, praiseworthy) switch
+        return (perceiverIsAgent, praiseworthy) switch
         {
             (true, true) => EmotionKind.Pride,
             (true, false) => EmotionKind.Shame,
             (false, true) => EmotionKind.Admiration,
             (false, false) => EmotionKind.Anger,
         };
-
-        return vector.With(kind, intensity);
     }
 
     private static float Average(float a, float b) => (a + b) / 2f;

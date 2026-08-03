@@ -84,4 +84,25 @@ public readonly struct EmotionVector
     }
 
     private static float Clamp(float v) => Math.Clamp(v, 0f, 1f);
+
+    /// <summary>
+    /// Пакетный построитель вектора: накапливает значения в один буфер и строит
+    /// <see cref="EmotionVector"/> за одну аллокацию (вместо цепочки <see cref="With"/>).
+    /// Используется там, где несколько компонент задаются сразу (EmotionRules.ComputeStimulus,
+    /// SnapshotMapper.ToEmotionVector). По умолчанию буфер заполнен нулями.
+    /// </summary>
+    public sealed class Builder
+    {
+        private readonly float[] _values = new float[Count];
+
+        /// <summary>Задаёт интенсивность одной эмоции с клампом в [0,1].</summary>
+        public Builder Set(EmotionKind kind, float intensity)
+        {
+            _values[(int)kind] = Clamp(intensity);
+            return this;
+        }
+
+        /// <summary>Строит immutable-вектор, передавая буфер во владение.</summary>
+        public EmotionVector Build() => FromBuffer(_values);
+    }
 }

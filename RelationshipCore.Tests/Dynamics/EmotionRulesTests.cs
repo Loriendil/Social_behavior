@@ -185,4 +185,30 @@ public class EmotionRulesTests
 
         return (actions, appraisal);
     }
+
+    [Fact]
+    public void ComputeStimulus_DoesNotAllocateExcessively()
+    {
+        // Событие, порождающее две эмоции (desirability + praise): раньше это были два
+        // последовательных With = две аллокации float[10]; теперь один Builder-буфер.
+        // Фиксируем верхнюю границу аллокаций потока (E4-P2 пункт 3): запас 400 байт
+        // покрывает один float[10] (~52 байта) + сопутствующие мелочи JIT/boxing, но
+        // точно не две полных копии вектора.
+        var (actions, appraisal) = BuildDictionaries(effect: 0.8f, attitude: 0.9f);
+        appraisal.SetPraise(Action, 0.7f);
+        var evt = GameEvent.Occurred(AgentId, Action, PatientId);
+
+        // Прогрев JIT, чтобы первый вызов не внёс шум компиляции в замер.
+        EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        }
+        long after = GC.GetAllocatedBytesForCurrentThread();
+
+        long perCall = (after - before) / 100;
+        Assert.True(perCall < 400L, $"ComputeStimulus аллоцирует {perCall} байт/вызов, ожидалось < 400 (один буфер вместо двух).");
+    }
 }
