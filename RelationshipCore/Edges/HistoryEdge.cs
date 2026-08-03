@@ -14,6 +14,14 @@ namespace RelationshipCore.Edges;
 /// </summary>
 public sealed class HistoryEdge : IEdge
 {
+    /// <summary>
+    /// Верхняя граница длины истории (E4-K7). Диссертация О'Коннора (раздел 5.2) предупреждает про
+    /// рост памяти в E × R: длинная симуляция с HistoryEdge гарантированно переполнила бы кучу.
+    /// При превышении вытесняются САМЫЕ СТАРЫЕ записи (начало списка). По умолчанию 1024.
+    /// Задаётся через init при создании ребра; снапшот сохраняет фактическое содержимое.
+    /// </summary>
+    public int MaxHistory { get; init; } = 1024;
+
     private readonly List<IRelationship> _history = new();
 
     public HistoryEdge(INode from, INode to, IRelationship relationship)
@@ -30,8 +38,18 @@ public sealed class HistoryEdge : IEdge
     /// <summary>Текущее (последнее записанное) значение. Присваивание ДОПИСЫВАЕТ в историю, не заменяет.</summary>
     public IRelationship Relationship
     {
-        get => _history[^1];
-        set => _history.Add(value);
+        // Защита от пустой истории (E4-K13): до первой записи геттер возвращает null.
+        get => _history.Count > 0 ? _history[^1] : null!;
+        set
+        {
+            _history.Add(value);
+            // Вытеснение самых старых при превышении MaxHistory (E4-K7).
+            int overflow = _history.Count - MaxHistory;
+            if (overflow > 0)
+            {
+                _history.RemoveRange(0, overflow);
+            }
+        }
     }
 
     /// <summary>Полная история значений от самого старого к текущему; последний элемент == Relationship.</summary>
@@ -42,7 +60,8 @@ public sealed class HistoryEdge : IEdge
 
     /// <summary>
     /// Значение Relationship stepsBack шагов назад от текущего (1 — предыдущее значение, 2 — то,
-    /// что было перед ним, и т.д.); null, если истории на столько шагов назад ещё нет.
+    /// что было перед ним, и т.д.); null, если истории на столько шагов назад ещё нет
+    /// (в т.ч. после вытеснения старых записей — см. <see cref="MaxHistory"/>).
     /// </summary>
     public IRelationship? PreviousRelationship(int stepsBack = 1)
     {

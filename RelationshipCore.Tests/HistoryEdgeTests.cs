@@ -98,4 +98,53 @@ public class HistoryEdgeTests
         Assert.True(historyEdge.History[0].Matches(Friend));
         Assert.True(historyEdge.Relationship.Matches(Enemy));
     }
+
+    [Fact]
+    public void HistoryEdge_ExceedingCap_DropsOldest()
+    {
+        // E4-K7: при превышении MaxHistory вытесняются САМЫЕ СТАРЫЕ записи, текущее остаётся доступным.
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var edge = new HistoryEdge(alice, bob, Friend) { MaxHistory = 3 };
+        edge.Relationship = Enemy;
+        edge.Relationship = Rival;
+
+        // MaxHistory=3, добавлено 3 значения (Friend, Enemy, Rival) — все на месте.
+        Assert.Equal(3, edge.Count);
+        Assert.True(edge.History[0].Matches(Friend));
+
+        // Четвёртое значение вытесняет самое старое (Friend).
+        edge.Relationship = new NamedRelationship("FOE");
+
+        Assert.Equal(3, edge.Count);
+        Assert.False(edge.History[0].Matches(Friend));   // вытеснено
+        Assert.True(edge.History[0].Matches(Enemy));     // теперь самое старое
+        Assert.True(edge.Relationship.Matches(new NamedRelationship("FOE")));
+    }
+
+    [Fact]
+    public void HistoryEdge_PreviousRelationship_StillCorrectAfterEviction()
+    {
+        // E4-K7: PreviousRelationship корректно возвращает null, когда запрошенная глубина
+        // была вытеснена, даже если формально Count достаточен.
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var edge = new HistoryEdge(alice, bob, Friend) { MaxHistory = 2 };
+        edge.Relationship = Enemy;
+        edge.Relationship = Rival;  // вытесняет Friend
+
+        Assert.Equal(2, edge.Count);
+        Assert.True(edge.PreviousRelationship(1)!.Matches(Enemy)); // есть
+        Assert.Null(edge.PreviousRelationship(2));                 // Friend вытеснен
+    }
+
+    [Fact]
+    public void HistoryEdge_DefaultMaxHistory_Is1024()
+    {
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var edge = new HistoryEdge(alice, bob, Friend);
+
+        Assert.Equal(1024, edge.MaxHistory);
+    }
 }
