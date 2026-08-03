@@ -38,9 +38,9 @@ public class DecayRulesTests
     }
 
     [Fact]
-    public void Decay_ResultUnchanged()
+    public void Decay_PositiveAndZeroDt_AppliesExponentialFormula()
     {
-        // Реперный набор: ноль, середина, край [0,1] с положительным, нулевым и отрицательным dt.
+        // Реперный набор: ноль, середина, край [0,1] с положительным и нулевым dt.
         var emotions = EmotionVector.Single(EmotionKind.Joy, 0f)
             .With(EmotionKind.Distress, 0.5f)
             .With(EmotionKind.Fear, 1f);
@@ -55,11 +55,21 @@ public class DecayRulesTests
         Assert.Equal(0f, after0[EmotionKind.Joy]);
         Assert.Equal(0.5f, after0[EmotionKind.Distress]);
         Assert.Equal(1f, after0[EmotionKind.Fear]);
+    }
 
-        float factorForNegative = MathF.Exp(0.1f);
+    [Fact]
+    public void Decay_NegativeDeltaTime_LeavesEmotionsUnchanged()
+    {
+        // E4-K3: отрицательный dt раньше давал exp(+0.1)>1 и усиливал эмоции (0.5→0.55).
+        // Теперь клампится в 0 — фактор exp(0)=1, эмоции не меняются. Движок и так не идёт
+        // назад, но публичный метод должен быть безопасным.
+        var emotions = EmotionVector.Single(EmotionKind.Joy, 0f)
+            .With(EmotionKind.Distress, 0.5f)
+            .With(EmotionKind.Fear, 1f);
+
         var afterNegative = DecayRules.Decay(emotions, deltaTime: -1f);
         Assert.Equal(0f, afterNegative[EmotionKind.Joy]);
-        Assert.Equal(MathF.Min(0.5f * factorForNegative, 1f), afterNegative[EmotionKind.Distress]);
+        Assert.Equal(0.5f, afterNegative[EmotionKind.Distress]);
         Assert.Equal(1f, afterNegative[EmotionKind.Fear]);
     }
 

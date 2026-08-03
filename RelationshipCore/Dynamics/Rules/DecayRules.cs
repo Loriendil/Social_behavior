@@ -8,7 +8,12 @@ public static class DecayRules
 
     public static EmotionVector Decay(EmotionVector emotions, float deltaTime, float decayRate = DefaultDecayRate)
     {
-        float factor = MathF.Exp(-decayRate * deltaTime);
+        // Отрицательный deltaTime (события пришли не по порядку, время из прошлого) клампим в 0:
+        // иначе exp(-rate × (−dt)) = exp(+...) > 1 и затухание превращается в усиление эмоций.
+        // Движок (DecayToTime) и так не идёт назад, но метод публичный — контракт должен быть
+        // безопасным для любого вызывающего.
+        float clampedDt = Math.Max(deltaTime, 0f);
+        float factor = MathF.Exp(-decayRate * clampedDt);
         var values = new float[EmotionVector.Count];
 
         for (int i = 0; i < EmotionVector.Count; i++)
