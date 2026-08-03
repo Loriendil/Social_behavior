@@ -12,7 +12,7 @@ public static class SnapshotJson
     public const int CurrentVersion = SnapshotMapper.CurrentVersion;
 
     /// <summary>Сериализует снапшот в JSON с использованием реестра по умолчанию.</summary>
-    public static string Serialize(SimulationSnapshot snapshot) => Serialize(snapshot, new RelationshipSerializerRegistry());
+    public static string Serialize(SimulationSnapshot snapshot) => Serialize(snapshot, RelationshipSerializerRegistry.Default);
 
     /// <summary>
     /// Сериализует снапшот в JSON с использованием заданного реестра сериализаторов Relationship.
@@ -23,13 +23,8 @@ public static class SnapshotJson
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(registry);
 
-        var options = new JsonSerializerOptions
-        {
-            WriteIndented = true,
-        };
-        options.Converters.Add(new EdgeSnapshotJsonConverter(registry));
-        options.Converters.Add(new RelationshipJsonConverter(registry));
-
+        // Опции кэшируются по реестру (E4-P5) — System.Text.Json переиспользует кэш метаданных типов.
+        var options = registry.BuildJsonOptions(writeIndented: true);
         return JsonSerializer.Serialize(snapshot, options);
     }
 
@@ -50,7 +45,7 @@ public static class SnapshotJson
     }
 
     /// <summary>Десериализует снапшот из JSON с использованием реестра по умолчанию.</summary>
-    public static SimulationSnapshot Deserialize(string json) => Deserialize(json, new RelationshipSerializerRegistry());
+    public static SimulationSnapshot Deserialize(string json) => Deserialize(json, RelationshipSerializerRegistry.Default);
 
     /// <summary>
     /// Десериализует снапшот из JSON с использованием заданного реестра сериализаторов Relationship.
@@ -60,10 +55,8 @@ public static class SnapshotJson
         ArgumentNullException.ThrowIfNull(json);
         ArgumentNullException.ThrowIfNull(registry);
 
-        var options = new JsonSerializerOptions();
-        options.Converters.Add(new EdgeSnapshotJsonConverter(registry));
-        options.Converters.Add(new RelationshipJsonConverter(registry));
-
+        // Опции кэшируются по реестру (E4-P5).
+        var options = registry.BuildJsonOptions(writeIndented: false);
         var snapshot = JsonSerializer.Deserialize<SimulationSnapshot>(json, options);
         if (snapshot is null)
         {

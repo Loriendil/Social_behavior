@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using RelationshipCore.Dynamics;
 using RelationshipCore.Groups;
@@ -16,11 +17,44 @@ public sealed class RelationshipSerializerRegistry
     private readonly Dictionary<string, Handler> _handlers = new();
     private readonly Dictionary<Type, string> _discriminators = new();
 
+    /// <summary>
+    /// Реестр по умолчанию с зарегистрированными SocialRelation, MemberRelationship, ActionKnowledge.
+    /// Статический синглтон: переиспользуется между вызовами сериализации, чтобы кэш конвертеров
+    /// <see cref="System.Text.Json"/> не пересоздавался (E4-P5). Не вызывайте на нём
+    /// <see cref="Register{T}"/> — для пользовательских типов создайте собственный экземпляр.
+    /// </summary>
+    public static RelationshipSerializerRegistry Default { get; } = new();
+
     public RelationshipSerializerRegistry()
     {
         Register<SocialRelation>("SocialRelation", new SocialRelationSerializer());
         Register<MemberRelationship>("Member", new MemberRelationshipSerializer());
         Register<ActionKnowledge>("ActionKnowledge", new ActionKnowledgeSerializer());
+    }
+
+    /// <summary>
+    /// Кэш опций сериализации для этого реестра (E4-P5). System.Text.Json кэширует метаданные
+    /// типов внутри JsonSerializerOptions, поэтому переиспользование одного экземпляра options
+    /// — документированная рекомендация; создание нового на каждый Serialize/Deserialize — антипаттерн.
+    /// Кэшируется по флагу WriteIndented (Serialize использует indent, Deserialize — нет).
+    /// Кэш строится ленивым и НЕ инвалидируется при <see cref="Register{T}"/> после первого
+    /// использования: заполняйте реестр до первой сериализации (как делает конструктор).
+    /// </summary>
+    private JsonSerializerOptions? _optionsIndented;
+    private JsonSerializerOptions? _optionsFlat;
+
+    internal JsonSerializerOptions BuildJsonOptions(bool writeIndented)
+    {
+        ref var slot = ref (writeIndented ? ref _optionsIndented : ref _optionsFlat);
+        if (slot is null)
+        {
+            var options = new JsonSerializerOptions { WriteIndented = writeIndented };
+            options.Converters.Add(new EdgeSnapshotJsonConverter(this));
+            options.Converters.Add(new RelationshipJsonConverter(this));
+            slot = options;
+        }
+
+        return slot;
     }
 
     /// <summary>
