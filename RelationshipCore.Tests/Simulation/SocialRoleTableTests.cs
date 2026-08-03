@@ -115,4 +115,18 @@ public class SocialRoleTableTests
         FloatAssert.Approximately(0.3f, copToGangster.Dominance);
         FloatAssert.Approximately(-0.3f, gangsterToCop.Dominance);
     }
+
+    [Fact]
+    public void Set_NormalizesRoleCaseAndWhitespace()
+    {
+        // E4-K12: роли сравниваются case-insensitively и с Trim — «Cop »/«COP»/«cop» одна роль,
+        // иначе тихая опечатка расщепляла бы одну роль на несколько записей таблицы.
+        var table = new SocialRoleTable();
+        table.Set("Cop ", "gangster", new SocialRelation(-0.8f, 0f, 0f, 0f));
+
+        // Lookup с другим регистром и без пробелов находит ту же запись.
+        var relation = table.Resolve(new[] { "COP" }, new[] { "Gangster" });
+
+        FloatAssert.Approximately(-0.8f, relation.Liking);
+    }
 }

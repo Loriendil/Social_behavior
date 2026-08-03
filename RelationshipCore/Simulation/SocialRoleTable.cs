@@ -10,11 +10,34 @@ namespace RelationshipCore.Simulation;
 /// </summary>
 public sealed class SocialRoleTable
 {
-    private readonly Dictionary<(string From, string To), SocialRelation> _baselines = new();
+    // OrdinalIgnoreCase + Trim ролей при Set (E4-K12): «Cop»/«COP »/«cop» — одна и та же роль,
+    // иначе тихие опечатки в регистре/пробелах расщепляли бы одну роль на несколько записей.
+    private readonly Dictionary<(string From, string To), SocialRelation> _baselines = new(RoleTupleComparer.Instance);
 
     /// <summary>Задаёт стартовое SocialRelation "с точки зрения" fromRole по отношению к toRole.</summary>
-    public void Set(string fromRole, string toRole, SocialRelation relation) =>
-        _baselines[(fromRole, toRole)] = relation;
+    public void Set(string fromRole, string toRole, SocialRelation relation)
+    {
+        ArgumentNullException.ThrowIfNull(fromRole);
+        ArgumentNullException.ThrowIfNull(toRole);
+        ArgumentNullException.ThrowIfNull(relation);
+        _baselines[(Normalize(fromRole), Normalize(toRole))] = relation;
+    }
+
+    private static string Normalize(string role) => role.Trim();
+
+    private sealed class RoleTupleComparer : IEqualityComparer<(string From, string To)>
+    {
+        public static readonly RoleTupleComparer Instance = new();
+
+        public bool Equals((string From, string To) x, (string From, string To) y) =>
+            StringComparer.OrdinalIgnoreCase.Equals(x.From, y.From) &&
+            StringComparer.OrdinalIgnoreCase.Equals(x.To, y.To);
+
+        public int GetHashCode((string From, string To) obj) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.From),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.To));
+    }
 
     /// <summary>
     /// Усредняет SocialRelation по всем известным парам (одна роль из fromRoles) × (одна роль из
@@ -29,7 +52,7 @@ public sealed class SocialRoleTable
         {
             foreach (var toRole in toRoles)
             {
-                if (!_baselines.TryGetValue((fromRole, toRole), out var relation))
+                if (!_baselines.TryGetValue((Normalize(fromRole), Normalize(toRole)), out var relation))
                 {
                     continue;
                 }

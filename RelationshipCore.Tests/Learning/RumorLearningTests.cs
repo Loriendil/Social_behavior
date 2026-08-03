@@ -303,4 +303,22 @@ public class RumorLearningTests
 
         return graph;
     }
+
+    [Fact]
+    public void RumorParameters_ClampsHopDecayAndTrustFloorToUnitRange()
+    {
+        // E4-K12: HopDecay/TrustFloor клампятся в [0,1] в init — иначе HopDecay>1 усиливал бы
+        // слух при передаче, TrustFloor>1 блокировал бы принятие навсегда.
+        var over = new RumorParameters { HopDecay = 2f, TrustFloor = 5f };
+        Assert.Equal(1f, over.HopDecay);
+        Assert.Equal(1f, over.TrustFloor);
+
+        var under = new RumorParameters { HopDecay = -0.5f, TrustFloor = -1f };
+        Assert.Equal(0f, under.HopDecay);
+        Assert.Equal(0f, under.TrustFloor);
+
+        var normal = new RumorParameters { HopDecay = 0.8f, TrustFloor = 0.1f };
+        Assert.Equal(0.8f, normal.HopDecay);
+        Assert.Equal(0.1f, normal.TrustFloor);
+    }
 }
