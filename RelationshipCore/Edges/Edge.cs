@@ -1,7 +1,7 @@
 namespace RelationshipCore.Edges;
 
 /// <summary>Стандартная реализация IEdge: направленное ребро с изменяемым атрибутом Relationship.</summary>
-public class Edge : IEdge
+public sealed class Edge : IEdge
 {
     public Edge(INode from, INode to, IRelationship relationship)
     {
