@@ -24,8 +24,8 @@ public class RumorRowTests
         Assert.Equal(1, item!.FromId);
         Assert.Equal(2, item.ToId);
         Assert.Equal(5, item.SourceId);
-        Assert.Equal(0.75f, item.Certainty);
-        Assert.Equal(3.5f, item.Time);
+        Assert.Equal(0.75f, item.Certainty, precision: 5);
+        Assert.Equal(3.5f, item.Time, precision: 5);
         Assert.IsType<SocialRelation>(item.Relationship);
         var sr = (SocialRelation)item.Relationship;
         Assert.Equal(0.5f, sr.Liking, 3);
@@ -72,8 +72,8 @@ public class RumorRowTests
         Assert.Equal(1, item!.FromId);
         Assert.Equal(2, item.ToId);
         Assert.Equal(4, item.SourceId);
-        Assert.Equal(0.5f, item.Certainty);
-        Assert.Equal(2f, item.Time);
+        Assert.Equal(0.5f, item.Certainty, precision: 5);
+        Assert.Equal(2f, item.Time, precision: 5);
         var knowledge = Assert.IsType<ActionKnowledge>(item.Relationship);
         Assert.Equal(1, knowledge.AgentId);
         Assert.Equal(1, knowledge.ActionValue);

@@ -171,13 +171,19 @@ public class SocialRelationRulesTests
     public void Apply_CombinesMultipleDeltaSourcesInOneBoundedStep()
     {
         var current = SocialRelation.Neutral;
+        // Свой страх (Fear ∈ DominanceNegative → −dominance) сильнее наблюдаемого страха
+        // собеседника (Fear ∈ DominanceExpressedPositive → +dominance): 0.8 против 0.3.
+        // Эффекты частично гасят друг друга, но остаток отрицателен — dominance падает.
         var ownFear = SocialRelationRules.FromOwnEmotion(EmotionVector.Single(EmotionKind.Fear, 0.8f));
-        var observedFear = SocialRelationRules.FromObservedExpression(EmotionVector.Single(EmotionKind.Fear, 0.8f));
+        var observedFear = SocialRelationRules.FromObservedExpression(EmotionVector.Single(EmotionKind.Fear, 0.3f));
 
         var updated = SocialRelationRules.Apply(current, ownFear + observedFear);
 
-        // Свой страх снижает dominance, наблюдаемый страх собеседника её поднимает — эффекты должны частично гасить друг друга.
+        // Liking: обе компоненты страха входят в LikingNegative → liking падает.
         Assert.True(updated.Liking < current.Liking);
+        // Dominance: own даёт −0.8, observed даёт +0.3, дельта = −0.5 → dominance падает.
+        // (При равных интенсивностях гашение было бы полным, поэтому берем разные.)
+        Assert.True(updated.Dominance < current.Dominance);
     }
 
     [Fact]

@@ -567,48 +567,16 @@ public class MainWindowTests
     /// а также indirect-ребро «знание 5: 1→2». Сохранение/загрузка восстанавливает слух и рёбра.
     /// </summary>
     [Fact]
-    public void Smoke_ActionKnowledgeRumor_AcceptedAndSurvivesSaveLoad()
+    public void Smoke_ActionKnowledgeRumor_AcceptedAndAffectsGraphAndEmotions()
     {
         RunInSta(() =>
         {
-            using var host = new WindowHost();
-            var window = host.Window;
-            window.Show();
-
-            // 5 персонажей (EntityId 1..5).
-            for (int i = 0; i < 5; i++)
-            {
-                InvokePrivate(window, "AddNpc_Click");
-            }
-
-            // Действие 1 с effect = -1.
-            InvokePrivate(window, "AddAction_Click");
-            window.Actions[0].Effect = -1f;
-
-            // attitude(5 → 2) = 0.85 — задаётся через прямое ребро (статья, III-A-2).
-            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
-            engine.SetInitialRelation(5, 2, new SocialRelation(0.85f, 0f, 0f, 0f));
-
-            // Слух типа «Действие»: источник 4, получатель 5, агент 1, действие 1, пациент 2, certainty 0.5.
-            var row = new RumorRow
-            {
-                SourceId = 4,
-                ListenerId = 5,
-                AgentId = 1,
-                ActionId = 1,
-                PatientId = 2,
-                Certainty = 0.5f,
-                Time = 0f,
-            };
-
-            bool ok = row.TryBuildKnowledgeItem(out var item, out string error);
-            Assert.True(ok, error);
-            Assert.NotNull(item);
+            var (engine, graph) = BuildActionKnowledgeRumorStand(out var row);
 
             var parameters = new RumorParameters();
+            Assert.True(row.TryBuildKnowledgeItem(out var item, out string error), error);
             var relayed = item!.ForRelay(row.SourceId, parameters.HopDecay, row.Time);
-            bool accepted = engine.PerceiveRumor(row.ListenerId, relayed, row.Time, parameters);
-            Assert.True(accepted);
+            Assert.True(engine.PerceiveRumor(row.ListenerId, relayed, row.Time, parameters));
 
             // Certainty после одного хопа: 0.5 × 0.8 = 0.40.
             var rumor = Assert.Single(engine.RumorsOf(5));
@@ -622,7 +590,6 @@ public class MainWindowTests
             Assert.True(engine.GetState(5).Emotions[EmotionKind.Fear] > 0f);
 
             // Direct-ребро 5 → 1 с liking < 0.
-            var graph = (DeepGraph)GetPrivateField(window, "_graph");
             var directEdge = graph.GetEdge<SocialRelation>(graph.GetNode(5)!, graph.GetNode(1)!);
             Assert.NotNull(directEdge);
             Assert.True(((SocialRelation)directEdge!.Relationship).Liking < 0f);
@@ -631,8 +598,21 @@ public class MainWindowTests
             var indirectEdge = graph.GetIndirectEdges(graph.GetNode(5)!)
                 .SingleOrDefault(e => e.From.EntityId == 1 && e.To.EntityId == 2);
             Assert.NotNull(indirectEdge);
+        });
+    }
 
-            // Сохранение и загрузка.
+    [Fact]
+    public void Smoke_ActionKnowledgeRumor_SurvivesSaveLoad()
+    {
+        RunInSta(() =>
+        {
+            var (engine, _) = BuildActionKnowledgeRumorStand(out var row);
+
+            var parameters = new RumorParameters();
+            Assert.True(row.TryBuildKnowledgeItem(out var item, out _));
+            var relayed = item!.ForRelay(row.SourceId, parameters.HopDecay, row.Time);
+            Assert.True(engine.PerceiveRumor(row.ListenerId, relayed, row.Time, parameters));
+
             using var tempFile = new TempFile();
             var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine));
             File.WriteAllText(tempFile.Path, json);
@@ -645,11 +625,44 @@ public class MainWindowTests
             Assert.Equal(0.4f, loadedRumor.Certainty, precision: 5);
             Assert.IsType<ActionKnowledge>(loadedRumor.Relationship);
 
-            var loadedDirect = loadedGraph.GetEdge<SocialRelation>(loadedGraph.GetNode(5)!, loadedGraph.GetNode(1)!);
-            Assert.NotNull(loadedDirect);
-            var loadedIndirect = loadedGraph.GetIndirectEdges(loadedGraph.GetNode(5)!)
-                .SingleOrDefault(e => e.From.EntityId == 1 && e.To.EntityId == 2);
-            Assert.NotNull(loadedIndirect);
+            Assert.NotNull(loadedGraph.GetEdge<SocialRelation>(loadedGraph.GetNode(5)!, loadedGraph.GetNode(1)!));
+            Assert.NotNull(loadedGraph.GetIndirectEdges(loadedGraph.GetNode(5)!)
+                .SingleOrDefault(e => e.From.EntityId == 1 && e.To.EntityId == 2));
         });
+    }
+
+    /// <summary>
+    /// Общий стенд для двух ActionKnowledgeRumor-тестов: 5 NPC, действие effect=-1,
+    /// attitude(5→2)=0.85, слух «1 действовал на 2». Возвращает движок, граф и строку слуха.
+    /// </summary>
+    private static (SocialDynamicsEngine Engine, DeepGraph Graph) BuildActionKnowledgeRumorStand(out RumorRow row)
+    {
+        using var host = new WindowHost();
+        var window = host.Window;
+        window.Show();
+
+        for (int i = 0; i < 5; i++)
+        {
+            InvokePrivate(window, "AddNpc_Click");
+        }
+
+        InvokePrivate(window, "AddAction_Click");
+        window.Actions[0].Effect = -1f;
+
+        var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+        engine.SetInitialRelation(5, 2, new SocialRelation(0.85f, 0f, 0f, 0f));
+
+        row = new RumorRow
+        {
+            SourceId = 4,
+            ListenerId = 5,
+            AgentId = 1,
+            ActionId = 1,
+            PatientId = 2,
+            Certainty = 0.5f,
+            Time = 0f,
+        };
+
+        return (engine, (DeepGraph)GetPrivateField(window, "_graph"));
     }
 }

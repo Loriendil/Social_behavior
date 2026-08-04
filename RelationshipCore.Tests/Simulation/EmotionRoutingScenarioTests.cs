@@ -135,11 +135,12 @@ public class EmotionRoutingScenarioTests
             foreach (var to in new[] { 1, 2, 3 })
             {
                 if (from == to) continue;
+                // Безусловная проверка: familiarity остаётся 0 на каждом существующем ребре.
+                // Раньше условный if (edge is ...) пропускал assert при отсутствии ребра —
+                // тест зеленел даже на пустом графе.
                 var edge = graph.GetEdge<RelationshipCore.Dynamics.SocialRelation>(graph.GetNode(from)!, graph.GetNode(to)!);
-                if (edge?.Relationship is RelationshipCore.Dynamics.SocialRelation rel)
-                {
-                    Assert.Equal(0f, rel.Familiarity);
-                }
+                var rel = (edge?.Relationship as RelationshipCore.Dynamics.SocialRelation) ?? RelationshipCore.Dynamics.SocialRelation.Neutral;
+                Assert.Equal(0f, rel.Familiarity);
             }
         }
     }

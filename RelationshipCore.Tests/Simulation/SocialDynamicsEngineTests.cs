@@ -23,6 +23,9 @@ public class SocialDynamicsEngineTests
     [Fact]
     public void RegisterNpc_SameEntityIdTwice_ReturnsSameState()
     {
+        // Осознанное решение: повторная регистрация идемпотентна (как Graph.AddNode) —
+        // переданная личность игнорируется, чтобы не менять состояние молча. Изменить личность
+        // уже созданного NPC можно явно через NpcState.Personality-сеттер (см. следующий тест).
         var engine = CreateEngine(out _, out _);
 
         var first = engine.RegisterNpc(1);
@@ -30,6 +33,19 @@ public class SocialDynamicsEngineTests
 
         Assert.Same(first, second);
         FloatAssertEqualPersonality(Personality.Neutral, second.Personality);
+    }
+
+    [Fact]
+    public void NpcState_Personality_CanBeChangedAfterRegistration()
+    {
+        // Личность уже созданного NPC меняется через явный сеттер (NpcState.Personability),
+        // а не через повторный RegisterNpc — осознанный выбор из RegisterNpc_SameEntityIdTwice.
+        var engine = CreateEngine(out _, out _);
+        var npc = engine.RegisterNpc(1);
+
+        npc.Personality = new Personality(0.8f, -0.4f);
+
+        FloatAssertEqualPersonality(new Personality(0.8f, -0.4f), engine.GetState(1).Personality);
     }
 
     [Fact]
