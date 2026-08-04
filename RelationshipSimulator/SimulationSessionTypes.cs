@@ -1,0 +1,39 @@
+using RelationshipCore.Dynamics;
+using RelationshipCore.Persistence;
+
+namespace RelationshipSimulator;
+
+// DTO-типы для SimulationSession (E5-W1): конфигурация таблиц (передаётся в ResetPreservingConfig),
+// результаты операций (RunScenario, LoadFrom) и семплы эмоций для графика. Все типы — простые
+// данные без зависимости от System.Windows: Session тестируется как обычный unit-класс.
+
+/// <summary>Конфигурация одного NPC для ResetPreservingConfig: личность.</summary>
+public sealed record NpcConfig(int EntityId, float Extraversion, float Neuroticism);
+
+/// <summary>Конфигурация одного действия: объективный эффект.</summary>
+public sealed record ActionConfig(int ActionId, float Effect);
+
+/// <summary>Субъективная установка NPC (OwnerId) к сущности (TargetEntityId).</summary>
+public sealed record AttitudeConfig(int OwnerId, int TargetEntityId, float Value);
+
+/// <summary>Субъективная моральная оценка NPC (OwnerId) действия (ActionId).</summary>
+public sealed record PraiseConfig(int OwnerId, int ActionId, float Value);
+
+/// <summary>Один семпл эмоций NPC в момент времени (для графика во времени).</summary>
+public sealed record EmotionSample(int NpcId, float Time, EmotionVector Emotions);
+
+/// <summary>Результат RunScenario: текстовая сводка + признак сброса перед прогоном; Error — при исключении.</summary>
+public sealed record RunResult(string Summary, bool ResetBeforeRun, string? Error)
+{
+    public bool Success => Error is null;
+}
+
+/// <summary>Результат LoadFrom: успех/ошибка; при успехе — восстановленный снапшот (для заполнения UI-коллекций).</summary>
+public sealed record LoadResult(SimulationSnapshot? Snapshot, string? Error)
+{
+    public bool Success => Error is null && Snapshot is not null;
+
+    public static LoadResult Ok(SimulationSnapshot snapshot) => new(snapshot, null);
+
+    public static LoadResult Fail(string error) => new(null, error);
+}

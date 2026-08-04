@@ -61,14 +61,11 @@ public class MainWindowTests
             window.Show();
 
             // Добавляем NPC, но не запускаем сценарий — все эмоции должны быть нулевыми.
-            var addMethod = typeof(MainWindow).GetMethod("AddNpc_Click", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Assert.NotNull(addMethod);
-            addMethod.Invoke(window, new object?[] { null, null });
-            addMethod.Invoke(window, new object?[] { null, null });
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
 
-            var buildMethod = typeof(MainWindow).GetMethod("BuildResultsSummary", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Assert.NotNull(buildMethod);
-            string summary = (string)buildMethod.Invoke(window, null)!;
+            // BuildResultsSummary перенесён в Session (E5-W1) и параметризуется списком EntityId.
+            string summary = window.Session.BuildResultsSummary(window.Session.RegisteredNpcIds);
 
             Assert.Contains("Joy=0.00", summary);
             Assert.Contains("Distress=0.00", summary);
@@ -91,45 +88,21 @@ public class MainWindowTests
             // Готовим снапшот вручную.
             var engine = CreateEngineWithData();
             var snapshot = SnapshotMapper.Capture(engine);
+            var restored = SnapshotMapper.Restore(snapshot);
 
             using var host = new WindowHost();
             var window = host.Window;
             window.Show();
 
-            // Подменяем движок окна на подготовленный, как это делает LoadSimulation_Click.
-            var engineField = typeof(MainWindow).GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var graphField = typeof(MainWindow).GetField("_graph", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var actionsField = typeof(MainWindow).GetField("_actions", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Assert.NotNull(engineField);
-            Assert.NotNull(graphField);
-            Assert.NotNull(actionsField);
-            engineField.SetValue(window, engine);
-            graphField.SetValue(window, engine.Graph);
-            actionsField.SetValue(window, engine.Actions);
+            // Применяем восстановленное состояние к Session окна (как LoadFrom, но без файла).
+            window.Session.ApplyRestored(restored, snapshot, path: null);
+            window.RestoreCollectionsFromSnapshot(snapshot);
 
-            var restoreMethod = typeof(MainWindow).GetMethod(
-                "RestoreCollectionsFromSnapshot",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Assert.NotNull(restoreMethod);
-            restoreMethod.Invoke(window, new object?[] { snapshot });
-
-            var npcsProp = typeof(MainWindow).GetProperty("Npcs");
-            var actionsProp = typeof(MainWindow).GetProperty("Actions");
-            var attitudesProp = typeof(MainWindow).GetProperty("Attitudes");
-            var praisesProp = typeof(MainWindow).GetProperty("Praises");
-            var rumorsProp = typeof(MainWindow).GetProperty("Rumors");
-
-            var npcs = (System.Collections.IEnumerable)npcsProp!.GetValue(window)!;
-            var actions = (System.Collections.IEnumerable)actionsProp!.GetValue(window)!;
-            var attitudes = (System.Collections.IEnumerable)attitudesProp!.GetValue(window)!;
-            var praises = (System.Collections.IEnumerable)praisesProp!.GetValue(window)!;
-            var rumors = (System.Collections.IEnumerable)rumorsProp!.GetValue(window)!;
-
-            Assert.Equal(1, Enumerate(npcs));
-            Assert.Equal(1, Enumerate(actions));
-            Assert.Equal(1, Enumerate(attitudes));
-            Assert.Equal(1, Enumerate(praises));
-            Assert.Equal(0, Enumerate(rumors)); // исходящие слухи не сохраняются
+            Assert.Equal(1, Enumerate(window.Npcs));
+            Assert.Equal(1, Enumerate(window.Actions));
+            Assert.Equal(1, Enumerate(window.Attitudes));
+            Assert.Equal(1, Enumerate(window.Praises));
+            Assert.Equal(0, Enumerate(window.Rumors)); // исходящие слухи не сохраняются
         });
     }
 
@@ -144,26 +117,14 @@ public class MainWindowTests
                 new EventSnapshot(1, 2, 10, 1, 0.8f, 0f),
             };
             var snapshot = SnapshotMapper.Capture(engine, events);
+            var restored = SnapshotMapper.Restore(snapshot);
 
             using var host = new WindowHost();
             var window = host.Window;
             window.Show();
 
-            var engineField = typeof(MainWindow).GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var graphField = typeof(MainWindow).GetField("_graph", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var actionsField = typeof(MainWindow).GetField("_actions", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Assert.NotNull(engineField);
-            Assert.NotNull(graphField);
-            Assert.NotNull(actionsField);
-            engineField.SetValue(window, engine);
-            graphField.SetValue(window, engine.Graph);
-            actionsField.SetValue(window, engine.Actions);
-
-            var restoreMethod = typeof(MainWindow).GetMethod(
-                "RestoreCollectionsFromSnapshot",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Assert.NotNull(restoreMethod);
-            restoreMethod.Invoke(window, new object?[] { snapshot });
+            window.Session.ApplyRestored(restored, snapshot, path: null);
+            window.RestoreCollectionsFromSnapshot(snapshot);
 
             // П. 5.5: события восстановлены в таблицу «Сценарий».
             Assert.Single(window.Events);
@@ -202,21 +163,21 @@ public class MainWindowTests
             // Эмоция joy/distress требует ненулевого attitude воспринимающего к пациенту
             // (EmotionRules: ветка desirability срабатывает только при attitude != 0).
             // E1-W4: запуск всегда сбрасывает движок из таблиц, поэтому attitude задаём через UI-таблицу.
-            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            var engine = window.Session.Engine;
             window.Attitudes.Add(new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
 
             // Событие: NPC 1 сам себе вредит (effect = -1, dc = 1) → Distress > 0.
             window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f });
             InvokePrivate(window, "RunScenario_Click");
 
-            var usedEngine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            var usedEngine = window.Session.Engine;
             Assert.True(usedEngine.GetState(1).Emotions[EmotionKind.Distress] > 0f);
 
             // Удаляем событие и запускаем снова — движок обязан сброситься.
             window.Events.Clear();
             InvokePrivate(window, "RunScenario_Click");
 
-            var freshEngine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            var freshEngine = window.Session.Engine;
             Assert.NotSame(usedEngine, freshEngine);
             foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
             {
@@ -261,7 +222,7 @@ public class MainWindowTests
             var window = host.Window;
             window.Show();
 
-            SetPrivateField(window, "_currentFilePath", tempFile.Path);
+            window.Session.CurrentFilePath = tempFile.Path;
             InvokePrivate(window, "UpdateFileIndicator");
 
             var indicator = (System.Windows.Controls.TextBlock)GetPrivateField(window, "FileIndicatorText");
@@ -285,7 +246,7 @@ public class MainWindowTests
             InvokePrivate(window, "AddAction_Click");
             window.Events.Add(new EventRow());
             window.Rumors.Add(new RumorRow());
-            SetPrivateField(window, "_currentFilePath", "dummy.json");
+            window.Session.CurrentFilePath = "dummy.json";
 
             InvokePrivate(window, "NewSimulation_Click");
 
@@ -301,7 +262,7 @@ public class MainWindowTests
             Assert.Equal("Файл: <новая симуляция>", indicator.Text);
 
             // Движок пересоздан с нуля: NPC 1 больше не зарегистрирован.
-            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            var engine = window.Session.Engine;
             Assert.Throws<InvalidOperationException>(() => engine.GetState(1));
         });
     }
@@ -320,7 +281,7 @@ public class MainWindowTests
             InvokePrivate(window, "AddNpc_Click"); // NPC 2
             InvokePrivate(window, "AddAction_Click"); // действие 1
 
-            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            var engine = window.Session.Engine;
             engine.SetInitialRelation(1, 2, new SocialRelation(0.5f, 0f, 0f, 0f));
             window.Attitudes.Add(new AttitudeRow(engine, 1, 2, (_, _, _) => false));
             window.Praises.Add(new PraiseRow(engine, 1, 1));
@@ -352,7 +313,7 @@ public class MainWindowTests
             InvokePrivate(window, "AddNpc_Click"); // NPC 2
             InvokePrivate(window, "AddAction_Click"); // действие 1
 
-            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            var engine = window.Session.Engine;
             window.Attitudes.Add(new AttitudeRow(engine, 1, 2, (_, _, _) => false));
             window.Praises.Add(new PraiseRow(engine, 1, 1));
             window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1 });
@@ -381,7 +342,7 @@ public class MainWindowTests
             InvokePrivate(window, "AddAction_Click"); // действие 1
             window.Actions[0].Effect = -0.7f;
 
-            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            var engine = window.Session.Engine;
             window.Praises.Add(new PraiseRow(engine, 1, 1));
             window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1 });
             window.Rumors.Add(new RumorRow { SourceId = 1, ListenerId = 1, AgentId = 1, ActionId = 1, PatientId = 1 });
@@ -410,7 +371,7 @@ public class MainWindowTests
             InvokePrivate(window, "AddAction_Click"); // действие 1
             window.Actions[0].Effect = -1f;
 
-            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            var engine = window.Session.Engine;
             engine.GetState(1).Appraisal.SetAttitude(1, 0.8f);
 
             window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f, Time = 0f });
@@ -440,16 +401,16 @@ public class MainWindowTests
             InvokePrivate(window, "AddAction_Click"); // действие 1
             window.Actions[0].Effect = -1f;
 
-            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            var engine = window.Session.Engine;
             window.Attitudes.Add(new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
 
             window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f, Time = 0f });
             InvokePrivate(window, "RunScenario_Click");
-            var jsonAfterRun = SnapshotJson.Serialize(SnapshotMapper.Capture((SocialDynamicsEngine)GetPrivateField(window, "_engine")));
+            var jsonAfterRun = SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine));
 
             window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Dc = 1f, Time = 1f });
             InvokePrivate(window, "ContinueScenario_Click");
-            var jsonAfterContinue = SnapshotJson.Serialize(SnapshotMapper.Capture((SocialDynamicsEngine)GetPrivateField(window, "_engine")));
+            var jsonAfterContinue = SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine));
 
             Assert.NotEqual(jsonAfterRun, jsonAfterContinue);
         });
@@ -469,7 +430,7 @@ public class MainWindowTests
             InvokePrivate(window, "AddAction_Click"); // действие 1
             window.Actions[0].Effect = -1f;
 
-            var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+            var engine = window.Session.Engine;
             engine.GetState(1).Appraisal.SetAttitude(1, 0.8f);
 
             window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f, Time = 0f });
@@ -477,7 +438,7 @@ public class MainWindowTests
 
             InvokePrivate(window, "RunScenario_Click");
 
-            var samples = (System.Collections.IList)GetPrivateField(window, "_emotionSamples");
+            var samples = window.Session.SampleEmotions();
             Assert.Equal(2, samples.Count);
 
             var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
@@ -649,7 +610,7 @@ public class MainWindowTests
         InvokePrivate(window, "AddAction_Click");
         window.Actions[0].Effect = -1f;
 
-        var engine = (SocialDynamicsEngine)GetPrivateField(window, "_engine");
+        var engine = window.Session.Engine;
         engine.SetInitialRelation(5, 2, new SocialRelation(0.85f, 0f, 0f, 0f));
 
         row = new RumorRow
@@ -663,6 +624,6 @@ public class MainWindowTests
             Time = 0f,
         };
 
-        return (engine, (DeepGraph)GetPrivateField(window, "_graph"));
+        return (engine, window.Session.Graph);
     }
 }

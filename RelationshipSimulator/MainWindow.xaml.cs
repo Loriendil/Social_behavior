@@ -33,17 +33,20 @@ namespace RelationshipSimulator;
 /// </summary>
 public partial class MainWindow : Window
 {
-    private DeepGraph _graph;
-    private ActionDictionary _actions;
-    private SocialDynamicsEngine _engine;
-    private readonly List<(int NpcId, float Time, EmotionVector Emotions)> _emotionSamples = new();
+    private readonly SimulationSession _session = new();
     private readonly GraphViewer _graphViewer = new();
     private bool _graphViewerBound;
-    private int _nextEntityId = 1;
-    private int _nextActionId = 1;
 
-    /// <summary>Путь текущего файла снапшота для индикатора в статусной строке (п. 5.1); null — ещё не сохранялся/не загружался.</summary>
-    private string? _currentFilePath;
+    /// <summary>
+    /// Доступ к модельной сессии для тестов (E5-W1): вместо рефлексии по приватным _engine/_graph/
+    /// _actions тесты читают window.Session.Engine/Graph/Actions напрямую.
+    /// </summary>
+    public SimulationSession Session => _session;
+
+    // Удобные алиасы к сессионным объектам (для краткости в обработчиках и графиках).
+    private DeepGraph _graph => _session.Graph;
+    private ActionDictionary _actions => _session.Actions;
+    private SocialDynamicsEngine _engine => _session.Engine;
 
     public ObservableCollection<NpcRow> Npcs { get; } = new();
 
@@ -61,9 +64,6 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
-        _actions = new ActionDictionary();
-        _graph = new DeepGraph();
-        _engine = new SocialDynamicsEngine(_graph, _actions);
         InitializeComponent();
         DataContext = this;
 
@@ -74,10 +74,8 @@ public partial class MainWindow : Window
 
     private void AddNpc_Click(object sender, RoutedEventArgs e)
     {
-        int entityId = _nextEntityId++;
-        var state = _engine.RegisterNpc(entityId);
-        _graph.AddNode(new Node(entityId)); // без этого Perceive не найдёт узел и бросит исключение
-        Npcs.Add(new NpcRow(state));
+        int entityId = _session.AddNpc();
+        Npcs.Add(new NpcRow(_engine.GetState(entityId)));
     }
 
     private void DeleteNpc_Click(object sender, RoutedEventArgs e)
@@ -111,7 +109,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void DeleteNpc(int entityId)
     {
-        _engine.RemoveNpc(entityId);
+        _session.RemoveNpc(entityId);
 
         var row = Npcs.FirstOrDefault(r => r.EntityId == entityId);
         if (row is not null)
@@ -161,8 +159,7 @@ public partial class MainWindow : Window
 
     private void AddAction_Click(object sender, RoutedEventArgs e)
     {
-        int actionId = _nextActionId++;
-        _actions.SetEffect(new ActionId(actionId), 0f);
+        int actionId = _session.AddAction();
         Actions.Add(new ActionRow(_actions, actionId));
     }
 
@@ -189,7 +186,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void DeleteAction(int actionId)
     {
-        _actions.Remove(new ActionId(actionId));
+        _session.RemoveAction(actionId);
 
         for (int i = Praises.Count - 1; i >= 0; i--)
         {
@@ -378,12 +375,7 @@ public partial class MainWindow : Window
         try
         {
             CommitAllGridEdits();
-            var eventSnapshots = Events
-                .Select(e => new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, e.Dc, e.Time))
-                .ToList();
-            var json = SnapshotJson.Serialize(SnapshotMapper.Capture(_engine, eventSnapshots));
-            File.WriteAllText(dialog.FileName, json);
-            _currentFilePath = dialog.FileName;
+            _session.SaveTo(dialog.FileName, Events);
             UpdateFileIndicator();
         }
         catch (Exception ex)
@@ -404,30 +396,22 @@ public partial class MainWindow : Window
             return;
         }
 
-        try
+        CommitAllGridEdits();
+        // LoadFrom транзакционен (E5-W5): при ошибке состояние Session не меняется.
+        var result = _session.LoadFrom(dialog.FileName);
+        if (!result.Success)
         {
-            CommitAllGridEdits();
-            var json = File.ReadAllText(dialog.FileName);
-            var snapshot = SnapshotJson.Deserialize(json);
-            var restored = SnapshotMapper.Restore(snapshot);
-
-            _graph = restored.Graph;
-            _actions = restored.Actions;
-            _engine = restored.Engine;
-            _currentFilePath = dialog.FileName;
-            UpdateFileIndicator();
-
-            RestoreCollectionsFromSnapshot(snapshot);
-
-            // П. 5.5: после загрузки снапшота граф очищен (только узлы без рёбер);
-            // события сценария восстановлены в таблицу, но автоматически не запускаются.
-            RebuildChart();
-            RefreshGraph();
+            MessageBox.Show(result.Error, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Ошибка загрузки: {ex.Message}", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
+
+        UpdateFileIndicator();
+        RestoreCollectionsFromSnapshot(result.Snapshot!);
+
+        // П. 5.5: после загрузки снапшота граф очищен (только узлы без рёбер);
+        // события сценария восстановлены в таблицу, но автоматически не запускаются.
+        RebuildChart();
+        RefreshGraph();
     }
 
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
@@ -438,14 +422,15 @@ public partial class MainWindow : Window
     /// </summary>
     private void UpdateFileIndicator()
     {
-        if (_currentFilePath is null)
+        string? currentFilePath = _session.CurrentFilePath;
+        if (currentFilePath is null)
         {
             FileIndicatorText.Text = "Файл: <новая симуляция>";
             return;
         }
 
-        string name = Path.GetFileName(_currentFilePath);
-        string modified = File.GetLastWriteTime(_currentFilePath).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        string name = Path.GetFileName(currentFilePath);
+        string modified = File.GetLastWriteTime(currentFilePath).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         FileIndicatorText.Text = $"Файл: {name} (изменён: {modified})";
     }
 
@@ -461,14 +446,8 @@ public partial class MainWindow : Window
         Praises.Clear();
         Rumors.Clear();
         StoredRumors.Clear();
-        _emotionSamples.Clear();
 
-        _graph = new DeepGraph();
-        _actions = new ActionDictionary();
-        _engine = new SocialDynamicsEngine(_graph, _actions);
-        _nextEntityId = 1;
-        _nextActionId = 1;
-        _currentFilePath = null;
+        _session.NewSimulation();
 
         ResultsText.Text = string.Empty;
         ChartNpcSelector.SelectedItem = null;
@@ -486,62 +465,55 @@ public partial class MainWindow : Window
     /// </summary>
     private void ResetEnginePreservingConfig()
     {
-        var npcData = Npcs.Select(n => (n.EntityId, n.Extraversion, n.Neuroticism)).ToList();
-        var actionData = Actions.Select(a => (a.ActionId, a.Effect)).ToList();
-        var attitudeData = Attitudes.Select(a => (a.OwnerId, a.TargetEntityId, a.Attitude)).ToList();
-        var praiseData = Praises.Select(p => (p.OwnerId, p.ActionId, p.Praise)).ToList();
+        // Собираем конфиги из UI-коллекций и делегируем модельную часть Session.
+        var npcs = Npcs.Select(n => new NpcConfig(n.EntityId, n.Extraversion, n.Neuroticism)).ToList();
+        var actions = Actions.Select(a => new ActionConfig(a.ActionId, a.Effect)).ToList();
+        var attitudes = Attitudes.Select(a => new AttitudeConfig(a.OwnerId, a.TargetEntityId, a.Attitude)).ToList();
+        var praises = Praises.Select(p => new PraiseConfig(p.OwnerId, p.ActionId, p.Praise)).ToList();
 
-        _graph = new DeepGraph();
-        _actions = new ActionDictionary();
-        _engine = new SocialDynamicsEngine(_graph, _actions);
-        _emotionSamples.Clear();
+        _session.ResetPreservingConfig(npcs, actions, attitudes, praises);
 
-        var npcIds = new HashSet<int>(npcData.Select(n => n.EntityId));
+        var npcIds = new HashSet<int>(npcs.Select(n => n.EntityId));
 
+        // UI-строки пересоздаются: старые NpcRow/AttitudeRow/PraiseRow ссылались на состояние прежнего движка.
         Npcs.Clear();
-        foreach (var (entityId, extraversion, neuroticism) in npcData)
+        foreach (var npc in npcs)
         {
-            var state = _engine.RegisterNpc(entityId);
-            state.Personality = new Personality(extraversion, neuroticism);
-            _graph.AddNode(new Node(entityId)); // без узла Perceive не найдёт узел и бросит исключение
-            Npcs.Add(new NpcRow(state));
+            Npcs.Add(new NpcRow(_engine.GetState(npc.EntityId)));
         }
 
         Actions.Clear();
-        foreach (var (actionId, effect) in actionData)
+        foreach (var action in actions)
         {
-            _actions.SetEffect(new ActionId(actionId), effect);
-            Actions.Add(new ActionRow(_actions, actionId));
+            Actions.Add(new ActionRow(_actions, action.ActionId));
         }
 
         Attitudes.Clear();
-        foreach (var (ownerId, targetEntityId, attitude) in attitudeData)
+        foreach (var attitude in attitudes)
         {
-            if (!npcIds.Contains(ownerId))
+            if (!npcIds.Contains(attitude.OwnerId))
             {
                 continue; // владелец оценки отсутствует в таблице персонажей — восстановить некуда
             }
 
-            _engine.GetState(ownerId).Appraisal.SetAttitude(targetEntityId, attitude);
-            Attitudes.Add(new AttitudeRow(_engine, ownerId, targetEntityId, AttitudeWouldDuplicate));
+            Attitudes.Add(new AttitudeRow(_engine, attitude.OwnerId, attitude.TargetEntityId, AttitudeWouldDuplicate));
         }
 
         Praises.Clear();
-        foreach (var (ownerId, actionId, praise) in praiseData)
+        foreach (var praise in praises)
         {
-            if (!npcIds.Contains(ownerId))
+            if (!npcIds.Contains(praise.OwnerId))
             {
                 continue;
             }
 
-            _engine.GetState(ownerId).Appraisal.SetPraise(new ActionId(actionId), praise);
-            Praises.Add(new PraiseRow(_engine, ownerId, actionId));
+            Praises.Add(new PraiseRow(_engine, praise.OwnerId, praise.ActionId));
         }
 
         StoredRumors.Clear();
     }
 
-    private void RestoreCollectionsFromSnapshot(SimulationSnapshot snapshot)
+    public void RestoreCollectionsFromSnapshot(SimulationSnapshot snapshot)
     {
         Npcs.Clear();
         Actions.Clear();
@@ -550,7 +522,7 @@ public partial class MainWindow : Window
         Praises.Clear();
         Rumors.Clear();
         StoredRumors.Clear();
-        _emotionSamples.Clear();
+        // Сэмплы эмоций и счётчики id уже сброшены в Session.LoadFrom.
 
         foreach (var npc in snapshot.Npcs.OrderBy(n => n.EntityId))
         {
@@ -592,13 +564,11 @@ public partial class MainWindow : Window
         }
 
         // Исходящие слухи (таблица Rumors) не сохраняются; принятые слухи отображаются в панели NPC.
-
-        _nextEntityId = snapshot.Npcs.Count > 0 ? snapshot.Npcs.Max(n => n.EntityId) + 1 : 1;
-        _nextActionId = snapshot.Actions.Count > 0 ? snapshot.Actions.Max(a => a.ActionId) + 1 : 1;
+        // Счётчики id уже восстановлены в Session.LoadFrom.
 
         // П. 5.5: при восстановлении из снапшота блок «Результат» показывает нули,
         // а панель слухов очищена. Npcs уже заполнены, поэтому summary строится корректно.
-        ResultsText.Text = BuildEmptyResultsSummary();
+        ResultsText.Text = _session.BuildEmptyResultsSummary(_session.RegisteredNpcIds);
     }
 
     /// <summary>
@@ -662,49 +632,29 @@ public partial class MainWindow : Window
 
     private void RunScenario(bool reset)
     {
-        try
+        CommitAllGridEdits();
+
+        // При reset сначала синхронизируем конфиг таблиц с Session (она запомнит его для отката).
+        if (reset)
         {
-            CommitAllGridEdits();
-
-            if (reset)
-            {
-                // E1-W4: запуск сценария всегда идемпотентен — сбрасываем движок перед прогоном.
-                ResetEnginePreservingConfig();
-                _emotionSamples.Clear();
-            }
-
-            foreach (var row in Events.OrderBy(r => r.Time))
-            {
-                _engine.Perceive(
-                    row.PerceiverId,
-                    new GameEvent(row.AgentId, new ActionId(row.ActionId), row.PatientId, row.Dc),
-                    row.Time);
-
-                _emotionSamples.Add((row.PerceiverId, row.Time, _engine.GetState(row.PerceiverId).Emotions));
-            }
-
-            var sb = new StringBuilder(BuildResultsSummary());
-            sb.AppendLine();
-            sb.AppendLine(reset
-                ? "[Запуск сценария: состояние сброшено перед прогоном]"
-                : "[Продолжить: состояние накоплено поверх текущего]");
-            ResultsText.Text = sb.ToString();
-
-            if (ChartNpcSelector.SelectedItem is null && Npcs.Count > 0)
-            {
-                ChartNpcSelector.SelectedIndex = 0; // это само вызовет ChartNpcSelector_SelectionChanged
-            }
-            else
-            {
-                RebuildChart();
-            }
-
-            RefreshGraph();
+            ResetEnginePreservingConfig();
         }
-        catch (InvalidOperationException ex)
+
+        var result = _session.RunScenario(Events, reset);
+        ResultsText.Text = result.Success
+            ? result.Summary
+            : $"Ошибка: {result.Error}";
+
+        if (ChartNpcSelector.SelectedItem is null && Npcs.Count > 0)
         {
-            ResultsText.Text = $"Ошибка: {ex.Message}\n\n(проверьте, что все perceiverId/agentId/patientId — это EntityId уже добавленных персонажей)";
+            ChartNpcSelector.SelectedIndex = 0; // это само вызовет ChartNpcSelector_SelectionChanged
         }
+        else
+        {
+            RebuildChart();
+        }
+
+        RefreshGraph();
     }
 
     private void ChartNpcSelector_SelectionChanged(object sender, SelectionChangedEventArgs e) => RebuildChart();
@@ -721,7 +671,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var samples = _emotionSamples
+        var samples = _session.SampleEmotions()
             .Where(s => s.NpcId == selected.EntityId)
             .OrderBy(s => s.Time)
             .ToList();
@@ -810,28 +760,6 @@ public partial class MainWindow : Window
         EmotionPlot.Model = model;
     }
 
-    /// <summary>
-    /// Строит сводку «Результат» с нулевыми эмоциями и без рёбер — состояние UI после загрузки
-    /// снапшота (п. 5.5) или при пустом сценарии до первого прогона.
-    /// </summary>
-    private string BuildEmptyResultsSummary()
-    {
-        var sb = new StringBuilder();
-
-        sb.AppendLine("Эмоции:");
-        foreach (var npc in Npcs)
-        {
-            var emotions = Enum.GetValues<EmotionKind>()
-                .Select(kind => string.Format(CultureInfo.InvariantCulture, "{0}=0.00", kind));
-            sb.AppendLine($"  {npc.EntityId}: {string.Join(", ", emotions)}");
-        }
-
-        sb.AppendLine();
-        sb.AppendLine("Отношения (SocialRelation по прямым рёбрам между добавленными персонажами):");
-
-        return sb.ToString();
-    }
-
     /// <summary>Строит MSAGL-граф из добавленных персонажей и прямых SocialRelation-рёбер между ними.</summary>
     private void RefreshGraph_Click(object sender, RoutedEventArgs e) => RefreshGraph();
 
@@ -914,48 +842,5 @@ public partial class MainWindow : Window
         }
 
         _graphViewer.Graph = graph;
-    }
-
-    private string BuildResultsSummary()
-    {
-        var sb = new StringBuilder();
-
-        sb.AppendLine("Эмоции:");
-        foreach (var npc in Npcs)
-        {
-            var state = _engine.GetState(npc.EntityId);
-            var emotions = Enum.GetValues<EmotionKind>()
-                .Select(kind => string.Format(CultureInfo.InvariantCulture, "{0}={1:F2}", kind, state.Emotions[kind]));
-            sb.AppendLine($"  {npc.EntityId}: {string.Join(", ", emotions)}");
-        }
-
-        sb.AppendLine();
-        sb.AppendLine("Отношения (SocialRelation по прямым рёбрам между добавленными персонажами):");
-        foreach (var from in Npcs)
-        {
-            foreach (var to in Npcs)
-            {
-                if (from.EntityId == to.EntityId)
-                {
-                    continue;
-                }
-
-                var fromNode = _graph.GetNode(from.EntityId);
-                var toNode = _graph.GetNode(to.EntityId);
-                if (fromNode is null || toNode is null)
-                {
-                    continue;
-                }
-
-                if (_graph.GetEdge<SocialRelation>(fromNode, toNode)?.Relationship is SocialRelation relation)
-                {
-                    sb.AppendLine(
-                        $"  {from.EntityId}->{to.EntityId}: liking={relation.Liking:F2} dominance={relation.Dominance:F2} " +
-                        $"familiarity={relation.Familiarity:F2} solidarity={relation.Solidarity:F2}");
-                }
-            }
-        }
-
-        return sb.ToString();
     }
 }

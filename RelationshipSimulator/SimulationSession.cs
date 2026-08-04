@@ -1,0 +1,330 @@
+using System.Globalization;
+using System.IO;
+using System.Text;
+using RelationshipCore.Dynamics;
+using RelationshipCore.Graphs;
+using RelationshipCore.Nodes;
+using RelationshipCore.Persistence;
+using RelationshipCore.Simulation;
+
+namespace RelationshipSimulator;
+
+/// <summary>
+/// Не-WPF класс, инкапсулирующий модельную часть симуляции: граф, движок, словарь действий,
+/// сэмплы эмоций, сериализацию снапшота и идентификаторы. Не ссылается на System.Windows,
+/// OxyPlot, MSAGL, Microsoft.Win32 — поэтому тестируется как обычный unit-класс без STA-потока
+/// и без рефлексии (E5-W1). MainWindow становится тонким code-behindом: обработчик → вызов
+/// Session → обновление UI-коллекций.
+/// </summary>
+public sealed class SimulationSession
+{
+    public DeepGraph Graph { get; private set; }
+    public ActionDictionary Actions { get; private set; }
+    public SocialDynamicsEngine Engine { get; private set; }
+
+    private readonly List<EmotionSample> _emotionSamples = new();
+    private int _nextEntityId = 1;
+    private int _nextActionId = 1;
+
+    /// <summary>Путь последнего сохранённого/загруженного файла; null — новая симуляция.</summary>
+    public string? CurrentFilePath { get; internal set; }
+
+    /// <summary>
+    /// Последний применённый конфиг таблиц (NPC/действия/attitudes/praises). При RunScenario(reset=true)
+    /// Session откатывается к нему, пересоздавая движок — это и есть «идемпотентный запуск сценария»
+    /// без передачи конфигов в сам RunScenario (сигнатура задания принимает только events + reset).
+    /// </summary>
+    private SessionConfig _lastConfig = SessionConfig.Empty;
+
+    public SimulationSession()
+    {
+        Graph = new DeepGraph();
+        Actions = new ActionDictionary();
+        Engine = new SocialDynamicsEngine(Graph, Actions);
+    }
+
+    /// <summary>Добавляет NPC со следующим свободным EntityId; возвращает присвоенный id.</summary>
+    public int AddNpc()
+    {
+        int entityId = _nextEntityId++;
+        Engine.RegisterNpc(entityId);
+        Graph.AddNode(new Node(entityId)); // без узла Perceive бросит исключение
+        return entityId;
+    }
+
+    /// <summary>Удаляет NPC из движка и графа (каскад рёбер — в Engine.RemoveNpc). UI-коллекции чистит окно.</summary>
+    public bool RemoveNpc(int entityId)
+    {
+        bool removed = Engine.RemoveNpc(entityId);
+        if (removed)
+        {
+            // _nextEntityId не откатываем — удалённый id не перевыдаём (см. E6-W3 для отдельной задачи).
+        }
+
+        return removed;
+    }
+
+    /// <summary>Добавляет действие со следующим свободным ActionId (effect=0); возвращает id.</summary>
+    public int AddAction()
+    {
+        int actionId = _nextActionId++;
+        Actions.SetEffect(new ActionId(actionId), 0f);
+        return actionId;
+    }
+
+    public bool RemoveAction(int actionId) => Actions.Remove(new ActionId(actionId));
+
+    /// <summary>
+    /// Пересоздаёт граф/движок/словарь, заполняя их конфигурацией таблиц, и запоминает её как
+    /// последний применённый конфиг (основа для RunScenario(reset=true)). Сэмплы эмоций чистятся.
+    /// </summary>
+    public void ResetPreservingConfig(
+        IReadOnlyList<NpcConfig> npcs,
+        IReadOnlyList<ActionConfig> actions,
+        IReadOnlyList<AttitudeConfig> attitudes,
+        IReadOnlyList<PraiseConfig> praises)
+    {
+        Graph = new DeepGraph();
+        Actions = new ActionDictionary();
+        Engine = new SocialDynamicsEngine(Graph, Actions);
+        _emotionSamples.Clear();
+
+        var npcIds = new HashSet<int>();
+        foreach (var npc in npcs)
+        {
+            var state = Engine.RegisterNpc(npc.EntityId);
+            state.Personality = new Personality(npc.Extraversion, npc.Neuroticism);
+            Graph.AddNode(new Node(npc.EntityId));
+            npcIds.Add(npc.EntityId);
+        }
+
+        foreach (var action in actions)
+        {
+            Actions.SetEffect(new ActionId(action.ActionId), action.Effect);
+        }
+
+        foreach (var attitude in attitudes)
+        {
+            if (!npcIds.Contains(attitude.OwnerId))
+            {
+                continue; // владелец отсутствует в таблице персонажей — восстановить некуда
+            }
+
+            Engine.GetState(attitude.OwnerId).Appraisal.SetAttitude(attitude.TargetEntityId, attitude.Value);
+        }
+
+        foreach (var praise in praises)
+        {
+            if (!npcIds.Contains(praise.OwnerId))
+            {
+                continue;
+            }
+
+            Engine.GetState(praise.OwnerId).Appraisal.SetPraise(new ActionId(praise.ActionId), praise.Value);
+        }
+
+        _lastConfig = new SessionConfig(npcs, actions, attitudes, praises);
+    }
+
+    /// <summary>
+    /// Прогоняет события сценария через движок. При reset=true предварительно откатывается к
+    /// последнему конфигу (ResetPreservingConfig), обеспечивая идемпотентность повторных запусков.
+    /// Возвращает RunResult со сводкой эмоций/отношений; при исключении — RunResult с Error.
+    /// </summary>
+    public RunResult RunScenario(IReadOnlyList<EventRow> events, bool reset)
+    {
+        try
+        {
+            if (reset)
+            {
+                ResetPreservingConfig(_lastConfig.Npcs, _lastConfig.Actions, _lastConfig.Attitudes, _lastConfig.Praises);
+                _emotionSamples.Clear();
+            }
+
+            foreach (var row in events.OrderBy(r => r.Time))
+            {
+                Engine.Perceive(
+                    row.PerceiverId,
+                    new GameEvent(row.AgentId, new ActionId(row.ActionId), row.PatientId, row.Dc),
+                    row.Time);
+
+                _emotionSamples.Add(new EmotionSample(row.PerceiverId, row.Time, Engine.GetState(row.PerceiverId).Emotions));
+            }
+
+            var sb = new StringBuilder(BuildResultsSummary(RegisteredNpcIds));
+            sb.AppendLine();
+            sb.AppendLine(reset
+                ? "[Запуск сценария: состояние сброшено перед прогоном]"
+                : "[Продолжить: состояние накоплено поверх текущего]");
+            return new RunResult(sb.ToString(), reset, null);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new RunResult(string.Empty, reset,
+                $"{ex.Message}\n\n(проверьте, что все perceiverId/agentId/patientId — это EntityId уже добавленных персонажей)");
+        }
+    }
+
+    /// <summary>Сбрасывает сессию к пустому состоянию (новая симуляция).</summary>
+    public void NewSimulation()
+    {
+        Graph = new DeepGraph();
+        Actions = new ActionDictionary();
+        Engine = new SocialDynamicsEngine(Graph, Actions);
+        _emotionSamples.Clear();
+        _nextEntityId = 1;
+        _nextActionId = 1;
+        CurrentFilePath = null;
+        _lastConfig = SessionConfig.Empty;
+    }
+
+    /// <summary>Сериализует текущее состояние + события в файл; запоминает путь. Возвращает путь.</summary>
+    public string SaveTo(string path, IReadOnlyList<EventRow> events)
+    {
+        var eventSnapshots = events
+            .Select(e => new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, e.Dc, e.Time))
+            .ToList();
+        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(Engine, eventSnapshots));
+        File.WriteAllText(path, json);
+        CurrentFilePath = path;
+        return path;
+    }
+
+    /// <summary>
+    /// Загружает снапшот из файла транзакционно (E5-W5): строит состояние во временных переменных
+    /// и заменяет Graph/Actions/Engine/CurrentFilePath одним блоком только при успехе. При ошибке
+    /// состояние Session не меняется — возвращается LoadResult.Fail(error). Сэмплы чистятся.
+    /// </summary>
+    public LoadResult LoadFrom(string path)
+    {
+        try
+        {
+            var json = File.ReadAllText(path);
+            var snapshot = SnapshotJson.Deserialize(json);
+            var restored = SnapshotMapper.Restore(snapshot);
+
+            // Один блок присваивания — при исключении выше состояние Session не тронуто.
+            Graph = restored.Graph;
+            Actions = restored.Actions;
+            Engine = restored.Engine;
+            CurrentFilePath = path;
+            _emotionSamples.Clear();
+            _nextEntityId = snapshot.Npcs.Count > 0 ? snapshot.Npcs.Max(n => n.EntityId) + 1 : 1;
+            _nextActionId = snapshot.Actions.Count > 0 ? snapshot.Actions.Max(a => a.ActionId) + 1 : 1;
+            // _lastConfig = пустой: после загрузки reset-прогон должен откатиться к загруженному состоянию,
+            // а не к таблицам (которые окно ещё не успело восстановить). Пустой конфиг = чистый движок,
+            // что при reset даст Neutral-отношения — это безопасно, т.к. RunScenario(reset) после Load
+            // подразумевает полный пересчёт из таблиц, который окно сделает через ResetPreservingConfig.
+            _lastConfig = SessionConfig.Empty;
+
+            return LoadResult.Ok(snapshot);
+        }
+        catch (Exception ex)
+        {
+            return LoadResult.Fail($"Ошибка загрузки: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Применяет уже восстановленные из снапшота объекты к Session (без файлового I/O). Используется
+    /// <see cref="LoadFrom"/> и тестами, которым нужно задать состояние Session из подготовленного
+    /// снапшота в памяти (E5-W1).
+    /// </summary>
+    internal void ApplyRestored(SnapshotRestored restored, SimulationSnapshot snapshot, string? path)
+    {
+        Graph = restored.Graph;
+        Actions = restored.Actions;
+        Engine = restored.Engine;
+        CurrentFilePath = path;
+        _emotionSamples.Clear();
+        _nextEntityId = snapshot.Npcs.Count > 0 ? snapshot.Npcs.Max(n => n.EntityId) + 1 : 1;
+        _nextActionId = snapshot.Actions.Count > 0 ? snapshot.Actions.Max(a => a.ActionId) + 1 : 1;
+        _lastConfig = SessionConfig.Empty;
+    }
+
+    /// <summary>Все собранные семплы эмоций (для графика во времени).</summary>
+    public IReadOnlyList<EmotionSample> SampleEmotions() => _emotionSamples;
+
+    /// <summary>Идентификаторы всех зарегистрированных NPC в порядке возрастания.</summary>
+    public IReadOnlyList<int> RegisteredNpcIds => Engine.RegisteredNpcIds;
+
+    /// <summary>
+    /// Текстовая сводка эмоций всех NPC и SocialRelation по прямым рёбрам между ними. Форматирование
+    /// идентично прежнему BuildResultsSummary MainWindow; параметризовано списком EntityId, чтобы
+    /// Session не зависел от UI-коллекций.
+    /// </summary>
+    public string BuildResultsSummary(IReadOnlyList<int> npcIds)
+    {
+        var sb = new StringBuilder();
+
+        sb.AppendLine("Эмоции:");
+        foreach (var npcId in npcIds)
+        {
+            var state = Engine.GetState(npcId);
+            var emotions = Enum.GetValues<EmotionKind>()
+                .Select(kind => string.Format(CultureInfo.InvariantCulture, "{0}={1:F2}", kind, state.Emotions[kind]));
+            sb.AppendLine($"  {npcId}: {string.Join(", ", emotions)}");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("Отношения (SocialRelation по прямым рёбрам между добавленными персонажами):");
+        foreach (var fromId in npcIds)
+        {
+            foreach (var toId in npcIds)
+            {
+                if (fromId == toId)
+                {
+                    continue;
+                }
+
+                var fromNode = Graph.GetNode(fromId);
+                var toNode = Graph.GetNode(toId);
+                if (fromNode is null || toNode is null)
+                {
+                    continue;
+                }
+
+                if (Graph.GetEdge<SocialRelation>(fromNode, toNode)?.Relationship is SocialRelation relation)
+                {
+                    sb.AppendLine(
+                        $"  {fromId}->{toId}: liking={relation.Liking:F2} dominance={relation.Dominance:F2} " +
+                        $"familiarity={relation.Familiarity:F2} solidarity={relation.Solidarity:F2}");
+                }
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>Сводка с нулевыми эмоциями (используется при загрузке, когда результаты ещё не прогнаны).</summary>
+    public string BuildEmptyResultsSummary(IReadOnlyList<int> npcIds)
+    {
+        var sb = new StringBuilder();
+
+        sb.AppendLine("Эмоции:");
+        foreach (var npcId in npcIds)
+        {
+            var emotions = Enum.GetValues<EmotionKind>()
+                .Select(kind => string.Format(CultureInfo.InvariantCulture, "{0}=0.00", kind));
+            sb.AppendLine($"  {npcId}: {string.Join(", ", emotions)}");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("Отношения (SocialRelation по прямым рёбрам между добавленными персонажами):");
+        return sb.ToString();
+    }
+
+    /// <summary>Внутренний снимок конфигурации таблиц для отката при RunScenario(reset=true).</summary>
+    private sealed record SessionConfig(
+        IReadOnlyList<NpcConfig> Npcs,
+        IReadOnlyList<ActionConfig> Actions,
+        IReadOnlyList<AttitudeConfig> Attitudes,
+        IReadOnlyList<PraiseConfig> Praises)
+    {
+        public static SessionConfig Empty { get; } = new(
+            Array.Empty<NpcConfig>(),
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>());
+    }
+}
