@@ -43,12 +43,16 @@ public sealed class SimulationSession
         Engine = new SocialDynamicsEngine(Graph, Actions);
     }
 
-    /// <summary>Добавляет NPC со следующим свободным EntityId; возвращает присвоенный id.</summary>
+    /// <summary>
+    /// Добавляет NPC со следующим свободным EntityId; возвращает присвоенный id. AddNodeOrThrow
+    /// (E4-K5) — если EntityId случайно занят (напр., не-NPC узлом после загрузки), бросает
+    /// ArgumentException вместо молчаливого наследования чужого узла (E6-W3).
+    /// </summary>
     public int AddNpc()
     {
         int entityId = _nextEntityId++;
         Engine.RegisterNpc(entityId);
-        Graph.AddNode(new Node(entityId)); // без узла Perceive бросит исключение
+        Graph.AddNodeOrThrow(new Node(entityId)); // без узла Perceive бросит исключение
         return entityId;
     }
 
@@ -94,7 +98,7 @@ public sealed class SimulationSession
         {
             var state = Engine.RegisterNpc(npc.EntityId);
             state.Personality = new Personality(npc.Extraversion, npc.Neuroticism);
-            Graph.AddNode(new Node(npc.EntityId));
+            Graph.AddNodeOrThrow(new Node(npc.EntityId));
             npcIds.Add(npc.EntityId);
         }
 
@@ -209,7 +213,10 @@ public sealed class SimulationSession
             Engine = restored.Engine;
             CurrentFilePath = path;
             _emotionSamples.Clear();
-            _nextEntityId = snapshot.Npcs.Count > 0 ? snapshot.Npcs.Max(n => n.EntityId) + 1 : 1;
+            // E6-W3: следующий EntityId считается по ВСЕМ узлам графа (NodeIds), а не только по NPC —
+            // в графе могут быть не-NPC узлы (локации, предметы), и коллизия id приводила к молчаливому
+            // наследованию чужого узла. AddNodeOrThrow в AddNpc теперь бросит исключение при коллизии.
+            _nextEntityId = snapshot.NodeIds.Count > 0 ? snapshot.NodeIds.Max() + 1 : 1;
             _nextActionId = snapshot.Actions.Count > 0 ? snapshot.Actions.Max(a => a.ActionId) + 1 : 1;
             // _lastConfig = пустой: после загрузки reset-прогон должен откатиться к загруженному состоянию,
             // а не к таблицам (которые окно ещё не успело восстановить). Пустой конфиг = чистый движок,
@@ -237,7 +244,8 @@ public sealed class SimulationSession
         Engine = restored.Engine;
         CurrentFilePath = path;
         _emotionSamples.Clear();
-        _nextEntityId = snapshot.Npcs.Count > 0 ? snapshot.Npcs.Max(n => n.EntityId) + 1 : 1;
+        // E6-W3: по всем узлам графа, не только по NPC (см. LoadFrom).
+        _nextEntityId = snapshot.NodeIds.Count > 0 ? snapshot.NodeIds.Max() + 1 : 1;
         _nextActionId = snapshot.Actions.Count > 0 ? snapshot.Actions.Max(a => a.ActionId) + 1 : 1;
         _lastConfig = SessionConfig.Empty;
     }
