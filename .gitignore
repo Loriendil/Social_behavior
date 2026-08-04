@@ -26,6 +26,9 @@ AGENTS.md
 CLAUDE.md
 TASK_fixes_round1.md
 TASK_fixes_round2.md
+TASK_fixes_round3.md
+TASK_occ22_stageA.md
+.zcode/
 
 ## Локальные служебные скрипты и сценарии — не часть проекта.
 RelationshipCore/script.py
