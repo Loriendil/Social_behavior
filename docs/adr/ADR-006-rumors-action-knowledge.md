@@ -6,7 +6,7 @@
 
 ## Решение
 
-Ввести `ActionKnowledge` — `IRelationship`, реализующий `IActionCarrying`. При принятии слуха оркестратор превращает знание в `GameEvent` с `dc = certainty` и прогоняет через `Perceive`. Передача слуха консолидирована в методе `RelayAndPerceive`.
+Ввести `ActionKnowledge` — `IRelationship`, реализующий `IActionCarrying`. При принятии слуха оркестратор превращает знание в `GameEvent` (статус `Occurred` с уверенностью слуха — см. ADR-009) и прогоняет через `Perceive`. Передача слуха консолидирована в методе `RelayAndPerceive`.
 
 ## Последствия
 
