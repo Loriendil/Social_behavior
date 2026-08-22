@@ -497,7 +497,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Задача 2 (раунд правок 2): дубли по (OwnerId, ActionId) запрещены при редактировании.
+    /// Дубли по (OwnerId, ActionId) запрещены при редактировании.
     /// </summary>
     private bool PraiseWouldDuplicate(PraiseRow row, int ownerId, int actionId) =>
         Praises.Any(r => !ReferenceEquals(r, row) && r.OwnerId == ownerId && r.ActionId == actionId);
@@ -719,7 +719,7 @@ public partial class MainWindow : Window
     /// <summary>
     /// AttitudeRow/PraiseRow имеют "перекрёстные" ячейки: Attitude/Praise читают значение по
     /// ключу, собранному из OwnerId+TargetEntityId (или OwnerId+ActionId) ДРУГИХ ячеек той же
-    /// строки. Обнаружено вручную (см. TASK_fixes_round1.md, задача 1): если отредактировать
+    /// строки. Обнаружено вручную: если отредактировать
     /// TargetEntityId, а затем сразу Attitude на той же строке и уйти со вкладки, WPF DataGrid
     /// может не закрыть транзакцию редактирования строки полностью, и второе значение теряется
     /// (не долетает до модели) — воспроизводится и настоящим кликом мыши, это не баг автоматизации.
@@ -747,7 +747,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Задача 3 (раунд правок 2): единственное хранилище attitude — эта таблица (owner==target —
+    /// Единственное хранилище attitude — эта таблица (owner==target —
     /// это attitude "к себе"). Дубли по (OwnerId, TargetEntityId) запрещены при РЕДАКТИРОВАНИИ
     /// (см. AttitudeRow) — попытка увести строку на уже занятую пару откатывается.
     /// </summary>

@@ -5,7 +5,7 @@ namespace RelationshipCore.Dynamics;
 /// Ochs). Liking и dominance ∈ [-1,1]; familiarity и solidarity ∈ [0,1] — диапазоны РАЗНЫЕ,
 /// это явно указано в определении квадруплета social_relation в статье.
 /// Immutable: обновление ребра графа выполняется присваиванием нового значения в
-/// IEdge.Relationship, а не мутацией полей (важно для будущего HistoryEdge — Этап 4).
+/// IEdge.Relationship, а не мутацией полей (важно для HistoryEdge).
 /// </summary>
 public sealed class SocialRelation : IRelationship, IEquatable<SocialRelation>
 {

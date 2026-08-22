@@ -8,7 +8,7 @@ namespace RelationshipSimulator;
 /// <summary>
 /// Строка DataGrid для одной записи praise(владелец, действие) — задача 2 (praiseworthiness
 /// действий). Praise субъективен (Appraisal.GetPraise на NpcState владельца), а не часть
-/// ActionDictionary — см. CLAUDE.md, «Архитектура объединения слоёв», п.4.
+/// ActionDictionary.
 /// </summary>
 public sealed class PraiseRow : INotifyPropertyChanged
 {

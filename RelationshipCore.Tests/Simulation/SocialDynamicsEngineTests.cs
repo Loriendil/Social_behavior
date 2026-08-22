@@ -546,8 +546,7 @@ public class SocialDynamicsEngineTests
     [Fact]
     public void Perceive_NegativePraiseFromOtherAgent_AngerIncreasesDominanceTowardAgent()
     {
-        // Задача 2: praise субъективен (Appraisal.GetPraise), а не часть ActionDictionary — уже
-        // так реализовано (см. CLAUDE.md, п.4 архитектуры объединения слоёв). Anger (рис. 5,
+        // Задача 2: praise субъективен (Appraisal.GetPraise), а не часть ActionDictionary. Anger (рис. 5,
         // DominancePositive) поднимает dominance перцевера над агентом действия.
         var engine = CreateEngine(out var graph, out var actions);
         var action = new ActionId(5);

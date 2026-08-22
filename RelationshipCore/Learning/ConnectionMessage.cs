@@ -4,7 +4,7 @@ namespace RelationshipCore.Learning;
 /// Сообщение-слух: отправитель делится своим знанием о ребре (from, to, relationship) с
 /// получателем (дисс. О'Коннора, рис. 3.4, "ConnectionMessage"). Чистый носитель данных — сама
 /// логика принятия/отклонения не здесь, а в <see cref="ConnectionLearning"/>: сообщения-адаптеры
-/// знают про граф, граф про них не знает (см. CLAUDE.md, «Архитектура объединения слоёв»).
+/// знают про граф, граф про них не знает.
 /// </summary>
 public sealed class ConnectionMessage : IMessage
 {

@@ -1,7 +1,6 @@
 # RelationshipCore
 
-Библиотека на C# (.NET 10), моделирующая отношения и эмоции NPC в играх. Объединяет идеи
-двух научных работ:
+Библиотека на C# (.NET 10), моделирующая отношения и эмоции NPC в играх. Объединяет идеи двух научных работ:
 
 1. **O'Connor, "A Relationship Model for Believable Social Dynamics of Characters in Games"**
    (диссертация, Trinity College Dublin, 2015) — модель **RelationshipGraph**: направленный
@@ -16,50 +15,67 @@
 а объект `SocialRelation` с четырьмя числовыми измерениями (liking, dominance, familiarity,
 solidarity) из статьи Ochs.
 
-Подробности архитектуры, обоснование решений и roadmap — в [`CLAUDE.md`](CLAUDE.md).
+Архитектурные решения задокументированы в [`docs/adr/`](docs/adr/). Ключевые упрощения по
+сравнению с оригинальными работами — в [`docs/adr/ADR-007-simplifications.md`](docs/adr/ADR-007-simplifications.md).
 
 ## Структура кода
 
 ```
 RelationshipCore/
-├── Interfaces/        — INode, IEdge, IRelationship, IMessage (ядро контрактов)
-├── Nodes/              — Node : INode (минимальная реализация)
-├── Edges/              — Edge : IEdge (минимальная реализация)
+├── Interfaces/         — INode, IEdge, IRelationship (ядро контрактов)
+├── Nodes/              — Node : INode
+├── Edges/              — Edge : IEdge, HistoryEdge
 ├── Graphs/             — Graph (хранилище по EntityId), DeepGraph (прямые/косвенные рёбра)
-├── Dynamics/           — типы модели Ochs: EmotionVector, Personality, GameEvent,
-│                         ActionDictionary, Appraisal, SocialRelation (IRelationship),
-│                         SocialRelationPattern — не зависят от графа
-└── Dynamics/Rules/     — чистые формулы: EmotionRules, PersonalityRules, DecayRules,
-                          SocialRelationRules
+├── Dynamics/           — модель Ochs: EmotionVector, Personality, GameEvent,
+│                         ActionDictionary, Appraisal, SocialRelation, ActionKnowledge
+├── Dynamics/Rules/     — чистые формулы: EmotionRules, PersonalityRules, DecayRules,
+│                         SocialRelationRules
+├── Learning/           — слухи, KnowledgeItem, ConnectionMessage
+├── Groups/             — группы и роли (минимальный API)
+├── Persistence/        — снапшот состояния и сериализация JSON
+└── Simulation/         — SocialDynamicsEngine, связывающий граф и формулы
 
-RelationshipCore.Tests/ — юнит-тесты (xUnit), зеркалит структуру выше
+RelationshipCore.Tests/      — юнит-тесты ядра (xUnit)
+RelationshipSimulator/       — WPF-редактор сценариев и визуализация
+RelationshipSimulator.Tests/ — тесты сессии и WPF
 ```
-
-Слой `Dynamics`/`Dynamics.Rules` намеренно не знает про граф (`Graphs`/`INode`) — это чистая
-математика, которую можно тестировать и переиспользовать отдельно (в том числе в будущем
-Unity-порте). Связывающий слой (`Simulation`, читает/пишет граф на основе формул) — следующий
-этап работы, пока не реализован.
 
 ## Текущий статус
 
-- ✅ **Этап 1** — граф: интерфейсы + `Graph`/`DeepGraph`.
-- ✅ **Этап 2** — модель Ochs: типы-значения + формулы (стимул → личность → триггер →
-  затухание → обновление отношений), протестированы изолированно от графа.
-- ⏳ **Этап 3** (следующий) — `NpcState` + `SocialDynamicsEngine`, связывающие формулы Ochs с
-  `DeepGraph`.
-
-Полный roadmap и список принятых архитектурных решений — в `CLAUDE.md`.
+- ✅ Граф и косвенные рёбра (`Graph`/`DeepGraph`).
+- ✅ Модель Ochs: типы-значения, формулы и `SocialDynamicsEngine`.
+- ✅ WPF-редактор: персонажи, действия, attitudes, praise, начальные отношения,
+  сценарии событий/наблюдений/передачи информации, слухи, графики эмоций,
+  визуализация графа отношений.
+- ✅ Сериализация снапшота (версия 5) с сохранением событий сценария.
 
 ## Сборка и тесты
 
 ```powershell
-dotnet build
-dotnet test
+dotnet build RelationshipCore.slnx
+dotnet test RelationshipCore.slnx --no-build
 ```
 
-На момент последнего коммита: 64 теста, все проходят.
+На момент последнего коммита: **325 тестов**, все проходят.
+
+## Воспроизведение сценариев
+
+1. Откройте `RelationshipSimulator` (WPF) и запустите проект:
+   ```powershell
+   dotnet run --project RelationshipSimulator
+   ```
+2. Добавьте NPC на вкладке «Персонажи».
+3. Задайте действия и их объективный эффект на вкладке «Словарь действий».
+4. Настройте attitudes, praise и начальные отношения во вкладках
+   «Субъективные оценки» и «Начальные отношения».
+5. На вкладке «Сценарий» добавьте шаги: события, наблюдения или передачу информации.
+6. Нажмите «Запустить сценарий» — движок сбросится в состояние таблиц и прогонит шаги.
+   «Продолжить с текущего состояния» добавит шаги поверх уже накопленного состояния.
+7. Результаты: эмоции на вкладке «График эмоций», отношения — на вкладке «Граф отношений».
+
+Сценарии можно сохранять и загружать через «Файл → Сохранить/Загрузить симуляцию».
 
 ## Справочные материалы
 
-PDF обеих статей и архив с оригинальным кодом O'Connor лежат локально в `docs/` — в
-репозиторий не закоммичены (авторские права), см. `.gitignore`.
+PDF обеих статей лежат в `docs/`. Оригинальный код O'Connor — локально, в репозиторий не
+закоммичен (авторские права), см. `.gitignore`.
