@@ -312,7 +312,7 @@ public sealed class SocialDynamicsEngine
             ?? throw new InvalidOperationException($"Узел {learnerId} отсутствует в графе.");
 
         var p = parameters ?? new RumorParameters();
-        float existingStrength = ComputeExistingRumorStrength(learnerId, item, p.TrustFloor);
+        float? existingStrength = ComputeExistingRumorStrength(learnerId, item, p.TrustFloor);
         bool accepted = ConnectionLearning.LearnWithTrust(
             Graph, learner, item,
             RelationshipWeights.Default,
@@ -361,11 +361,16 @@ public sealed class SocialDynamicsEngine
         }
     }
 
-    private float ComputeExistingRumorStrength(int learnerId, KnowledgeItem item, float trustFloor)
+    /// <summary>
+    /// Сила ранее принятого слуха о той же паре и типе (weight × trust × certainty),
+    /// или <c>null</c>, если записи нет — «нет знания» разведено с «знанием силой X»
+    /// явным типом вместо магического -1 (R4-C5).
+    /// </summary>
+    private float? ComputeExistingRumorStrength(int learnerId, KnowledgeItem item, float trustFloor)
     {
         if (!_rumors.TryGetValue(learnerId, out var list))
         {
-            return -1f;
+            return null;
         }
 
         var prev = list.FirstOrDefault(r =>
@@ -374,7 +379,7 @@ public sealed class SocialDynamicsEngine
             r.Relationship.GetType() == item.Relationship.GetType());
         if (prev is null)
         {
-            return -1f;
+            return null;
         }
 
         float prevTrust = ComputeTrust(learnerId, prev.SourceId, trustFloor);

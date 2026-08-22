@@ -70,7 +70,9 @@ public class RumorLearningTests
         graph.AddNode(charlie);
 
         // Alice → Bob: нейтрально → доверие только полу TrustFloor.
-        // У Alice уже есть сильное собственное знание о паре Bob→Charlie.
+        // У Alice уже есть сильное собственное знание о паре Bob→Charlie с известной
+        // силой 0.9 (получено ранее из надёжного источника) — передаём её явно, иначе
+        // при ребре без записи о слухе базой была бы weight × TrustFloor (R4-C5).
         graph.AddDirectEdge(new Edge(alice, bob, SocialRelation.Neutral));
         graph.AddEdge(alice, new Edge(bob, charlie, new SocialRelation(liking: 0.9f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
 
@@ -82,7 +84,9 @@ public class RumorLearningTests
             sourceId: 2,
             time: 0f);
 
-        bool adopted = ConnectionLearning.LearnWithTrust(graph, alice, rumor, RelationshipWeights.SocialRelation, RelationshipWeights.Trust, Parameters);
+        bool adopted = ConnectionLearning.LearnWithTrust(
+            graph, alice, rumor, RelationshipWeights.SocialRelation, RelationshipWeights.Trust, Parameters,
+            existingStrength: 0.9f);
 
         Assert.False(adopted);
         var current = (SocialRelation)graph.GetNodeEdge(alice, bob, charlie)!.Relationship;
@@ -151,17 +155,20 @@ public class RumorLearningTests
             sourceId: 2,
             time: 0f);
 
-        // Друг: Alice → Bob с liking = +1 — доверие 0.6, слух преодолевает существующее знание.
+        // Друг: Alice → Bob с liking = +1 — доверие 0.6, слух преодолевает существующее знание
+        // силы 0.2 (передаём её явно — у ребра без записи о слухе нет метаданных, R4-C5).
         var friendGraph = BuildGraph(friendLiking: 1f, addExisting: true);
         bool fromFriend = ConnectionLearning.LearnWithTrust(
-            friendGraph, friendGraph.GetNode(1)!, rumor, RelationshipWeights.SocialRelation, RelationshipWeights.Trust, Parameters);
+            friendGraph, friendGraph.GetNode(1)!, rumor, RelationshipWeights.SocialRelation, RelationshipWeights.Trust, Parameters,
+            existingStrength: 0.2f);
         Assert.True(fromFriend);
 
         // Враг: Alice → Bob с liking = -1 — доверие только TrustFloor (0.1), тот же слух
         // не преодолевает то же существующее знание.
         var enemyGraph = BuildGraph(friendLiking: -1f, addExisting: true);
         bool fromEnemy = ConnectionLearning.LearnWithTrust(
-            enemyGraph, enemyGraph.GetNode(1)!, rumor, RelationshipWeights.SocialRelation, RelationshipWeights.Trust, Parameters);
+            enemyGraph, enemyGraph.GetNode(1)!, rumor, RelationshipWeights.SocialRelation, RelationshipWeights.Trust, Parameters,
+            existingStrength: 0.2f);
         Assert.False(fromEnemy);
     }
 
@@ -212,6 +219,79 @@ public class RumorLearningTests
 
         Assert.True(strongAccepted);
         Assert.False(weakAccepted);
+    }
+
+    [Fact]
+    public void LearnWithTrust_ExistingEdgeWithoutRumorRecord_CanStillBeOverridden()
+    {
+        // Ребро ActionKnowledge добавлено в граф напрямую (не через слух): existingStrength
+        // не передана и метаданных о происхождении нет. За силу существующего знания берётся
+        // weight × TrustFloor × 1.0 = 0.1, а не сырой вес-константа 1f — иначе такое знание
+        // не перебивал бы ни один слух (1 × trust × certainty строго < 1 при любом
+        // реалистичном доверии).
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var charlie = new Node(3);
+        var david = new Node(4);
+        graph.AddNode(alice);
+        graph.AddNode(bob);
+        graph.AddNode(charlie);
+        graph.AddNode(david);
+
+        // Alice доверяет Bob'у (trust = 0.57).
+        graph.AddDirectEdge(new Edge(alice, bob, new SocialRelation(0.9f, 0f, 0f, 0f)));
+
+        // Существующее знание «3 совершил действие 1 над 4» попало в граф минуя слухи.
+        graph.AddEdge(alice, new Edge(charlie, david, new ActionKnowledge(agentId: 3, actionId: 1, patientId: 4)));
+
+        var rumor = new KnowledgeItem(
+            fromId: 3,
+            toId: 4,
+            new ActionKnowledge(agentId: 3, actionId: 2, patientId: 4),
+            certainty: 1.0f,
+            sourceId: 2,
+            time: 0f);
+
+        bool accepted = ConnectionLearning.LearnWithTrust(
+            graph, alice, rumor, RelationshipWeights.Default, RelationshipWeights.Trust, Parameters);
+
+        Assert.True(accepted);
+        var edge = graph.GetNodeEdge(alice, charlie, david, typeof(ActionKnowledge));
+        Assert.Equal(2, ((ActionKnowledge)edge!.Relationship).ActionValue);
+    }
+
+    [Fact]
+    public void LearnWithTrust_NullExistingStrength_DoesNotUseRawWeightAsBaseline()
+    {
+        // existingStrength не задана → база = weight × TrustFloor × 1.0 = 0.6 × 0.2 = 0.12,
+        // а не сырой вес 0.6: слух с присланным весом 0.4 × 0.45 × 1.0 = 0.18 перебивает.
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var charlie = new Node(3);
+        var david = new Node(4);
+        graph.AddNode(alice);
+        graph.AddNode(bob);
+        graph.AddNode(charlie);
+        graph.AddNode(david);
+
+        graph.AddDirectEdge(new Edge(alice, bob, new SocialRelation(0.5f, 0f, 0f, 0f)));
+        graph.AddEdge(alice, new Edge(charlie, david, new SocialRelation(0.6f, 0f, 0f, 0f)));
+
+        var rumor = new KnowledgeItem(
+            fromId: 3,
+            toId: 4,
+            new SocialRelation(0.4f, 0f, 0f, 0f),
+            certainty: 1.0f,
+            sourceId: 2,
+            time: 0f);
+
+        bool accepted = ConnectionLearning.LearnWithTrust(
+            graph, alice, rumor, RelationshipWeights.SocialRelation, RelationshipWeights.Trust,
+            new RumorParameters { TrustFloor = 0.2f });
+
+        Assert.True(accepted);
     }
 
     [Fact]

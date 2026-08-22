@@ -62,15 +62,21 @@ public static class ConnectionLearning
     /// learner == from, иначе косвенное).
     /// </summary>
     /// <param name="existingStrength">
-    /// Сила существующего знания (weight × trust × certainty). Если не задана, вычисляется
-    /// через <paramref name="weight"/> от relationship, уже хранящегося в графе.
+    /// Сила существующего знания (weight × trust × certainty) — передаётся, если запись
+    /// о слухе есть. <c>null</c> означает «записи о слухе нет»: если ребро при этом
+    /// существует, оно попало в граф минуя слухи (прямой Learn, AddEdge из прикладного кода,
+    /// ручная правка снапшота) и метаданных о его происхождении нет — тогда за силу берётся
+    /// <c>weight(existing) × TrustFloor × 1.0</c> (слух с нейтральными метаданными), а не
+    /// сырой вес. Иначе ребро ActionKnowledge, чей вес — константа 1f, было бы неперебиваемо
+    /// никаким слухом: присланный вес 1 × trust × certainty строго меньше 1 при любом
+    /// реалистичном доверии (R4-C5).
     /// </param>
     public static bool LearnWithTrust(
         DeepGraph graph, INode learner, KnowledgeItem item,
         Func<IRelationship, float> weight,
         Func<IRelationship, float> trustOf,
         RumorParameters parameters,
-        float existingStrength = -1f)
+        float? existingStrength = null)
     {
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(learner);
@@ -88,9 +94,9 @@ public static class ConnectionLearning
         float trust = ComputeTrust(graph, learner, source, trustOf, parameters.TrustFloor);
 
         var existing = graph.GetNodeEdge(learner, from, to, item.Relationship.GetType());
-        float existingWeight = existing is not null && existingStrength < 0f
-            ? weight(existing.Relationship)
-            : existingStrength;
+        float existingWeight = existingStrength ?? (existing is not null
+            ? weight(existing.Relationship) * parameters.TrustFloor
+            : -1f);
         float receivedWeight = weight(item.Relationship) * trust * item.Certainty;
 
         if (existing is not null && existingWeight >= receivedWeight)

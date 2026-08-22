@@ -167,8 +167,10 @@ public class ConnectionLearningTests
     public void ComputeTrust_ClampedToOne()
     {
         // Custom weight возвращает 10 для отношения learner->source; без clamp trust был бы 2.5.
-        // Проверяем косвенно: existing (вес 10) сильнее received (вес 5), но без clamp
-        // receivedWeight = 5 * 2.5 = 12.5 > 10 — принялось бы. С clamp trust=1 — отклоняется.
+        // Проверяем косвенно: existing (известная сила 10) сильнее received (вес 5), но без
+        // clamp receivedWeight = 5 * 2.5 = 12.5 > 10 — принялось бы. С clamp trust=1 — отклоняется.
+        // Сила передаётся явно: у ребра без записи о слухе нет метаданных, и базой была бы
+        // weight × TrustFloor = 0 (R4-C5).
         var graph = new DeepGraph();
         var learner = new Node(1);
         var source = new Node(2);
@@ -191,7 +193,8 @@ public class ConnectionLearningTests
             time: 0f);
 
         bool accepted = ConnectionLearning.LearnWithTrust(
-            graph, learner, received, _ => 10f, RelationshipWeights.Trust, new RumorParameters { TrustFloor = 0f });
+            graph, learner, received, _ => 10f, RelationshipWeights.Trust, new RumorParameters { TrustFloor = 0f },
+            existingStrength: 10f);
 
         Assert.False(accepted);
     }
@@ -202,7 +205,8 @@ public class ConnectionLearningTests
         // Пользовательская весовая функция: отношение максимальной силы
         // (liking=1, dominance=1, familiarity=1, solidarity=1) даёт вес 4.
         // Доверие выводится из отношения learner → source через RelationshipWeights.Trust.
-        // Слабый слух не вытесняет сильное знание.
+        // Слабый слух не вытесняет сильное знание с известной силой (existingStrength
+        // передана явно — у ребра без записи о слухе нет метаданных, R4-C5).
         var graph = new DeepGraph();
         var learner = new Node(1);
         var source = new Node(2);
@@ -229,7 +233,9 @@ public class ConnectionLearningTests
                 ? MathF.Abs(sr.Liking) + MathF.Abs(sr.Dominance) + sr.Familiarity + sr.Solidarity
                 : 0f;
 
-        bool accepted = ConnectionLearning.LearnWithTrust(graph, learner, weakRumor, CustomWeight, RelationshipWeights.Trust, new RumorParameters { TrustFloor = 0.1f });
+        bool accepted = ConnectionLearning.LearnWithTrust(
+            graph, learner, weakRumor, CustomWeight, RelationshipWeights.Trust, new RumorParameters { TrustFloor = 0.1f },
+            existingStrength: 0.9f);
 
         Assert.False(accepted);
         var current = (SocialRelation)graph.GetNodeEdge(learner, from, to)!.Relationship;
