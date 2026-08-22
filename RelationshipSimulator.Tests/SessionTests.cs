@@ -60,6 +60,28 @@ public class SessionTests
     }
 
     [Fact]
+    public void RemoveNpc_ThenResetRun_DoesNotResurrectNpc()
+    {
+        // R4-D3: удалённый NPC вычищается из _lastConfig и не возвращается при RunScenario(reset: true).
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            new[] { new AttitudeConfig(2, 1, 0.5f) },
+            Array.Empty<PraiseConfig>(),
+            new[] { new InitialRelationConfig(1, 2, 0.6f, 0f, 0f, 0f) });
+
+        Assert.True(session.RemoveNpc(2));
+        var result = session.RunScenario(Array.Empty<EventRow>(), reset: true);
+
+        Assert.True(result.Success);
+        Assert.Equal(new[] { 1 }, session.RegisteredNpcIds);
+        Assert.Null(session.Graph.GetNode(2));
+        // Связанные записи конфига тоже вычищены — отношение 1→2 не воскресло.
+        Assert.Null(GetRelation(session.Engine, session.Graph, 1, 2));
+    }
+
+    [Fact]
     public void AddNpc_AfterLoadWithNonNpcNodes_DoesNotReuseExistingNode()
     {
         // E6-W3: после загрузки снапшота с не-NPC узлом (id 5), AddNpc не должен выдать id 5

@@ -60,8 +60,29 @@ public sealed class SimulationSession
         return entityId;
     }
 
-    /// <summary>Удаляет NPC из движка и графа (каскад рёбер — в Engine.RemoveNpc). UI-коллекции чистит окно.</summary>
-    public bool RemoveNpc(int entityId) => Engine.RemoveNpc(entityId);
+    /// <summary>
+    /// Удаляет NPC из движка и графа (каскад рёбер — в Engine.RemoveNpc) и вычищает его из
+    /// последнего конфига (включая связанные attitudes, praises и начальные отношения), чтобы
+    /// RunScenario(reset: true) не воскрешал удалённого персонажа. UI-коллекции чистит окно.
+    /// </summary>
+    public bool RemoveNpc(int entityId)
+    {
+        bool removed = Engine.RemoveNpc(entityId);
+        if (removed)
+        {
+            _lastConfig = _lastConfig with
+            {
+                Npcs = _lastConfig.Npcs.Where(n => n.EntityId != entityId).ToList(),
+                Attitudes = _lastConfig.Attitudes.Where(a => a.OwnerId != entityId).ToList(),
+                Praises = _lastConfig.Praises.Where(p => p.OwnerId != entityId).ToList(),
+                InitialRelations = _lastConfig.InitialRelations
+                    .Where(r => r.FromId != entityId && r.ToId != entityId)
+                    .ToList(),
+            };
+        }
+
+        return removed;
+    }
 
     /// <summary>Добавляет действие со следующим свободным ActionId (effect=0); возвращает id.</summary>
     public int AddAction()
@@ -71,7 +92,21 @@ public sealed class SimulationSession
         return actionId;
     }
 
-    public bool RemoveAction(int actionId) => Actions.Remove(new ActionId(actionId));
+    /// <summary>Удаляет действие из словаря и из последнего конфига (включая praises на него).</summary>
+    public bool RemoveAction(int actionId)
+    {
+        bool removed = Actions.Remove(new ActionId(actionId));
+        if (removed)
+        {
+            _lastConfig = _lastConfig with
+            {
+                Actions = _lastConfig.Actions.Where(a => a.ActionId != actionId).ToList(),
+                Praises = _lastConfig.Praises.Where(p => p.ActionId != actionId).ToList(),
+            };
+        }
+
+        return removed;
+    }
 
     /// <summary>
     /// Пересоздаёт граф/движок/словарь, заполняя их конфигурацией таблиц, и запоминает её как
