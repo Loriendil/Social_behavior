@@ -26,6 +26,7 @@ public sealed class SimulationSession
 
     private readonly List<EmotionSample> _emotionSamples = new();
     private readonly List<EventRow> _lastEvents = new();
+    // При удалении NPC не откатывается — удалённый id не перевыдаём (см. E6-W3).
     private int _nextEntityId = 1;
     private int _nextActionId = 1;
 
@@ -60,16 +61,7 @@ public sealed class SimulationSession
     }
 
     /// <summary>Удаляет NPC из движка и графа (каскад рёбер — в Engine.RemoveNpc). UI-коллекции чистит окно.</summary>
-    public bool RemoveNpc(int entityId)
-    {
-        bool removed = Engine.RemoveNpc(entityId);
-        if (removed)
-        {
-            // _nextEntityId не откатываем — удалённый id не перевыдаём (см. E6-W3 для отдельной задачи).
-        }
-
-        return removed;
-    }
+    public bool RemoveNpc(int entityId) => Engine.RemoveNpc(entityId);
 
     /// <summary>Добавляет действие со следующим свободным ActionId (effect=0); возвращает id.</summary>
     public int AddAction()
