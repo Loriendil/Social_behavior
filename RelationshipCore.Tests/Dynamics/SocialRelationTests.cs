@@ -67,7 +67,7 @@ public class SocialRelationTests
         Assert.True(a.Equals(same));
         Assert.False(a.Equals(diff));
         Assert.True(a.Equals((object)same));
-        Assert.False(a.Equals((object)null));
+        Assert.False(a.Equals((object?)null));
     }
 
     [Fact]

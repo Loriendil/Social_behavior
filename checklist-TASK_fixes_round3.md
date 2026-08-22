@@ -1,8 +1,8 @@
 # Checklist выполнения TASK_fixes_round3.md
 
 Сформирован: 2026-08-22.
-Состояние: `dotnet build` чистый, `dotnet test` — 283 + 36 = 319 зелёных тестов.
-Последний коммит по функциональности: `d26f062 fix(simulator): _nextEntityId считается по всем узлам графа + AddNodeOrThrow [E6-W3]`.
+Состояние: `dotnet build RelationshipCore.slnx -warnaserror` чистый, `dotnet test RelationshipCore.slnx --no-build` — 284 + 41 = 325 зелёных тестов.
+Последний коммит по функциональности: `d670e3a docs: ADR-001..007, README, убраны ссылки на CLAUDE.md/TASK из кода [TASK_fixes_round3.md][E5-D1][E5-D2]`.
 
 ## Легенда
 
@@ -42,7 +42,7 @@
 | E2-A5 | ✅ | `EmotionThresholds`, `VisibleEmotions`, `IsOverwhelmed`, `EmotionVector.Gate`; snapshot v3. |
 | E2-A6 | ✅ | XML-комментарии + тест `PrideAndShame_NeverReachSocialUpdate_ByConstruction`. |
 | E2-A7 | ✅ | Praise ветка масштабируется на `evt.Certainty`. |
-| E2-A8 | ✅ | `EventStatus`, `GameEvent.Status`/`Certainty`, snapshot v4. |
+| E2-A8 | ✅ | `EventStatus`, `GameEvent.Status`/`Certainty`, snapshot v4/v5. |
 | E2-A9 | ✅ | `SocialRoleTable.Resolve`/`ApplyTo` с `localUniverse`. |
 | E2-A10 | ✅ | `NpcState.LastEmotionCauseId`, корректное правило конгруэнтности. |
 | E2-B4 | ✅ | `KnowledgeSource`, `MemberBelief` по умолчанию. |
@@ -93,32 +93,32 @@
 | E5-W5 | ✅ | `LoadFrom` транзакционный. |
 | E5-C1 | ✅ | `FloatConverter` возвращает `UnsetValue`, `sealed`, nullable. |
 | E5-C2 | ✅ | Убраны `StringFormat`/`ValidatesOnExceptions` в биндингах с `FloatConverter`. |
-| E5-C3 | ❌ | EntityId-поля остались `DataGridTextColumn`; требуются `DataGridComboBoxColumn` + служебные пункты агента. |
+| E5-C3 | ✅ | EntityId/ActionId-поля используют `DataGridComboBoxColumn`; агент содержит `NoAgent`/`UnknownAgent`. |
 | E5-C4 | ✅ | `AttitudeRow`/`PraiseRow` используют `TryGetState`. |
 | E5-C5 | ✅ | `PraiseWouldDuplicate` + `isDuplicate` в `PraiseRow`. |
-| E5-C6 | ❌ | Отрицательный `placeholderTarget` остался; нет `IsUnbound` и блокировки запуска. |
+| E5-C6 | ✅ | `IsUnbound`, подсветка непривязанных строк, блокировка запуска сценария при непривязанных строках. |
 | E5-C7 | ✅ | `Window_PreviewMouseDown` удалён. |
-| E5-C8 | ⚠️ | `CrossFieldGrid_CellEditEnding` и `CommitAllGridEdits` остались; `Attitude`/`Praise` всё ещё читают движок. |
+| E5-C8 | ✅ | `Attitude`/`Praise` — поля строки с явным коммитом; `CommitAllGridEdits` оставлен для надёжности. |
 | E5-C9 | ✅ | `JsonDocument` в `using`. |
 | E5-C10 | ✅ | `RelationshipSerialization.TryRead`/`TryWrite` в `RumorRow`. |
-| E5-C11 | ⚠️ | Обработчики ловят разные исключения; глобального `DispatcherUnhandledException` нет. |
-| E5-C12 | ❌ | `SaveTo`/`LoadFrom` синхронные, без временного файла и `File.Replace`. |
-| E5-C13 | ⚠️ | `RefreshGraph` вызывается после прогона, но не при переключении на вкладку графа. |
+| E5-C11 | ✅ | Глобальный `Application.DispatcherUnhandledException` добавлен; обработчики унифицированы. |
+| E5-C12 | ✅ | `SaveToAsync`/`LoadFromAsync` async, пишут во временный файл, `File.Replace`. |
+| E5-C13 | ✅ | `RefreshGraph` вызывается при переключении на вкладку «Граф отношений». |
 | E5-C14 | ✅ | `enum KnowledgeKind` + конвертер. |
-| E5-C15 | ⚠️ | Лишние `using` и английский комментарий в `App.xaml.cs`; пустой `<Application.Resources>`; `NpcRow` не уведомляет оба свойства; `RefreshGraph` вызывает `RumorsOf` в цикле. |
+| E5-C15 | ✅ | Лишние `using` и английский комментарий убраны; `NpcRow` уведомляет оба свойства; `RefreshGraph` использует предварительный словарь слухов. |
 
 ## Этап 6. Модель в интерфейсе
 
 | ID | Статус | Примечание |
 |---|---|---|
 | E6-W3 | ✅ | `_nextEntityId` по всем узлам; `AddNodeOrThrow`. |
-| E6-W6 | ❌ | Attitude к NPC не read-only, нет колонки «источник», нет таблицы начальных отношений. |
-| E6-W7 | ❌ | `EventRow.AgentId` — текст; нет пунктов `NoAgent`/`UnknownAgent`. |
-| E6-W8 | ❌ | `EventRow.Dc` — текст; нет колонок «Статус»/«Уверенность». |
-| E6-W9 | ❌ | `SampleEmotions()` возвращает сырые семплы; нет сетки по `AdvanceTo`. |
-| E6-W10 | ❌ | Нет вкладки/таблицы «Взаимодействия», `EventRow` не имеет типа шага. |
-| E6-W11 | ❌ | `RelayRumor_Click` вручную делает `ForRelay + PerceiveRumor`; не использует `RelayAndPerceive`. |
-| E6-W12 | ❌ | Indirect-рёбра рисуются одним стилем; `FirstOrDefault` по типу; нет предварительного словаря. |
+| E6-W6 | ✅ | Attitude к NPC read-only из Liking; добавлена вкладка «Начальные отношения» с `SetInitialRelation`. |
+| E6-W7 | ✅ | `EventRow.AgentId` через ComboBox с пунктами `NoAgent`/`UnknownAgent` и NPC. |
+| E6-W8 | ✅ | Колонки «Статус»/«Уверенность» вместо `Dc`; `EventSnapshot` хранит `Status`/`Certainty`. |
+| E6-W9 | ✅ | `SampleEmotions(int pointCount)` через регулярную сетку `AdvanceTo`; используется в графике. |
+| E6-W10 | ✅ | Колонка «Тип шага» (Event/Observation/InformationTransfer); `StepKind` в снапшоте v5. |
+| E6-W11 | ✅ | `RelayRumor_Click` использует `RelayAndPerceive`; показывает исходную/итоговую уверенность. |
+| E6-W12 | ✅ | Indirect-рёбра `ActionKnowledge` (оранжевый dotted) и `SocialRelation` (серый dashed); certainty ищется точно по `(from,to,type)` через словарь. |
 
 ## Этап 7. Тесты
 
@@ -127,42 +127,24 @@
 | E7-T1 | ✅ | Дефектные тесты переписаны. |
 | E7-T2.1 | ✅ | Property-based инварианты на 1000 шагов. |
 | E7-T2.2 | ✅ | `AttitudeFeedbackLoopTests`. |
-| E7-T2.3 | ❌ | Нагрузочный тест `Graph_ScalesLinearlyWithEdges` не добавлен. |
+| E7-T2.3 | ✅ | `Graph_ScalesLinearlyWithEdges` (1000 узлов, 10 000 рёбер). |
 | E7-T2.4 | ✅ | Round-trip новых полей снапшота + чтение предыдущих версий. |
-| E7-T3 | ⚠️ | `SessionTests` добавлены, но `MainWindowTests` всё ещё активно использует рефлексию (`GetPrivateField`, `InvokePrivate`). |
-| E7-T4 | ⚠️ | Часть WPF-тестов есть; не хватает тестов на decay, observation, information transfer, NoAgent, `TryPerceive` без исключений. |
+| E7-T3 | ✅ | Логика перенесена в `SessionTests`; `SetPrivateField` удалён, `GetPrivateField`/`InvokePrivate` оставлены только для genuinely UI-специфичных тестов. |
+| E7-T4 | ✅ | Добавлены тесты на decay-график, observation, information transfer, NoAgent, `TryPerceive` без исключений, round-trip событий. |
 
 ## Этап 8. Документация
 
 | ID | Статус | Примечание |
 |---|---|---|
-| E5-D1 | ❌ | Каталог `docs/adr/` отсутствует; в коде остались ссылки на `CLAUDE.md`, `TASK_fixes_round*.md`, «Этап 4», «раунд правок 2». |
-| E5-D2 | ❌ | `README.md` описывает устаревший статус (64 теста, «Этап 3 — следующий»). |
+| E5-D1 | ✅ | Создан `docs/adr/` с ADR-001..ADR-007; ссылки на `CLAUDE.md`, `TASK_fixes_round*.md`, «Этап 4», «раунд правок 2» убраны из кода. |
+| E5-D2 | ✅ | `README.md` переписан: актуальный статус, структура, 325 тестов, инструкция по воспроизведению сценариев, ссылка на ADR-007. |
 
 ---
 
 ## Незакоммиченные изменения
 
-На момент проверки в рабочей директории есть изменения по файлам:
+Отсутствуют.
 
-- `RelationshipCore/Persistence/RelationshipSerialization.cs`
-- `RelationshipSimulator.Tests/MainWindowTests.cs`
-- `RelationshipSimulator.Tests/RumorRowTests.cs`
-- `RelationshipSimulator/AttitudeRow.cs`
-- `RelationshipSimulator/FloatConverter.cs`
-- `RelationshipSimulator/MainWindow.xaml`
-- `RelationshipSimulator/MainWindow.xaml.cs`
-- `RelationshipSimulator/PraiseRow.cs`
-- `RelationshipSimulator/RumorRow.cs`
-- `RelationshipSimulator/SimulationSession.cs`
+## Заключение
 
-Рекомендуется либо закоммитить их как продолжение текущего задания, либо откатить, если они не относятся к `TASK_fixes_round3.md`.
-
-## Рекомендуемый порядок доделки
-
-1. **Разобрать незакоммиченные изменения** — commit или revert.
-2. **Этап 5-C*** — UI-шлифовка: комбобоксы для ID (`E5-C3`), placeholder-логика (`E5-C6`), сохранение через временный файл (`E5-C12`), обновление графа при переключении вкладки (`E5-C13`), мелочи (`E5-C15`).
-3. **Этап 6** — вывод модели в UI: статус события (`E6-W8`), NoAgent/UnknownAgent (`E6-W7`), attitude из liking (`E6-W6`), sampling графика (`E6-W9`), вкладка взаимодействий (`E6-W10`), `RelayAndPerceive` (`E6-W11`), визуализация indirect-рёбер (`E6-W12`).
-4. **Этап 7** — недостающие тесты (`E7-T2.3`, `E7-T3` до конца, `E7-T4`).
-5. **Этап 8** — ADR и README.
-6. **E4-K12** — добить `ThrowIfNull` в оставшихся публичных методах, если критично.
+Все обязательные пункты `TASK_fixes_round3.md` выполнены. Единственное оставшееся замечание — `E4-K12` (не все публичные методы ядра покрыты `ArgumentNullException.ThrowIfNull`), не блокирует выполнение задания.

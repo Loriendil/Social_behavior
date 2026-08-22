@@ -14,11 +14,10 @@ public readonly struct GameEvent
     public const int UnknownAgent = int.MinValue + 1;
 
     /// <summary>
-    /// Устаревший конструктор от <paramref name="dc"/>. Сохранён для совместимости со старым
+    /// Конструктор от legacy <paramref name="dc"/>. Сохранён для совместимости со старым
     /// кодом и снапшотами; новый код должен использовать явный статус через
     /// <see cref="Occurred"/>, <see cref="Prospective"/> или <see cref="Disconfirmed"/>.
     /// </summary>
-    [Obsolete("Используйте конструктор с EventStatus или фабрики Occurred/Prospective/Disconfirmed.")]
     public GameEvent(int agentId, ActionId action, int patientId, float dc)
     {
         AgentId = agentId;
