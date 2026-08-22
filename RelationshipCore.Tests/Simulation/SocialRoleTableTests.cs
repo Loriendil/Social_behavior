@@ -67,17 +67,68 @@ public class SocialRoleTableTests
     }
 
     [Fact]
-    public void Resolve_SingleCounterpartUniverse_MatchesLegacyOverload()
+    public void Resolve_SingleCounterpartUniverse_RaisesSolidarityToTopOfScale()
     {
-        // Окружение из одного собеседника с той же ролью — нормировка тождественна.
+        // Окружение из одного контрагента с ненулевой solidarity: он и есть максимум
+        // окружения, поэтому нормировка поднимает его к верху шкалы (1.0), даже если
+        // базовое значение меньше. Нормировка ВСЕГДА меняет масштаб — перегрузка с
+        // localUniverse не эквивалентна перегрузке без него.
         var table = new SocialRoleTable();
         table.Set("cop", "gangster", new SocialRelation(0.5f, 0f, 0f, 0.4f));
 
         var relation = table.Resolve(new[] { "cop" }, new[] { "gangster" }, new[] { new[] { "gangster" } });
-        var legacy = table.Resolve(new[] { "cop" }, new[] { "gangster" });
 
-        Assert.Equal(legacy.Liking, relation.Liking, precision: 5);
-        Assert.Equal(legacy.Solidarity, relation.Solidarity, precision: 5);
+        Assert.Equal(1f, relation.Solidarity, precision: 5);
+        Assert.Equal(0.5f, relation.Liking, precision: 5);
+    }
+
+    [Fact]
+    public void Resolve_ClosestCounterpartGetsTopOfScale()
+    {
+        // Три роли в окружении; самая солидарная пара занимает верх шкалы.
+        var table = new SocialRoleTable();
+        table.Set("french", "french", new SocialRelation(0f, 0f, 0f, 0.5f));
+        table.Set("french", "close_friend", new SocialRelation(0f, 0f, 0f, 0.8f));
+        table.Set("french", "foreigner", new SocialRelation(0f, 0f, 0f, 0.1f));
+
+        var universe = new[] { new[] { "french" }, new[] { "close_friend" }, new[] { "foreigner" } };
+        var relation = table.Resolve(new[] { "french" }, new[] { "close_friend" }, universe);
+
+        Assert.Equal(1f, relation.Solidarity, precision: 5);
+    }
+
+    [Fact]
+    public void Resolve_DistantCounterpart_ScaledDownRelativeToClosest()
+    {
+        // Дальний контрагент того же окружения масштабируется относительно ближайшего:
+        // 0.1 / 0.8 = 0.125.
+        var table = new SocialRoleTable();
+        table.Set("french", "french", new SocialRelation(0f, 0f, 0f, 0.5f));
+        table.Set("french", "close_friend", new SocialRelation(0f, 0f, 0f, 0.8f));
+        table.Set("french", "foreigner", new SocialRelation(0f, 0f, 0f, 0.1f));
+
+        var universe = new[] { new[] { "french" }, new[] { "close_friend" }, new[] { "foreigner" } };
+        var relation = table.Resolve(new[] { "french" }, new[] { "foreigner" }, universe);
+
+        Assert.Equal(0.125f, relation.Solidarity, precision: 5);
+    }
+
+    [Fact]
+    public void Resolve_TwoCompatriotsAbroad_AreMoreSolidaryThanAtHome()
+    {
+        // Иллюстрация из статьи (III-D-2): одна и та же пара «француз-француз» среди
+        // иностранцев солидарнее, чем та же пара на родине, где есть более близкие
+        // соотечественники.
+        var table = new SocialRoleTable();
+        table.Set("french", "french", new SocialRelation(0f, 0f, 0f, 0.5f));
+        table.Set("french", "close_friend", new SocialRelation(0f, 0f, 0f, 0.8f));
+        table.Set("french", "foreigner", new SocialRelation(0f, 0f, 0f, 0.1f));
+
+        var abroad = table.Resolve(new[] { "french" }, new[] { "french" }, new[] { new[] { "foreigner" }, new[] { "foreigner" } });
+        var atHome = table.Resolve(new[] { "french" }, new[] { "french" }, new[] { new[] { "french" }, new[] { "close_friend" } });
+
+        Assert.NotEqual(atHome.Solidarity, abroad.Solidarity, precision: 5);
+        Assert.True(abroad.Solidarity > atHome.Solidarity);
     }
 
     [Fact]

@@ -72,8 +72,12 @@ public sealed class SocialRoleTable
 
     /// <summary>
     /// Разрешает стартовое отношение с нормировкой solidarity по локальному социальному
-    /// окружению (статья, III-D-2): значение делится на максимальную солидарность роли
-    /// fromRoles с ролями любого персонажа из localUniverse.
+    /// окружению (статья, III-D-2: «all members of the social local universe must be assigned
+    /// a place across the entire scale of social distance»): значение делится на максимальную
+    /// солидарность роли fromRoles с ролями любого персонажа из localUniverse, поэтому самый
+    /// солидарный контрагент окружения всегда занимает верх шкалы (solidarity = 1.0).
+    /// Нормировка ВСЕГДА меняет масштаб: перегрузка с localUniverse не эквивалентна перегрузке
+    /// без него даже для окружения из одного контрагента.
     /// </summary>
     public SocialRelation Resolve(
         IEnumerable<string> fromRoles,
@@ -91,9 +95,8 @@ public sealed class SocialRoleTable
             }
         }
 
-        // Если максимум совпадает с базовым значением (окружение из одного собеседника
-        // с той же ролью) или равен нулю — нормировка тождественна/невозможна.
-        if (maxSolidarity <= 0f || MathF.Abs(maxSolidarity - baseRelation.Solidarity) < 1e-6f)
+        // Делить не на что: ни один контрагент окружения не имеет положительной solidarity.
+        if (maxSolidarity <= 0f)
         {
             return baseRelation;
         }
