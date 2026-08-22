@@ -229,19 +229,93 @@ public class SessionTests
     }
 
     [Fact]
-    public void RunScenario_Observation_UpdatesRelation()
+    public void Scenario_ObservationStep_RaisesSolidarity()
     {
-        // E7-T4: шаг Observation обновляет отношение наблюдателя к экспрессеру.
-        var session = CreateSessionWithTwoNpcs();
-        session.Engine.SetInitialRelation(1, 2, new SocialRelation(0.5f, 0f, 0.5f, 0f));
+        // R4-B1: шаг «Наблюдение» при конгруэнтных эмоциях (у обоих Joy) ПОВЫШАЕТ solidarity —
+        // это единственный положительный источник solidarity (FromEmotionalCoincidence).
+        // Эмоции наведены событиями без идентифицированного агента, чтобы LastEmotionCauseId
+        // наблюдателя не указывал на выразителя (иначе рост подавляется по рис. 6).
+        var session = CreateSessionWithCongruentEmotions();
+        session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 1, AgentId = GameEvent.NoAgent, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f },
+            new EventRow { PerceiverId = 2, AgentId = GameEvent.NoAgent, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 0f },
+        }, reset: true);
+        float before = GetRelation(session.Engine, session.Graph, 1, 2)?.Solidarity ?? 0f;
 
         session.RunScenario(new[]
         {
-            new EventRow { Kind = StepKind.Observation, PerceiverId = 1, PatientId = 2, Time = 0f },
-        }, reset: true);
+            new EventRow { Kind = StepKind.Observation, PerceiverId = 1, PatientId = 2, Time = 1f },
+        }, reset: false);
+        float after = GetRelation(session.Engine, session.Graph, 1, 2)?.Solidarity ?? 0f;
 
-        var relation = GetRelation(session.Engine, session.Graph, 1, 2);
-        Assert.NotNull(relation);
+        Assert.True(after > before, $"Solidarity должна вырасти: before={before}, after={after}.");
+    }
+
+    [Fact]
+    public void Scenario_ObservationStep_IncongruentEmotions_LowersSolidarity()
+    {
+        // R4-B1: несовпадение эмоций (Joy у наблюдателя, Distress у выразителя) снижает solidarity.
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            new[] { new ActionConfig(1, 0.9f), new ActionConfig(2, -0.9f) },
+            new[] { new AttitudeConfig(1, 1, 0.9f), new AttitudeConfig(2, 2, 0.9f) },
+            Array.Empty<PraiseConfig>(),
+            // Стартовая solidarity > 0, иначе снижению неоткуда проявиться (кламп в 0).
+            new[] { new InitialRelationConfig(1, 2, 0f, 0f, 0f, 0.5f) });
+        session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 1, AgentId = GameEvent.NoAgent, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f },
+            new EventRow { PerceiverId = 2, AgentId = GameEvent.NoAgent, ActionId = 2, PatientId = 2, Status = EventStatus.Occurred, Time = 0f },
+        }, reset: true);
+        float before = GetRelation(session.Engine, session.Graph, 1, 2)?.Solidarity ?? 0f;
+
+        session.RunScenario(new[]
+        {
+            new EventRow { Kind = StepKind.Observation, PerceiverId = 1, PatientId = 2, Time = 1f },
+        }, reset: false);
+        float after = GetRelation(session.Engine, session.Graph, 1, 2)?.Solidarity ?? 0f;
+
+        Assert.True(after < before, $"Solidarity должна снизиться: before={before}, after={after}.");
+    }
+
+    [Fact]
+    public void Scenario_ObservationStep_OwnEmotionCausedByExpresser_NoSolidarityGain()
+    {
+        // R4-B1: сквозная проверка условия «not caused by j» (рис. 6) на уровне Session:
+        // эмоция наблюдателя вызвана самим выразителем (agent = 2) — конгруэнтность не
+        // начисляется, solidarity не растёт, несмотря на совпадающие Joy.
+        var session = CreateSessionWithCongruentEmotions();
+        session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f },
+            new EventRow { PerceiverId = 2, AgentId = GameEvent.NoAgent, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 0f },
+        }, reset: true);
+        float before = GetRelation(session.Engine, session.Graph, 1, 2)?.Solidarity ?? 0f;
+
+        session.RunScenario(new[]
+        {
+            new EventRow { Kind = StepKind.Observation, PerceiverId = 1, PatientId = 2, Time = 1f },
+        }, reset: false);
+        float after = GetRelation(session.Engine, session.Graph, 1, 2)?.Solidarity ?? 0f;
+
+        // Sanity: выразитель действительно в Joy — без этого тест прошёл бы вырожденно.
+        Assert.True(session.Engine.GetState(2).Emotions[EmotionKind.Joy] > 0.1f);
+        Assert.Equal(before, after, precision: 5);
+    }
+
+    /// <summary>Два NPC с установкой +0.9 к себе и действием +0.9: событие «пациент = сам» даёт Joy = avg(0.9, 0.9) = 0.9.</summary>
+    private static SimulationSession CreateSessionWithCongruentEmotions()
+    {
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            new[] { new ActionConfig(1, 0.9f) },
+            new[] { new AttitudeConfig(1, 1, 0.9f), new AttitudeConfig(2, 2, 0.9f) },
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
+        return session;
     }
 
     [Fact]
