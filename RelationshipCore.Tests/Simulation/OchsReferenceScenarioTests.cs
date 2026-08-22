@@ -155,11 +155,19 @@ public class OchsReferenceScenarioTests
     {
         // E2-A3: после эмоционального сближения полицейский делится конфиденциальной
         // информацией — familiarity растёт, и грабитель достигает порога признательности.
+        // Сравнение не с магической константой, а с контрольной точкой — уровнем раскрытия
+        // сразу после ареста (низшая точка сценария): порог 0.5 достигался бы уже при
+        // нетронутом отношении (baseline 0.2 + 0.3·(liking+1) = 0.5 при liking = 0).
         var s = CreateBurglarScenario();
         s.Engine.RegisterNpc(Kidnapper);
         s.Graph.AddNode(new Node(Kidnapper));
 
         s.Engine.Perceive(Burglar, new GameEvent(Policeman, Arrest, Burglar, dc: 0.8f), time: 0f);
+
+        // Контрольная точка: арест понизил liking, раскрытие на минимуме.
+        float beforeCoffee = s.Engine.MaxDisclosureLevel(Burglar, Policeman);
+        var relationBefore = BurglarRelationOf(s);
+
         s.Engine.Perceive(Burglar, new GameEvent(Policeman, OfferCoffee, Burglar, dc: 0.6f), time: 1f);
         s.Engine.Perceive(Burglar, new GameEvent(Kidnapper, RecallKidnapping, Burglar, dc: 1f), time: 2f);
 
@@ -170,8 +178,15 @@ public class OchsReferenceScenarioTests
         s.Engine.TransferInformation(Policeman, Burglar, confidentiality: 0.8f, time: 3f);
         s.Engine.TransferInformation(Policeman, Burglar, confidentiality: 1.0f, time: 4f);
 
-        float disclosure = s.Engine.MaxDisclosureLevel(Burglar, Policeman);
-        Assert.True(disclosure > 0.5f, $"MaxDisclosureLevel = {disclosure:F2}, expected > 0.5");
+        float after = s.Engine.MaxDisclosureLevel(Burglar, Policeman);
+        var relationAfter = BurglarRelationOf(s);
+
+        // Уровень раскрытия вырос относительно низшей точки — и выросли обе его составляющие.
+        Assert.True(after > beforeCoffee, $"MaxDisclosureLevel: {after:F2} не превышает контрольную точку {beforeCoffee:F2}");
+        Assert.True(relationAfter.Liking > relationBefore.Liking,
+            $"Liking: {relationAfter.Liking:F2} не превышает {relationBefore.Liking:F2} после ареста");
+        Assert.True(relationAfter.Familiarity > relationBefore.Familiarity,
+            $"Familiarity: {relationAfter.Familiarity:F2} не превышает {relationBefore.Familiarity:F2} после ареста");
     }
 
     // ===================== Сценарий 2: собеседование (стр. 292-295, рис. 11) =====================
