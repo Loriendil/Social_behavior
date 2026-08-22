@@ -229,6 +229,72 @@ public class SessionTests
     }
 
     [Fact]
+    public void SampleEmotions_ShowsExponentialDecayBetweenEvents()
+    {
+        // R4-B2: между событиями эмоция затухает по экспоненте e(t) = e0 · exp(-0.1·dt),
+        // а не линейно. Событие в t=0 (distress = avg(0.8, 1) = 0.9 у NPC 1), пустой для NPC 1
+        // шаг в t=10 задаёт maxTime сетки; 11 точек → времена 0..10 с шагом 1.
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            new[] { new ActionConfig(1, -1f) },
+            new[] { new AttitudeConfig(1, 1, 0.8f) },
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
+        session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 1, AgentId = GameEvent.NoAgent, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f },
+            new EventRow { PerceiverId = 2, AgentId = GameEvent.NoAgent, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 10f },
+        }, reset: true);
+
+        var grid = session.SampleEmotions(11);
+        float At(float time) => grid.Single(s => s.NpcId == 1 && s.Time == time).Emotions[EmotionKind.Distress];
+        float e0 = At(0f);
+        float e5 = At(5f);
+        float e10 = At(10f);
+
+        // Отличие от прямой: exp(-x) выпукла, поэтому средняя точка кривой лежит НИЖЕ хорды
+        // (кривая падает быстрее в начале). Линейная интерполяция дала бы e5 == (e0 + e10) / 2.
+        Assert.True(e5 < (e0 + e10) / 2f, $"e5={e5} должна быть ниже линейной середины {(e0 + e10) / 2f}.");
+        // Соответствие формуле затухания (статья, IV-A: decayRate = 0.1).
+        Assert.Equal(e0 * MathF.Exp(-0.1f * 5f), e5, precision: 4);
+        Assert.Equal(e0 * MathF.Exp(-0.1f * 10f), e10, precision: 4);
+    }
+
+    [Fact]
+    public void SampleEmotions_IncludesNpcsThatPerceivedNothing()
+    {
+        // R4-B2: персонаж, не воспринимавший событий, присутствует в семплах со всеми нулями.
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            new[] { new ActionConfig(1, -1f) },
+            new[] { new AttitudeConfig(1, 1, 0.8f) },
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
+        session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 1, AgentId = GameEvent.NoAgent, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f },
+            new EventRow { PerceiverId = 1, AgentId = GameEvent.NoAgent, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 2f },
+        }, reset: true);
+
+        var grid = session.SampleEmotions(5);
+
+        // Sanity: у NPC 1 эмоции ненулевые — иначе тест прошёл бы вырожденно.
+        Assert.Contains(grid, s => s.NpcId == 1 && s.Emotions[EmotionKind.Distress] > 0f);
+
+        var npc2Samples = grid.Where(s => s.NpcId == 2).ToList();
+        Assert.Equal(5, npc2Samples.Count);
+        foreach (var sample in npc2Samples)
+        {
+            foreach (var kind in EmotionVector.AllKinds)
+            {
+                Assert.Equal(0f, sample.Emotions[kind]);
+            }
+        }
+    }
+
+    [Fact]
     public void Scenario_ObservationStep_RaisesSolidarity()
     {
         // R4-B1: шаг «Наблюдение» при конгруэнтных эмоциях (у обоих Joy) ПОВЫШАЕТ solidarity —
