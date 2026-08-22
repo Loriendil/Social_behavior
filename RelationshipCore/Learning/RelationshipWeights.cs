@@ -50,8 +50,9 @@ public static class RelationshipWeights
 
     /// <summary>
     /// Доверие к источнику по отношению learner → source (дисс., 4.4.2, 6.2.1: «believe a
-    /// friend, ignore an enemy»). Знакочувствительно: liking = -1 → 0, liking = +1 → 1.
-    /// Familiarity и solidarity приподнимают доверие, dominance не участвует.
+    /// friend, ignore an enemy»). Знакочувствительно: liking = -1 → 0; liking = +1 при нулевых
+    /// familiarity/solidarity → 0.6; полное доверие 1.0 достижимо только при максимуме всех
+    /// трёх измерений. Familiarity и solidarity приподнимают доверие, dominance не участвует.
     /// </summary>
     public static float Trust(IRelationship relationship) =>
         relationship is SocialRelation sr

@@ -280,6 +280,16 @@ public class RumorLearningTests
     }
 
     [Fact]
+    public void Trust_LikingOnly_MatchesDocumentedValue()
+    {
+        // Зафиксированное в XML-документации значение: один только liking = +1 при нулевых
+        // familiarity/solidarity даёт 0.6, а не 1.0 — полное доверие требует максимума
+        // всех трёх измерений (см. Trust_MaximumSocialRelation_ReturnsOne).
+        Assert.Equal(0.6f, RelationshipWeights.Trust(new SocialRelation(1f, 0f, 0f, 0f)), precision: 5);
+        Assert.Equal(0f, RelationshipWeights.Trust(new SocialRelation(-1f, 0f, 0f, 0f)), precision: 5);
+    }
+
+    [Fact]
     public void Trust_NonSocialRelation_ReturnsZero()
     {
         Assert.Equal(0f, RelationshipWeights.Trust(new ActionKnowledge(1, 2, 3)));
