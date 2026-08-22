@@ -175,6 +175,39 @@ public class EmotionRulesTests
         Assert.Equal(0f, stimulus[EmotionKind.Disappointment], precision: 5);
     }
 
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(1.5f)]
+    public void GameEvent_Occurred_ZeroCertainty_Throws(float certainty)
+    {
+        // Свершившееся событие с нулевой (или выходящей за (0,1]) уверенностью — ошибка
+        // вызывающего: иначе Dc вернёт 1, а praise-ветка EmotionRules молча отвалится.
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new GameEvent(AgentId, Action, PatientId, EventStatus.Occurred, certainty));
+    }
+
+    [Fact]
+    public void GameEvent_Disconfirmed_IgnoresPassedCertainty()
+    {
+        // Несбывшееся ожидание не имеет уверенности: переданное значение игнорируется.
+        var evt = new GameEvent(AgentId, Action, PatientId, EventStatus.Disconfirmed, certainty: 0.7f);
+
+        Assert.Equal(EventStatus.Disconfirmed, evt.Status);
+        Assert.Equal(0f, evt.Certainty, precision: 5);
+        Assert.Equal(0f, evt.Dc, precision: 5);
+    }
+
+    [Theory]
+    [InlineData(1.5f, 1f)]
+    [InlineData(-0.5f, 0f)]
+    [InlineData(0.5f, 0.5f)]
+    public void GameEvent_Prospective_ClampsCertainty(float certainty, float expected)
+    {
+        var evt = new GameEvent(AgentId, Action, PatientId, EventStatus.Prospective, certainty);
+
+        Assert.Equal(expected, evt.Certainty, precision: 5);
+    }
+
     private static (ActionDictionary Actions, Appraisal Appraisal) BuildDictionaries(float effect, float attitude)
     {
         var actions = new ActionDictionary();

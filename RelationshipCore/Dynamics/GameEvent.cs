@@ -26,13 +26,29 @@ public readonly struct GameEvent
         (Status, Certainty) = MapLegacyDc(dc);
     }
 
+    /// <summary>
+    /// Конструктор с явным статусом. Статус и уверенность согласованы:
+    /// <see cref="EventStatus.Disconfirmed"/> — <see cref="Certainty"/> принудительно 0
+    /// (переданное значение игнорируется); <see cref="EventStatus.Occurred"/> — уверенность
+    /// обязана быть в (0, 1], иначе <see cref="ArgumentOutOfRangeException"/>;
+    /// <see cref="EventStatus.Prospective"/> — клампится в [0, 1].
+    /// </summary>
     public GameEvent(int agentId, ActionId action, int patientId, EventStatus status, float certainty)
     {
         AgentId = agentId;
         Action = action;
         PatientId = patientId;
         Status = status;
-        Certainty = Math.Clamp(certainty, 0f, 1f);
+        Certainty = status switch
+        {
+            EventStatus.Disconfirmed => 0f,
+            EventStatus.Occurred => certainty is > 0f and <= 1f
+                ? certainty
+                : throw new ArgumentOutOfRangeException(
+                    nameof(certainty), certainty,
+                    "Свершившееся событие (Occurred) требует уверенность в (0, 1]; 0 — это Disconfirmed."),
+            _ => Math.Clamp(certainty, 0f, 1f),
+        };
     }
 
     public int AgentId { get; }
