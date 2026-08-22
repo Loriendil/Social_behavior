@@ -79,11 +79,12 @@ public static class SocialRelationRules
         solidarity: ApplyBoundedUnit(current.Solidarity, delta.Solidarity * gain));
 
     /// <summary>
-    /// Явная точка расширения (пока не подключена к SocialDynamicsEngine): рост familiarity от
-    /// передачи информации (раздел III-D статьи — единственный признанный статьёй канал изменения
-    /// familiarity; сама статья говорит, что этот механизм "не представлен в этой работе", поэтому
-    /// конкретная формула — расширение, не цитата). confidentiality ∈ [0,1] — насколько значимой
-    /// была раскрытая информация; рост монотонный и пологий у краёв, как и остальные g_sr-функции.
+    /// Рост familiarity от передачи информации (раздел III-D статьи — единственный признанный
+    /// статьёй канал изменения familiarity; сама статья говорит, что этот механизм "не представлен
+    /// в этой работе", поэтому конкретная формула — расширение, не цитата). Подключён к движку
+    /// через <seealso cref="Simulation.SocialDynamicsEngine.TransferInformation"/>.
+    /// confidentiality ∈ [0,1] — насколько значимой была раскрытая информация; рост монотонный
+    /// и пологий у краёв, как и остальные g_sr-функции.
     /// </summary>
     public static SocialRelation FamiliarityFromInformationTransfer(
         SocialRelation current, float confidentiality, float gain = DefaultGain)
