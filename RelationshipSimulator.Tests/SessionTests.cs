@@ -103,7 +103,7 @@ public class SessionTests
     }
 
     [Fact]
-    public void LoadFrom_CorruptJson_LeavesSessionUnchanged()
+    public async Task LoadFromAsync_CorruptJson_LeavesSessionUnchanged()
     {
         // E5-W5: при ошибке загрузки состояние Session не меняется.
         var session = new SimulationSession();
@@ -111,16 +111,16 @@ public class SessionTests
         int beforeCount = session.Engine.RegisteredNpcIds.Count;
 
         using var tempFile = new TempFile();
-        File.WriteAllText(tempFile.Path, "{ это не JSON }");
+        await File.WriteAllTextAsync(tempFile.Path, "{ это не JSON }");
 
-        var result = session.LoadFrom(tempFile.Path);
+        var result = await session.LoadFromAsync(tempFile.Path);
 
         Assert.False(result.Success);
         Assert.Equal(beforeCount, session.Engine.RegisteredNpcIds.Count);
     }
 
     [Fact]
-    public void SaveTo_LoadFrom_RoundTrip()
+    public async Task SaveToAsync_LoadFromAsync_RoundTrip()
     {
         var session = new SimulationSession();
         session.AddNpc();
@@ -128,10 +128,10 @@ public class SessionTests
         session.Actions.SetEffect(new ActionId(1), 0.5f);
 
         using var tempFile = new TempFile();
-        session.SaveTo(tempFile.Path, Array.Empty<EventRow>());
+        await session.SaveToAsync(tempFile.Path, Array.Empty<EventRow>());
 
         var loaded = new SimulationSession();
-        var result = loaded.LoadFrom(tempFile.Path);
+        var result = await loaded.LoadFromAsync(tempFile.Path);
 
         Assert.True(result.Success);
         Assert.Single(loaded.Engine.RegisteredNpcIds);

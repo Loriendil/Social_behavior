@@ -39,6 +39,7 @@ public sealed class PraiseRow : INotifyPropertyChanged
             _ownerId = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Praise));
+            OnPropertyChanged(nameof(IsUnbound));
         }
     }
 
@@ -56,8 +57,14 @@ public sealed class PraiseRow : INotifyPropertyChanged
             _actionId = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Praise));
+            OnPropertyChanged(nameof(IsUnbound));
         }
     }
+
+    /// <summary>
+    /// True, если строка не привязана (OwnerId == 0 или ActionId == 0).
+    /// </summary>
+    public bool IsUnbound => _ownerId == 0 || _actionId == 0;
 
     public float Praise
     {

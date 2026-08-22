@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using RelationshipCore.Dynamics;
 using RelationshipCore.Graphs;
 using RelationshipCore.Nodes;
@@ -183,13 +184,26 @@ public sealed class SimulationSession
     }
 
     /// <summary>Сериализует текущее состояние + события в файл; запоминает путь. Возвращает путь.</summary>
-    public string SaveTo(string path, IReadOnlyList<EventRow> events)
+    public async Task<string> SaveToAsync(string path, IReadOnlyList<EventRow> events, CancellationToken cancellationToken = default)
     {
         var eventSnapshots = events
             .Select(e => new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, e.Dc, e.Time))
             .ToList();
         var json = SnapshotJson.Serialize(SnapshotMapper.Capture(Engine, eventSnapshots));
-        File.WriteAllText(path, json);
+
+        string directory = Path.GetDirectoryName(path)!;
+        string tempPath = Path.Combine(directory, $".tmp-{Path.GetRandomFileName()}");
+        await File.WriteAllTextAsync(tempPath, json, cancellationToken);
+
+        if (File.Exists(path))
+        {
+            File.Replace(tempPath, path, null);
+        }
+        else
+        {
+            File.Move(tempPath, path);
+        }
+
         CurrentFilePath = path;
         return path;
     }
@@ -199,11 +213,11 @@ public sealed class SimulationSession
     /// и заменяет Graph/Actions/Engine/CurrentFilePath одним блоком только при успехе. При ошибке
     /// состояние Session не меняется — возвращается LoadResult.Fail(error). Сэмплы чистятся.
     /// </summary>
-    public LoadResult LoadFrom(string path)
+    public async Task<LoadResult> LoadFromAsync(string path, CancellationToken cancellationToken = default)
     {
         try
         {
-            var json = File.ReadAllText(path);
+            var json = await File.ReadAllTextAsync(path, cancellationToken);
             var snapshot = SnapshotJson.Deserialize(json);
             var restored = SnapshotMapper.Restore(snapshot);
 

@@ -22,7 +22,7 @@ public sealed class NpcRow : INotifyPropertyChanged
         get => _state.Personality.Extraversion;
         set
         {
-            _state.Personality = new Personality(value, _state.Personality.Neuroticism);
+            _state.Personality = new Personality(Math.Clamp(value, -1f, 1f), _state.Personality.Neuroticism);
             OnPropertyChanged();
         }
     }
@@ -32,7 +32,7 @@ public sealed class NpcRow : INotifyPropertyChanged
         get => _state.Personality.Neuroticism;
         set
         {
-            _state.Personality = new Personality(_state.Personality.Extraversion, value);
+            _state.Personality = new Personality(_state.Personality.Extraversion, Math.Clamp(value, -1f, 1f));
             OnPropertyChanged();
         }
     }

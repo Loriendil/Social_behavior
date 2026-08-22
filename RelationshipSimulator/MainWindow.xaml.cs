@@ -62,18 +62,38 @@ public partial class MainWindow : Window
 
     public ObservableCollection<StoredRumorItem> StoredRumors { get; } = new();
 
+    /// <summary>
+    /// Варианты агента для комбобоксов событий и слухов-действий: специальные значения
+    /// <see cref="GameEvent.NoAgent"/> и <see cref="GameEvent.UnknownAgent"/> плюс все NPC.
+    /// </summary>
+    public ObservableCollection<AgentOption> AgentOptions { get; } = new();
+
     public MainWindow()
     {
         InitializeComponent();
         DataContext = this;
 
+        RebuildAgentOptions();
         UpdateFileIndicator();
+    }
+
+    /// <summary>Перестраивает <see cref="AgentOptions"/> при изменении списка NPC.</summary>
+    private void RebuildAgentOptions()
+    {
+        AgentOptions.Clear();
+        AgentOptions.Add(new AgentOption(GameEvent.NoAgent, "Нет агента"));
+        AgentOptions.Add(new AgentOption(GameEvent.UnknownAgent, "Неизвестно"));
+        foreach (var npc in Npcs)
+        {
+            AgentOptions.Add(new AgentOption(npc.EntityId, npc.EntityId.ToString(CultureInfo.InvariantCulture)));
+        }
     }
 
     private void AddNpc_Click(object sender, RoutedEventArgs e)
     {
         int entityId = _session.AddNpc();
         Npcs.Add(new NpcRow(_engine.GetState(entityId)));
+        RebuildAgentOptions();
     }
 
     private void DeleteNpc_Click(object sender, RoutedEventArgs e)
@@ -151,6 +171,7 @@ public partial class MainWindow : Window
         }
 
         RefreshStoredRumors();
+        RebuildAgentOptions();
         RebuildChart();
         RefreshGraph();
     }
@@ -230,8 +251,7 @@ public partial class MainWindow : Window
     private void AddAttitude_Click(object sender, RoutedEventArgs e)
     {
         int ownerId = Npcs.Count > 0 ? Npcs[0].EntityId : 0;
-        int placeholderTarget = Attitudes.Count == 0 ? -1 : Math.Min(-1, Attitudes.Min(r => r.TargetEntityId) - 1);
-        Attitudes.Add(new AttitudeRow(_engine, ownerId, placeholderTarget, AttitudeWouldDuplicate));
+        Attitudes.Add(new AttitudeRow(_engine, ownerId, 0, AttitudeWouldDuplicate));
     }
 
     private void DeleteAttitude_Click(object sender, RoutedEventArgs e)
@@ -297,7 +317,7 @@ public partial class MainWindow : Window
         if (!row.TryBuildKnowledgeItem(out var item, out string error))
         {
             int rowNumber = Rumors.IndexOf(row) + 1;
-            MessageBox.Show($"Строка {rowNumber}: {error}", "Ошибка в поле 'Знание'", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowError($"Строка {rowNumber}: {error}");
             return;
         }
 
@@ -331,9 +351,9 @@ public partial class MainWindow : Window
                 }
             }
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowError(ex.Message);
         }
     }
 
@@ -357,7 +377,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SaveSimulation_Click(object sender, RoutedEventArgs e)
+    private async void SaveSimulation_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new SaveFileDialog
         {
@@ -373,16 +393,16 @@ public partial class MainWindow : Window
         try
         {
             CommitAllGridEdits();
-            _session.SaveTo(dialog.FileName, Events);
+            await _session.SaveToAsync(dialog.FileName, Events);
             UpdateFileIndicator();
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Ошибка сохранения: {ex.Message}", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowError($"Ошибка сохранения: {ex.Message}");
         }
     }
 
-    private void LoadSimulation_Click(object sender, RoutedEventArgs e)
+    private async void LoadSimulation_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog
         {
@@ -395,24 +415,35 @@ public partial class MainWindow : Window
         }
 
         CommitAllGridEdits();
-        // LoadFrom транзакционен (E5-W5): при ошибке состояние Session не меняется.
-        var result = _session.LoadFrom(dialog.FileName);
-        if (!result.Success)
+        // LoadFromAsync транзакционен (E5-W5): при ошибке состояние Session не меняется.
+        try
         {
-            MessageBox.Show(result.Error, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
+            var result = await _session.LoadFromAsync(dialog.FileName);
+            if (!result.Success)
+            {
+                ShowError(result.Error ?? "Неизвестная ошибка");
+                return;
+            }
+
+            UpdateFileIndicator();
+            RestoreCollectionsFromSnapshot(result.Snapshot!);
+
+            // П. 5.5: после загрузки снапшота граф очищен (только узлы без рёбер);
+            // события сценария восстановлены в таблицу, но автоматически не запускаются.
+            RebuildChart();
+            RefreshGraph();
         }
-
-        UpdateFileIndicator();
-        RestoreCollectionsFromSnapshot(result.Snapshot!);
-
-        // П. 5.5: после загрузки снапшота граф очищен (только узлы без рёбер);
-        // события сценария восстановлены в таблицу, но автоматически не запускаются.
-        RebuildChart();
-        RefreshGraph();
+        catch (Exception ex)
+        {
+            ShowError($"Ошибка загрузки: {ex.Message}");
+        }
     }
 
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
+
+    /// <summary>Единообразное сообщение об ошибке в UI.</summary>
+    private static void ShowError(string message) =>
+        MessageBox.Show(message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
 
     /// <summary>
     /// Индикатор текущего файла снапшота (п. 5.1): имя файла и дата последнего изменения;
@@ -456,6 +487,7 @@ public partial class MainWindow : Window
         ResultsText.Text = string.Empty;
         ChartNpcSelector.SelectedItem = null;
         RumorNpcSelector.SelectedItem = null;
+        RebuildAgentOptions();
         RebuildChart();
         UpdateFileIndicator();
     }
@@ -515,6 +547,7 @@ public partial class MainWindow : Window
         }
 
         StoredRumors.Clear();
+        RebuildAgentOptions();
     }
 
     public void RestoreCollectionsFromSnapshot(SimulationSnapshot snapshot)
@@ -573,6 +606,7 @@ public partial class MainWindow : Window
         // П. 5.5: при восстановлении из снапшота блок «Результат» показывает нули,
         // а панель слухов очищена. Npcs уже заполнены, поэтому summary строится корректно.
         ResultsText.Text = _session.BuildEmptyResultsSummary(_session.RegisteredNpcIds);
+        RebuildAgentOptions();
     }
 
     /// <summary>
@@ -586,6 +620,11 @@ public partial class MainWindow : Window
     private void MainTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         CommitAllGridEdits();
+
+        if (MainTabControl.SelectedItem is TabItem tab && tab.Header?.ToString() == "Граф отношений")
+        {
+            RefreshGraph();
+        }
     }
 
     /// <summary>
@@ -624,6 +663,7 @@ public partial class MainWindow : Window
     /// (см. AttitudeRow) — попытка увести строку на уже занятую пару откатывается.
     /// </summary>
     private bool AttitudeWouldDuplicate(AttitudeRow row, int ownerId, int targetId) =>
+        targetId != 0 &&
         Attitudes.Any(r => !ReferenceEquals(r, row) && r.OwnerId == ownerId && r.TargetEntityId == targetId);
 
     private void RunScenario_Click(object sender, RoutedEventArgs e) => RunScenario(reset: true);
@@ -633,6 +673,14 @@ public partial class MainWindow : Window
     private void RunScenario(bool reset)
     {
         CommitAllGridEdits();
+
+        var unboundAttitudes = Attitudes.Where(r => r.IsUnbound).ToList();
+        var unboundPraises = Praises.Where(r => r.IsUnbound).ToList();
+        if (unboundAttitudes.Count > 0 || unboundPraises.Count > 0)
+        {
+            ResultsText.Text = $"Ошибка: {unboundAttitudes.Count + unboundPraises.Count} строк(и) оценок не привязаны к персонажам/целям/действиям.";
+            return;
+        }
 
         // При reset сначала синхронизируем конфиг таблиц с Session (она запомнит его для отката).
         if (reset)
@@ -812,12 +860,21 @@ public partial class MainWindow : Window
 
         // Indirect-рёбра (ownerId != fromId, п. 4 задания): знания узлов о чужих парах —
         // пунктирная серая линия, чтобы отличать от direct с первого взгляда.
+        var rumorsByOwner = Npcs.ToDictionary(
+            n => n.EntityId,
+            n => _engine.RumorsOf(n.EntityId).ToList());
+
         foreach (var owner in Npcs)
         {
             var ownerNode = _graph.GetNode(owner.EntityId);
             if (ownerNode is null)
             {
                 continue;
+            }
+
+            if (!rumorsByOwner.TryGetValue(owner.EntityId, out var ownerRumors))
+            {
+                ownerRumors = new List<KnowledgeItem>();
             }
 
             foreach (var indirect in _graph.GetIndirectEdges(ownerNode))
@@ -830,7 +887,7 @@ public partial class MainWindow : Window
                 edge.Attr.AddStyle(Microsoft.Msagl.Drawing.Style.Dashed);
 
                 // Certainty — из хранилища слухов владельца, если соответствующий слух есть.
-                var rumor = _engine.RumorsOf(owner.EntityId).FirstOrDefault(r =>
+                var rumor = ownerRumors.FirstOrDefault(r =>
                     r.FromId == fromId &&
                     r.ToId == toId &&
                     r.Relationship.GetType() == indirect.Relationship.GetType());

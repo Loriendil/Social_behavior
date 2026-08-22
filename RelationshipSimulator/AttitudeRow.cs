@@ -44,6 +44,7 @@ public sealed class AttitudeRow : INotifyPropertyChanged
             _ownerId = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Attitude));
+            OnPropertyChanged(nameof(IsUnbound));
         }
     }
 
@@ -61,8 +62,15 @@ public sealed class AttitudeRow : INotifyPropertyChanged
             _targetEntityId = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Attitude));
+            OnPropertyChanged(nameof(IsUnbound));
         }
     }
+
+    /// <summary>
+    /// True, если строка не привязана к конкретной цели (целевой EntityId == 0).
+    /// Такие строки подсвечиваются в UI и блокируют запуск сценария.
+    /// </summary>
+    public bool IsUnbound => _targetEntityId == 0;
 
     public float Attitude
     {
