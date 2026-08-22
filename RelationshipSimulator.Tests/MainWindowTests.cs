@@ -179,7 +179,7 @@ public class MainWindowTests
 
             var freshEngine = window.Session.Engine;
             Assert.NotSame(usedEngine, freshEngine);
-            foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
+            foreach (var kind in EmotionVector.AllKinds)
             {
                 Assert.Equal(0f, freshEngine.GetState(1).Emotions[kind], precision: 5);
             }

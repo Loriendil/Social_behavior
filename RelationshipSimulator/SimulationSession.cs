@@ -269,8 +269,13 @@ public sealed class SimulationSession
         foreach (var npcId in npcIds)
         {
             var state = Engine.GetState(npcId);
-            var emotions = Enum.GetValues<EmotionKind>()
-                .Select(kind => string.Format(CultureInfo.InvariantCulture, "{0}={1:F2}", kind, state.Emotions[kind]));
+            var emotions = new string[EmotionVector.Count];
+            for (int i = 0; i < EmotionVector.Count; i++)
+            {
+                var kind = EmotionVector.AllKinds[i];
+                emotions[i] = string.Format(CultureInfo.InvariantCulture, "{0}={1:F2}", kind, state.Emotions[kind]);
+            }
+
             sb.AppendLine($"  {npcId}: {string.Join(", ", emotions)}");
         }
 
@@ -312,8 +317,13 @@ public sealed class SimulationSession
         sb.AppendLine("Эмоции:");
         foreach (var npcId in npcIds)
         {
-            var emotions = Enum.GetValues<EmotionKind>()
-                .Select(kind => string.Format(CultureInfo.InvariantCulture, "{0}=0.00", kind));
+            var emotions = new string[EmotionVector.Count];
+            for (int i = 0; i < EmotionVector.Count; i++)
+            {
+                var kind = EmotionVector.AllKinds[i];
+                emotions[i] = string.Format(CultureInfo.InvariantCulture, "{0}=0.00", kind);
+            }
+
             sb.AppendLine($"  {npcId}: {string.Join(", ", emotions)}");
         }
 

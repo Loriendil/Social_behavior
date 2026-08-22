@@ -728,7 +728,7 @@ public partial class MainWindow : Window
             [EmotionKind.Anger] = (OxyColor.FromRgb(0x17, 0xBE, 0xCF), MarkerType.Square),
         };
 
-        foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
+        foreach (var kind in EmotionVector.AllKinds)
         {
             var config = emotionConfig[kind];
             var series = new LineSeries
