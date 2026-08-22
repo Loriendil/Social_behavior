@@ -101,7 +101,10 @@ public class SessionTests
             new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
             new[] { new ActionConfig(1, -0.8f) },
             new[] { new AttitudeConfig(1, 1, 0.9f) },
-            Array.Empty<PraiseConfig>());
+            Array.Empty<PraiseConfig>(),
+            // R4-A1: начальное отношение в конфиге, чтобы тест сравнивал два прогона
+            // содержательного, а не вырожденного состояния.
+            new[] { new InitialRelationConfig(1, 2, 0.4f, 0f, 0f, 0f) });
 
         var events = new[]
         {
@@ -117,6 +120,74 @@ public class SessionTests
         Assert.True(first.Success);
         Assert.True(second.Success);
         Assert.Equal(liking1, liking2, precision: 5);
+    }
+
+    [Fact]
+    public void RunScenario_Reset_PreservesInitialRelations()
+    {
+        // R4-A1: начальные отношения из конфига переживают RunScenario(reset: true).
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            new[] { new InitialRelationConfig(1, 2, 0.6f, 0f, 0f, 0f) });
+
+        var result = session.RunScenario(Array.Empty<EventRow>(), reset: true);
+
+        Assert.True(result.Success);
+        var relation = GetRelation(session.Engine, session.Graph, 1, 2);
+        Assert.NotNull(relation);
+        Assert.Equal(0.6f, relation!.Liking, precision: 5);
+    }
+
+    [Fact]
+    public void RunScenario_Reset_Twice_StillPreservesInitialRelations()
+    {
+        // R4-A1: два прогона подряд — отношение на месте и после второго
+        // (ловит обнуление _lastConfig при внутреннем откате).
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            new[] { new InitialRelationConfig(1, 2, 0.6f, 0f, 0f, 0f) });
+
+        session.RunScenario(Array.Empty<EventRow>(), reset: true);
+        var second = session.RunScenario(Array.Empty<EventRow>(), reset: true);
+
+        Assert.True(second.Success);
+        var relation = GetRelation(session.Engine, session.Graph, 1, 2);
+        Assert.NotNull(relation);
+        Assert.Equal(0.6f, relation!.Liking, precision: 5);
+    }
+
+    [Fact]
+    public void SampleEmotions_UsesInitialRelations()
+    {
+        // R4-A1: SampleEmotions(pointCount) строит движок из _lastConfig — начальное отношение
+        // должно влиять на интенсивность эмоции (attitude к patient-NPC берётся из liking ребра).
+        // effect = -1, liking = 0.6 → distress = avg(|attitude|, |effect|) = avg(0.6, 1) = 0.8.
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            new[] { new ActionConfig(1, -1f) },
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            new[] { new InitialRelationConfig(1, 2, 0.6f, 0f, 0f, 0f) });
+
+        session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 0f },
+            // Шаг в t=10 для другого NPC: задаёт maxTime сетки, не трогая часы NPC 1.
+            new EventRow { PerceiverId = 2, AgentId = GameEvent.NoAgent, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 10f },
+        }, reset: true);
+
+        var grid = session.SampleEmotions(11);
+        var atZero = grid.Single(s => s.NpcId == 1 && s.Time == 0f);
+        Assert.Equal(0.8f, atZero.Emotions[EmotionKind.Distress], precision: 4);
     }
 
     [Fact]
@@ -289,7 +360,8 @@ public class SessionTests
             new[] { new NpcConfig(1, 0f, 0f) },
             new[] { new ActionConfig(1, -1f) },
             new[] { new AttitudeConfig(1, 1, 0.8f) },
-            Array.Empty<PraiseConfig>());
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
         return session;
     }
 
@@ -302,7 +374,8 @@ public class SessionTests
             new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
             Array.Empty<ActionConfig>(),
             Array.Empty<AttitudeConfig>(),
-            Array.Empty<PraiseConfig>());
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
         return session;
     }
 

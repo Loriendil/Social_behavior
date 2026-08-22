@@ -90,7 +90,7 @@ public sealed class SimulationSession
         IReadOnlyList<ActionConfig> actions,
         IReadOnlyList<AttitudeConfig> attitudes,
         IReadOnlyList<PraiseConfig> praises,
-        IReadOnlyList<InitialRelationConfig>? initialRelations = null)
+        IReadOnlyList<InitialRelationConfig> initialRelations)
     {
         Graph = new DeepGraph();
         Actions = new ActionDictionary();
@@ -132,8 +132,7 @@ public sealed class SimulationSession
             Engine.GetState(praise.OwnerId).Appraisal.SetPraise(new ActionId(praise.ActionId), praise.Value);
         }
 
-        var relations = initialRelations ?? Array.Empty<InitialRelationConfig>();
-        foreach (var relation in relations)
+        foreach (var relation in initialRelations)
         {
             if (!npcIds.Contains(relation.FromId) || !npcIds.Contains(relation.ToId) || relation.FromId == relation.ToId)
             {
@@ -146,7 +145,7 @@ public sealed class SimulationSession
                 new SocialRelation(relation.Liking, relation.Dominance, relation.Familiarity, relation.Solidarity));
         }
 
-        _lastConfig = new SessionConfig(npcs, actions, attitudes, praises, relations);
+        _lastConfig = new SessionConfig(npcs, actions, attitudes, praises, initialRelations);
     }
 
     /// <summary>
@@ -160,7 +159,9 @@ public sealed class SimulationSession
         {
             if (reset)
             {
-                ResetPreservingConfig(_lastConfig.Npcs, _lastConfig.Actions, _lastConfig.Attitudes, _lastConfig.Praises);
+                ResetPreservingConfig(
+                    _lastConfig.Npcs, _lastConfig.Actions, _lastConfig.Attitudes,
+                    _lastConfig.Praises, _lastConfig.InitialRelations);
                 _emotionSamples.Clear();
                 _lastEvents.Clear();
             }
