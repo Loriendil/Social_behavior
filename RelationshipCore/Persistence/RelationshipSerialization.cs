@@ -51,4 +51,40 @@ public static class RelationshipSerialization
             return false;
         }
     }
+
+    /// <summary>
+    /// Пытается сериализовать <see cref="IRelationship"/> в JSON-строку.
+    /// </summary>
+    /// <param name="relationship">Отношение для сериализации.</param>
+    /// <param name="registry">Реестр сериализаторов.</param>
+    /// <param name="result">JSON-строка или <c>null</c> при ошибке.</param>
+    /// <param name="error">Сообщение об ошибке.</param>
+    /// <returns><c>true</c>, если сериализация успешна.</returns>
+    public static bool TryWrite(
+        IRelationship relationship,
+        RelationshipSerializerRegistry registry,
+        out string? result,
+        out string error)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+
+        try
+        {
+            using var stream = new System.IO.MemoryStream();
+            using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = false }))
+            {
+                registry.Write(writer, relationship, registry.BuildJsonOptions(writeIndented: false));
+            }
+
+            result = System.Text.Encoding.UTF8.GetString(stream.ToArray());
+            error = string.Empty;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            result = null;
+            error = ex.Message;
+            return false;
+        }
+    }
 }
