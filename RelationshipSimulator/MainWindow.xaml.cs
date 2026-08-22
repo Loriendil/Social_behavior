@@ -950,10 +950,13 @@ public partial class MainWindow : Window
         // Indirect-рёбра (ownerId != fromId): знания узлов о чужих парах.
         // E6-W12: ActionKnowledge и SocialRelation рисуются разными стилями;
         // certainty ищется по точному ключу (from, to, type) через словарь.
+        // GroupBy вместо ToDictionary: при коллизии ключей (нарушенный инвариант хранилища)
+        // UI не падает, а берёт самый свежий слух по Time.
         var rumorsByOwner = Npcs.ToDictionary(
             n => n.EntityId,
             n => _engine.RumorsOf(n.EntityId)
-                .ToDictionary(r => (r.FromId, r.ToId, r.Relationship.GetType())));
+                .GroupBy(r => (r.FromId, r.ToId, r.Relationship.GetType()))
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.Time).First()));
 
         foreach (var owner in Npcs)
         {
