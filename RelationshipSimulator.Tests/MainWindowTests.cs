@@ -167,7 +167,7 @@ public class MainWindowTests
             window.Attitudes.Add(new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
 
             // Событие: NPC 1 сам себе вредит (effect = -1, dc = 1) → Distress > 0.
-            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f });
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred });
             InvokePrivate(window, "RunScenario_Click");
 
             var usedEngine = window.Session.Engine;
@@ -374,7 +374,7 @@ public class MainWindowTests
             var engine = window.Session.Engine;
             engine.GetState(1).Appraisal.SetAttitude(1, 0.8f);
 
-            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f, Time = 0f });
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f });
 
             InvokePrivate(window, "RunScenario_Click");
             var json1 = SnapshotJson.Serialize(SnapshotMapper.Capture(engine));
@@ -404,11 +404,11 @@ public class MainWindowTests
             var engine = window.Session.Engine;
             window.Attitudes.Add(new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
 
-            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f, Time = 0f });
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f });
             InvokePrivate(window, "RunScenario_Click");
             var jsonAfterRun = SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine));
 
-            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Dc = 1f, Time = 1f });
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 1f });
             InvokePrivate(window, "ContinueScenario_Click");
             var jsonAfterContinue = SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine));
 
@@ -433,8 +433,8 @@ public class MainWindowTests
             var engine = window.Session.Engine;
             engine.GetState(1).Appraisal.SetAttitude(1, 0.8f);
 
-            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f, Time = 0f });
-            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Dc = 1f, Time = 2f });
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f });
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 2f });
 
             InvokePrivate(window, "RunScenario_Click");
 

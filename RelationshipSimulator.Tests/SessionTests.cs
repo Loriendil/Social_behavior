@@ -88,7 +88,7 @@ public class SessionTests
 
         var events = new[]
         {
-            new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Dc = 1f, Time = 0f },
+            new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f },
         };
 
         var first = session.RunScenario(events, reset: true);

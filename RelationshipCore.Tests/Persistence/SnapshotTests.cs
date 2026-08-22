@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using RelationshipCore.Dynamics;
 using RelationshipCore.Edges;
 using RelationshipCore.Graphs;
@@ -287,7 +288,10 @@ public class SnapshotTests
     {
         var engine = CreateTestStand(out _, out _, out _, out _, out _);
         var registry = CreateRegistry();
-        var json = SnapshotJson.Serialize(SnapshotMapper.Capture(engine), registry).Replace("\"version\": 4", "\"version\": 99");
+        var json = Regex.Replace(
+            SnapshotJson.Serialize(SnapshotMapper.Capture(engine), registry),
+            "\"version\": \\d+",
+            "\"version\": 99");
 
         var ex = Assert.Throws<NotSupportedException>(() => SnapshotJson.Deserialize(json, registry));
         Assert.Contains("99", ex.Message);

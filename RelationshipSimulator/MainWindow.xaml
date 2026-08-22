@@ -4,6 +4,8 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:RelationshipSimulator"
+        xmlns:dynamics="clr-namespace:RelationshipCore.Dynamics;assembly=RelationshipCore"
+        xmlns:persistence="clr-namespace:RelationshipCore.Persistence;assembly=RelationshipCore"
         xmlns:oxy="http://oxyplot.org/wpf"
         mc:Ignorable="d"
         Title="RelationshipSimulator" Height="700" Width="1200">
@@ -22,6 +24,18 @@
         <local:FloatConverter x:Key="FloatConverter" />
         <local:KnowledgeKindConverter x:Key="KnowledgeKindConverter" />
         <local:AgentIdDisplayConverter x:Key="AgentIdDisplayConverter" />
+        <local:EventStatusConverter x:Key="EventStatusConverter" />
+        <local:StepKindConverter x:Key="StepKindConverter" />
+        <x:Array x:Key="EventStatusValues" Type="dynamics:EventStatus">
+            <dynamics:EventStatus>Occurred</dynamics:EventStatus>
+            <dynamics:EventStatus>Prospective</dynamics:EventStatus>
+            <dynamics:EventStatus>Disconfirmed</dynamics:EventStatus>
+        </x:Array>
+        <x:Array x:Key="StepKindValues" Type="persistence:StepKind">
+            <persistence:StepKind>Event</persistence:StepKind>
+            <persistence:StepKind>Observation</persistence:StepKind>
+            <persistence:StepKind>InformationTransfer</persistence:StepKind>
+        </x:Array>
         <x:Array x:Key="KnowledgeKindValues" Type="local:KnowledgeKind">
             <local:KnowledgeKind>Action</local:KnowledgeKind>
             <local:KnowledgeKind>Relation</local:KnowledgeKind>
@@ -153,7 +167,18 @@
                                     </Style>
                                 </DataGridComboBoxColumn.EditingElementStyle>
                             </DataGridComboBoxColumn>
-                            <DataGridTextColumn Header="Attitude [-1..1]" Width="150" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                            <DataGridTextColumn Header="Attitude [-1..1]" Width="150">
+                                <DataGridTextColumn.EditingElementStyle>
+                                    <Style TargetType="TextBox" BasedOn="{StaticResource ValidatingTextBoxStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsReadOnly}" Value="True">
+                                                <Setter Property="IsReadOnly" Value="True" />
+                                                <Setter Property="Background" Value="#FFE0E0E0" />
+                                                <Setter Property="ToolTip" Value="Attitude к NPC выводится из Liking и редактируется на вкладке «Начальные отношения»." />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGridTextColumn.EditingElementStyle>
                                 <DataGridTextColumn.Binding>
                                     <Binding Path="Attitude" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
                                         <Binding.ValidationRules>
@@ -221,6 +246,75 @@
                                Text="Attitude — отношение к сущности [-1..1]: -1 (ненависть) до +1 (любовь). Praise — оценка действия [-1..1]: -1 (постыдно) до +1 (похвально)." />
                 </Grid>
             </TabItem>
+            <TabItem Header="Начальные отношения">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+                        <Button Content="Добавить отношение" Padding="8,4" Click="AddInitialRelation_Click" />
+                        <Button Content="Удалить выделенную строку" Padding="8,4" Margin="8,0,0,0" Click="DeleteInitialRelation_Click" />
+                    </StackPanel>
+                    <TextBlock DockPanel.Dock="Bottom" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
+                               Text="Начальные SocialRelation между NPC (From → To). Attitude к NPC в таблице «Субъективные оценки» выводится из Liking этого ребра и недоступно для редактирования." />
+                    <DataGrid x:Name="InitialRelationGrid" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
+                              ItemsSource="{Binding InitialRelations}" CanUserAddRows="False">
+                        <DataGrid.Columns>
+                            <DataGridComboBoxColumn Header="От кого (FromId)" Width="120"
+                                                    SelectedValueBinding="{Binding FromId, UpdateSourceTrigger=PropertyChanged}"
+                                                    SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
+                                <DataGridComboBoxColumn.EditingElementStyle>
+                                    <Style TargetType="ComboBox">
+                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                    </Style>
+                                </DataGridComboBoxColumn.EditingElementStyle>
+                            </DataGridComboBoxColumn>
+                            <DataGridComboBoxColumn Header="Кому (ToId)" Width="120"
+                                                    SelectedValueBinding="{Binding ToId, UpdateSourceTrigger=PropertyChanged}"
+                                                    SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
+                                <DataGridComboBoxColumn.EditingElementStyle>
+                                    <Style TargetType="ComboBox">
+                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                    </Style>
+                                </DataGridComboBoxColumn.EditingElementStyle>
+                            </DataGridComboBoxColumn>
+                            <DataGridTextColumn Header="Liking [-1..1]" Width="110" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Liking" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="-1" Max="1" />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Dominance [-1..1]" Width="130" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Dominance" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="-1" Max="1" />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Familiarity [0..1]" Width="130" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Familiarity" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="0" Max="1" />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Solidarity [0..1]" Width="130" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Solidarity" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="0" Max="1" />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
             <TabItem Header="Сценарий">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -241,6 +335,25 @@
                     <DataGrid x:Name="EventGrid" Grid.Row="1" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
                               ItemsSource="{Binding Events}" CanUserAddRows="False">
                         <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="Тип шага" Width="150">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Kind, Converter={StaticResource StepKindConverter}}" VerticalAlignment="Center" Margin="2,0" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                                <DataGridTemplateColumn.CellEditingTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding Source={StaticResource StepKindValues}}"
+                                                  SelectedItem="{Binding Kind, UpdateSourceTrigger=PropertyChanged}">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Converter={StaticResource StepKindConverter}}" />
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellEditingTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridComboBoxColumn Header="Кто воспринимает" Width="150"
                                                     SelectedValueBinding="{Binding PerceiverId, UpdateSourceTrigger=PropertyChanged}"
                                                     SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
@@ -282,9 +395,28 @@
                                     </Style>
                                 </DataGridComboBoxColumn.EditingElementStyle>
                             </DataGridComboBoxColumn>
-                            <DataGridTextColumn Header="dc [0..1]" Width="90" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                            <DataGridTemplateColumn Header="Статус" Width="120">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Status, Converter={StaticResource EventStatusConverter}}" VerticalAlignment="Center" Margin="2,0" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                                <DataGridTemplateColumn.CellEditingTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding Source={StaticResource EventStatusValues}}"
+                                                  SelectedItem="{Binding Status, UpdateSourceTrigger=PropertyChanged}">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Converter={StaticResource EventStatusConverter}}" />
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellEditingTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Уверенность [0..1]" Width="130" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
-                                    <Binding Path="Dc" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
+                                    <Binding Path="Certainty" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
                                         <Binding.ValidationRules>
                                             <local:RangeValidationRule Min="0" Max="1"  />
                                         </Binding.ValidationRules>

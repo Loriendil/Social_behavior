@@ -19,6 +19,9 @@ public sealed record AttitudeConfig(int OwnerId, int TargetEntityId, float Value
 /// <summary>Субъективная моральная оценка NPC (OwnerId) действия (ActionId).</summary>
 public sealed record PraiseConfig(int OwnerId, int ActionId, float Value);
 
+/// <summary>Начальное отношение FromId → ToId между NPC (SocialRelation).</summary>
+public sealed record InitialRelationConfig(int FromId, int ToId, float Liking, float Dominance, float Familiarity, float Solidarity);
+
 /// <summary>Один семпл эмоций NPC в момент времени (для графика во времени).</summary>
 public sealed record EmotionSample(int NpcId, float Time, EmotionVector Emotions);
 

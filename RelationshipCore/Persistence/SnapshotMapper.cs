@@ -14,7 +14,7 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>Текущая версия формата снапшота.</summary>
-    public const int CurrentVersion = 4;
+    public const int CurrentVersion = 5;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -176,7 +176,7 @@ public static class SnapshotMapper
 
         IReadOnlyList<EventSnapshot> events = snapshot.Version >= 2 && snapshot.Events is not null
             ? snapshot.Events
-                .Select(e => snapshot.Version < 4 ? NormalizeEventSnapshot(e) : e)
+                .Select(e => snapshot.Version < 5 ? NormalizeEventSnapshot(e) : e)
                 .OrderBy(e => e.Time)
                 .ThenBy(e => e.PerceiverId)
                 .ThenBy(e => e.AgentId)
@@ -203,7 +203,7 @@ public static class SnapshotMapper
                 EventStatus.Disconfirmed => 0f,
                 _ => e.Dc,
             };
-            return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, normalizedDc, e.Time, status, certainty);
+            return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, normalizedDc, e.Time, status, certainty, e.Kind);
         }
 
         float computedDc = e.Status switch
@@ -213,7 +213,7 @@ public static class SnapshotMapper
             EventStatus.Disconfirmed => 0f,
             _ => e.Dc,
         };
-        return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, computedDc, e.Time, e.Status, e.Certainty);
+        return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, computedDc, e.Time, e.Status, e.Certainty, e.Kind);
     }
 
     private static RumorSnapshot ToRumorSnapshot(int ownerId, KnowledgeItem item) =>

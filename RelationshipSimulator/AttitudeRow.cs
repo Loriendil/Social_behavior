@@ -72,12 +72,40 @@ public sealed class AttitudeRow : INotifyPropertyChanged
     /// </summary>
     public bool IsUnbound => _targetEntityId == 0;
 
+    /// <summary>
+    /// True, если цель — другой зарегистрированный NPC (не сам владелец). Attitude к другому NPC
+    /// выводится из Liking прямого ребра (статья, III-A-2) и недоступно для редактирования в этой
+    /// таблице. Attitude к себе и к не-NPC сущностям берётся из Appraisal.
+    /// </summary>
+    public bool IsReadOnly => _targetEntityId != _ownerId && _engine.TryGetState(_targetEntityId, out _);
+
     public float Attitude
     {
-        get => TryGetOwner(out var owner) ? owner.Appraisal.GetAttitude(_targetEntityId) : 0f;
+        get
+        {
+            // Attitude к другому NPC — из Liking прямого ребра; к себе и не-NPC — из Appraisal.
+            if (_targetEntityId != _ownerId && _engine.TryGetState(_targetEntityId, out _))
+            {
+                var from = _engine.Graph.GetNode(_ownerId);
+                var to = _engine.Graph.GetNode(_targetEntityId);
+                if (from is not null && to is not null)
+                {
+                    var edge = _engine.Graph.GetEdge<SocialRelation>(from, to);
+                    if (edge is not null)
+                    {
+                        return ((SocialRelation)edge.Relationship).Liking;
+                    }
+                }
+
+                return SocialRelation.Neutral.Liking;
+            }
+
+            return TryGetOwner(out var owner) ? owner.Appraisal.GetAttitude(_targetEntityId) : 0f;
+        }
         set
         {
-            if (TryGetOwner(out var owner))
+            // Attitude к другому NPC живёт в SocialRelation на ребре графа и не редактируется здесь.
+            if ((_targetEntityId == _ownerId || !_engine.TryGetState(_targetEntityId, out _)) && TryGetOwner(out var owner))
             {
                 owner.Appraisal.SetAttitude(_targetEntityId, value);
             }

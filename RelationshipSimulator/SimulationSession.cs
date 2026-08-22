@@ -7,6 +7,7 @@ using RelationshipCore.Graphs;
 using RelationshipCore.Nodes;
 using RelationshipCore.Persistence;
 using RelationshipCore.Simulation;
+using StepKind = RelationshipCore.Persistence.StepKind;
 
 namespace RelationshipSimulator;
 
@@ -24,6 +25,7 @@ public sealed class SimulationSession
     public SocialDynamicsEngine Engine { get; private set; }
 
     private readonly List<EmotionSample> _emotionSamples = new();
+    private readonly List<EventRow> _lastEvents = new();
     private int _nextEntityId = 1;
     private int _nextActionId = 1;
 
@@ -87,12 +89,14 @@ public sealed class SimulationSession
         IReadOnlyList<NpcConfig> npcs,
         IReadOnlyList<ActionConfig> actions,
         IReadOnlyList<AttitudeConfig> attitudes,
-        IReadOnlyList<PraiseConfig> praises)
+        IReadOnlyList<PraiseConfig> praises,
+        IReadOnlyList<InitialRelationConfig>? initialRelations = null)
     {
         Graph = new DeepGraph();
         Actions = new ActionDictionary();
         Engine = new SocialDynamicsEngine(Graph, Actions);
         _emotionSamples.Clear();
+        _lastEvents.Clear();
 
         var npcIds = new HashSet<int>();
         foreach (var npc in npcs)
@@ -128,7 +132,21 @@ public sealed class SimulationSession
             Engine.GetState(praise.OwnerId).Appraisal.SetPraise(new ActionId(praise.ActionId), praise.Value);
         }
 
-        _lastConfig = new SessionConfig(npcs, actions, attitudes, praises);
+        var relations = initialRelations ?? Array.Empty<InitialRelationConfig>();
+        foreach (var relation in relations)
+        {
+            if (!npcIds.Contains(relation.FromId) || !npcIds.Contains(relation.ToId) || relation.FromId == relation.ToId)
+            {
+                continue;
+            }
+
+            Engine.SetInitialRelation(
+                relation.FromId,
+                relation.ToId,
+                new SocialRelation(relation.Liking, relation.Dominance, relation.Familiarity, relation.Solidarity));
+        }
+
+        _lastConfig = new SessionConfig(npcs, actions, attitudes, praises, relations);
     }
 
     /// <summary>
@@ -144,16 +162,36 @@ public sealed class SimulationSession
             {
                 ResetPreservingConfig(_lastConfig.Npcs, _lastConfig.Actions, _lastConfig.Attitudes, _lastConfig.Praises);
                 _emotionSamples.Clear();
+                _lastEvents.Clear();
             }
+
+            _lastEvents.AddRange(events);
 
             foreach (var row in events.OrderBy(r => r.Time))
             {
-                Engine.Perceive(
-                    row.PerceiverId,
-                    new GameEvent(row.AgentId, new ActionId(row.ActionId), row.PatientId, row.Dc),
-                    row.Time);
+                switch (row.Kind)
+                {
+                    case StepKind.Event:
+                        var evt = new GameEvent(
+                            row.AgentId,
+                            new ActionId(row.ActionId),
+                            row.PatientId,
+                            row.Status,
+                            row.Certainty);
 
-                _emotionSamples.Add(new EmotionSample(row.PerceiverId, row.Time, Engine.GetState(row.PerceiverId).Emotions));
+                        Engine.Perceive(row.PerceiverId, evt, row.Time);
+                        _emotionSamples.Add(new EmotionSample(row.PerceiverId, row.Time, Engine.GetState(row.PerceiverId).Emotions));
+                        break;
+
+                    case StepKind.Observation:
+                        Engine.ObserveExpression(row.PerceiverId, row.PatientId, row.Time);
+                        _emotionSamples.Add(new EmotionSample(row.PerceiverId, row.Time, Engine.GetState(row.PerceiverId).Emotions));
+                        break;
+
+                    case StepKind.InformationTransfer:
+                        Engine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
+                        break;
+                }
             }
 
             var sb = new StringBuilder(BuildResultsSummary(RegisteredNpcIds));
@@ -177,6 +215,7 @@ public sealed class SimulationSession
         Actions = new ActionDictionary();
         Engine = new SocialDynamicsEngine(Graph, Actions);
         _emotionSamples.Clear();
+        _lastEvents.Clear();
         _nextEntityId = 1;
         _nextActionId = 1;
         CurrentFilePath = null;
@@ -187,7 +226,7 @@ public sealed class SimulationSession
     public async Task<string> SaveToAsync(string path, IReadOnlyList<EventRow> events, CancellationToken cancellationToken = default)
     {
         var eventSnapshots = events
-            .Select(e => new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, e.Dc, e.Time))
+            .Select(e => new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, e.Dc, e.Time, e.Status, e.Certainty, e.Kind))
             .ToList();
         var json = SnapshotJson.Serialize(SnapshotMapper.Capture(Engine, eventSnapshots));
 
@@ -266,6 +305,126 @@ public sealed class SimulationSession
 
     /// <summary>Все собранные семплы эмоций (для графика во времени).</summary>
     public IReadOnlyList<EmotionSample> SampleEmotions() => _emotionSamples;
+
+    /// <summary>
+    /// Семплы эмоций на регулярной временной сетке. Создаёт временный движок из последнего конфига,
+    /// воспроизводит накопленные события и вызывает <see cref="SocialDynamicsEngine.AdvanceTo(float)"/>
+    /// в <paramref name="pointCount"/> равноудалённых точках, считывая эмоции всех NPC.
+    /// </summary>
+    public IReadOnlyList<EmotionSample> SampleEmotions(int pointCount)
+    {
+        if (pointCount <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pointCount), "Количество точек должно быть положительным.");
+        }
+
+        if (_lastEvents.Count == 0)
+        {
+            return Array.Empty<EmotionSample>();
+        }
+
+        var engine = BuildEngineFromConfig(_lastConfig);
+        ReplayEvents(engine, _lastEvents);
+
+        float maxTime = _lastEvents.Max(e => e.Time);
+        if (maxTime <= 0f || pointCount == 1)
+        {
+            engine.AdvanceTo(0f);
+            return engine.RegisteredNpcIds
+                .Select(id => new EmotionSample(id, 0f, engine.GetState(id).Emotions))
+                .ToList();
+        }
+
+        var samples = new List<EmotionSample>(pointCount * engine.RegisteredNpcIds.Count);
+        for (int i = 0; i < pointCount; i++)
+        {
+            float time = i * maxTime / (pointCount - 1);
+            engine.AdvanceTo(time);
+            foreach (var npcId in engine.RegisteredNpcIds)
+            {
+                samples.Add(new EmotionSample(npcId, time, engine.GetState(npcId).Emotions));
+            }
+        }
+
+        return samples;
+    }
+
+    /// <summary>Создаёт новый движок из конфигурации таблиц, не меняя текущий Session.</summary>
+    private static SocialDynamicsEngine BuildEngineFromConfig(SessionConfig config)
+    {
+        var graph = new DeepGraph();
+        var actions = new ActionDictionary();
+        var engine = new SocialDynamicsEngine(graph, actions);
+
+        foreach (var npc in config.Npcs)
+        {
+            var state = engine.RegisterNpc(npc.EntityId);
+            state.Personality = new Personality(npc.Extraversion, npc.Neuroticism);
+            graph.AddNodeOrThrow(new Node(npc.EntityId));
+        }
+
+        foreach (var action in config.Actions)
+        {
+            actions.SetEffect(new ActionId(action.ActionId), action.Effect);
+        }
+
+        foreach (var attitude in config.Attitudes)
+        {
+            if (engine.TryGetState(attitude.OwnerId, out var state))
+            {
+                state.Appraisal.SetAttitude(attitude.TargetEntityId, attitude.Value);
+            }
+        }
+
+        foreach (var praise in config.Praises)
+        {
+            if (engine.TryGetState(praise.OwnerId, out var state))
+            {
+                state.Appraisal.SetPraise(new ActionId(praise.ActionId), praise.Value);
+            }
+        }
+
+        foreach (var relation in config.InitialRelations)
+        {
+            if (engine.TryGetState(relation.FromId, out _) && engine.TryGetState(relation.ToId, out _) && relation.FromId != relation.ToId)
+            {
+                engine.SetInitialRelation(
+                    relation.FromId,
+                    relation.ToId,
+                    new SocialRelation(relation.Liking, relation.Dominance, relation.Familiarity, relation.Solidarity));
+            }
+        }
+
+        return engine;
+    }
+
+    /// <summary>Применяет шаги сценария к движку в порядке возрастания времени.</summary>
+    private static void ReplayEvents(SocialDynamicsEngine engine, IReadOnlyList<EventRow> events)
+    {
+        foreach (var row in events.OrderBy(e => e.Time))
+        {
+            switch (row.Kind)
+            {
+                case StepKind.Event:
+                    var evt = new GameEvent(
+                        row.AgentId,
+                        new ActionId(row.ActionId),
+                        row.PatientId,
+                        row.Status,
+                        row.Certainty);
+                    engine.Perceive(row.PerceiverId, evt, row.Time);
+                    break;
+
+                case StepKind.Observation:
+                    engine.ObserveExpression(row.PerceiverId, row.PatientId, row.Time);
+                    break;
+
+                case StepKind.InformationTransfer:
+                    engine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
+                    break;
+            }
+        }
+    }
 
     /// <summary>Идентификаторы всех зарегистрированных NPC в порядке возрастания.</summary>
     public IReadOnlyList<int> RegisteredNpcIds => Engine.RegisteredNpcIds;
@@ -351,12 +510,14 @@ public sealed class SimulationSession
         IReadOnlyList<NpcConfig> Npcs,
         IReadOnlyList<ActionConfig> Actions,
         IReadOnlyList<AttitudeConfig> Attitudes,
-        IReadOnlyList<PraiseConfig> Praises)
+        IReadOnlyList<PraiseConfig> Praises,
+        IReadOnlyList<InitialRelationConfig> InitialRelations)
     {
         public static SessionConfig Empty { get; } = new(
             Array.Empty<NpcConfig>(),
             Array.Empty<ActionConfig>(),
             Array.Empty<AttitudeConfig>(),
-            Array.Empty<PraiseConfig>());
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
     }
 }

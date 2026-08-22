@@ -58,6 +58,8 @@ public partial class MainWindow : Window
 
     public ObservableCollection<PraiseRow> Praises { get; } = new();
 
+    public ObservableCollection<InitialRelationRow> InitialRelations { get; } = new();
+
     public ObservableCollection<RumorRow> Rumors { get; } = new();
 
     public ObservableCollection<StoredRumorItem> StoredRumors { get; } = new();
@@ -107,6 +109,7 @@ public partial class MainWindow : Window
         int affectedRows =
             Attitudes.Count(r => r.OwnerId == id || r.TargetEntityId == id) +
             Praises.Count(r => r.OwnerId == id) +
+            InitialRelations.Count(r => r.FromId == id || r.ToId == id) +
             Events.Count(r => r.PerceiverId == id || r.AgentId == id || r.PatientId == id) +
             Rumors.Count(r => r.SourceId == id || r.ListenerId == id || r.AgentId == id || r.PatientId == id);
 
@@ -149,6 +152,15 @@ public partial class MainWindow : Window
             if (Praises[i].OwnerId == entityId)
             {
                 Praises.RemoveAt(i);
+            }
+        }
+
+        for (int i = InitialRelations.Count - 1; i >= 0; i--)
+        {
+            var relation = InitialRelations[i];
+            if (relation.FromId == entityId || relation.ToId == entityId)
+            {
+                InitialRelations.RemoveAt(i);
             }
         }
 
@@ -277,6 +289,25 @@ public partial class MainWindow : Window
         }
     }
 
+    private void AddInitialRelation_Click(object sender, RoutedEventArgs e)
+    {
+        int fromId = Npcs.Count > 0 ? Npcs[0].EntityId : 0;
+        int toId = Npcs.Count > 1 ? Npcs[1].EntityId : fromId;
+        InitialRelations.Add(new InitialRelationRow(_engine, fromId, toId, InitialRelationWouldDuplicate));
+    }
+
+    private void DeleteInitialRelation_Click(object sender, RoutedEventArgs e)
+    {
+        if (InitialRelationGrid.SelectedItem is InitialRelationRow row)
+        {
+            InitialRelations.Remove(row);
+        }
+    }
+
+    private bool InitialRelationWouldDuplicate(InitialRelationRow row, int fromId, int toId) =>
+        fromId != 0 && toId != 0 && fromId != toId &&
+        InitialRelations.Any(r => !ReferenceEquals(r, row) && r.FromId == fromId && r.ToId == toId);
+
     private void AddRumor_Click(object sender, RoutedEventArgs e)
     {
         int sourceId = Npcs.Count > 0 ? Npcs[0].EntityId : 0;
@@ -323,17 +354,19 @@ public partial class MainWindow : Window
 
         try
         {
-            // Передача = ретрансляция (certainty деградирует за хоп) + восприятие слуха как
-            // события Ochs через PerceiveRumor. Метод возвращает флаг принятия, нужный для
-            // сообщения «принят/отвергнут» (п. 3.2 задания).
+            // E6-W11: используем RelayAndPerceive — он выполняет ретрансляцию и восприятие
+            // слуха как события Ochs в одной атомарной операции ядра.
             var parameters = new RumorParameters();
             var relayed = item!.ForRelay(row.SourceId, parameters.HopDecay, row.Time);
-            bool accepted = _engine.PerceiveRumor(row.ListenerId, relayed, row.Time, parameters);
+            bool relayOk = _engine.RelayAndPerceive(
+                row.SourceId, row.ListenerId, item, row.Time, out bool accepted, parameters);
 
             MessageBox.Show(
-                accepted
-                    ? $"Слух принят (certainty после передачи: {relayed.Certainty:F2})"
-                    : "Слух отвергнут (недостаточное доверие к источнику / вес знания).",
+                !relayOk
+                    ? "Слух не может быть передан: источник не владеет этим знанием."
+                    : accepted
+                        ? $"Слух принят. Исходная уверенность: {item.Certainty:F2}, итоговая: {relayed.Certainty:F2}."
+                        : $"Слух отвергнут (недостаточное доверие к источнику / вес знания). Исходная уверенность: {item.Certainty:F2}, итоговая: {relayed.Certainty:F2}.",
                 "Результат передачи", MessageBoxButton.OK, MessageBoxImage.Information);
 
             if (accepted)
@@ -479,6 +512,7 @@ public partial class MainWindow : Window
         Events.Clear();
         Attitudes.Clear();
         Praises.Clear();
+        InitialRelations.Clear();
         Rumors.Clear();
         StoredRumors.Clear();
 
@@ -506,8 +540,12 @@ public partial class MainWindow : Window
         var actions = Actions.Select(a => new ActionConfig(a.ActionId, a.Effect)).ToList();
         var attitudes = Attitudes.Select(a => new AttitudeConfig(a.OwnerId, a.TargetEntityId, a.Attitude)).ToList();
         var praises = Praises.Select(p => new PraiseConfig(p.OwnerId, p.ActionId, p.Praise)).ToList();
+        var initialRelations = InitialRelations
+            .Where(r => r.FromId != 0 && r.ToId != 0 && r.FromId != r.ToId)
+            .Select(r => new InitialRelationConfig(r.FromId, r.ToId, r.Liking, r.Dominance, r.Familiarity, r.Solidarity))
+            .ToList();
 
-        _session.ResetPreservingConfig(npcs, actions, attitudes, praises);
+        _session.ResetPreservingConfig(npcs, actions, attitudes, praises, initialRelations);
 
         var npcIds = new HashSet<int>(npcs.Select(n => n.EntityId));
 
@@ -546,6 +584,17 @@ public partial class MainWindow : Window
             Praises.Add(new PraiseRow(_engine, praise.OwnerId, praise.ActionId, PraiseWouldDuplicate));
         }
 
+        InitialRelations.Clear();
+        foreach (var relation in initialRelations)
+        {
+            if (!npcIds.Contains(relation.FromId) || !npcIds.Contains(relation.ToId))
+            {
+                continue;
+            }
+
+            InitialRelations.Add(new InitialRelationRow(_engine, relation.FromId, relation.ToId, InitialRelationWouldDuplicate));
+        }
+
         StoredRumors.Clear();
         RebuildAgentOptions();
     }
@@ -557,6 +606,7 @@ public partial class MainWindow : Window
         Events.Clear();
         Attitudes.Clear();
         Praises.Clear();
+        InitialRelations.Clear();
         Rumors.Clear();
         StoredRumors.Clear();
         // Сэмплы эмоций и счётчики id уже сброшены в Session.LoadFrom.
@@ -586,16 +636,55 @@ public partial class MainWindow : Window
             }
         }
 
+        // Начальные отношения между NPC восстанавливаются из прямых рёбер графа.
+        var npcIdSet = new HashSet<int>(snapshot.Npcs.Select(n => n.EntityId));
+        foreach (var fromNpc in snapshot.Npcs)
+        {
+            var fromNode = _graph.GetNode(fromNpc.EntityId);
+            if (fromNode is null)
+            {
+                continue;
+            }
+
+            foreach (var toNpc in snapshot.Npcs)
+            {
+                if (fromNpc.EntityId == toNpc.EntityId)
+                {
+                    continue;
+                }
+
+                var toNode = _graph.GetNode(toNpc.EntityId);
+                if (toNode is null)
+                {
+                    continue;
+                }
+
+                if (_graph.GetEdge<SocialRelation>(fromNode, toNode)?.Relationship is SocialRelation relation)
+                {
+                    InitialRelations.Add(new InitialRelationRow(
+                        _engine, fromNpc.EntityId, toNpc.EntityId, InitialRelationWouldDuplicate)
+                    {
+                        Liking = relation.Liking,
+                        Dominance = relation.Dominance,
+                        Familiarity = relation.Familiarity,
+                        Solidarity = relation.Solidarity,
+                    });
+                }
+            }
+        }
+
         // События сценария сохраняются в снапшоте (опционально, с версии 2).
         foreach (var evt in snapshot.Events ?? Array.Empty<EventSnapshot>())
         {
             Events.Add(new EventRow
             {
+                Kind = evt.Kind,
                 PerceiverId = evt.PerceiverId,
                 AgentId = evt.AgentId,
                 ActionId = evt.ActionId,
                 PatientId = evt.PatientId,
-                Dc = evt.Dc,
+                Status = evt.Status,
+                Certainty = evt.Certainty,
                 Time = evt.Time,
             });
         }
@@ -719,7 +808,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var samples = _session.SampleEmotions()
+        var samples = _session.SampleEmotions(100)
             .Where(s => s.NpcId == selected.EntityId)
             .OrderBy(s => s.Time)
             .ToList();
@@ -858,11 +947,13 @@ public partial class MainWindow : Window
             }
         }
 
-        // Indirect-рёбра (ownerId != fromId, п. 4 задания): знания узлов о чужих парах —
-        // пунктирная серая линия, чтобы отличать от direct с первого взгляда.
+        // Indirect-рёбра (ownerId != fromId): знания узлов о чужих парах.
+        // E6-W12: ActionKnowledge и SocialRelation рисуются разными стилями;
+        // certainty ищется по точному ключу (from, to, type) через словарь.
         var rumorsByOwner = Npcs.ToDictionary(
             n => n.EntityId,
-            n => _engine.RumorsOf(n.EntityId).ToList());
+            n => _engine.RumorsOf(n.EntityId)
+                .ToDictionary(r => (r.FromId, r.ToId, r.Relationship.GetType())));
 
         foreach (var owner in Npcs)
         {
@@ -874,27 +965,33 @@ public partial class MainWindow : Window
 
             if (!rumorsByOwner.TryGetValue(owner.EntityId, out var ownerRumors))
             {
-                ownerRumors = new List<KnowledgeItem>();
+                ownerRumors = new Dictionary<(int, int, Type), KnowledgeItem>();
             }
 
             foreach (var indirect in _graph.GetIndirectEdges(ownerNode))
             {
                 int fromId = indirect.From.EntityId;
                 int toId = indirect.To.EntityId;
+                Type relationshipType = indirect.Relationship.GetType();
 
                 var edge = graph.AddEdge(fromId.ToString(), toId.ToString());
-                edge.Attr.Color = Microsoft.Msagl.Drawing.Color.Gray;
-                edge.Attr.AddStyle(Microsoft.Msagl.Drawing.Style.Dashed);
 
-                // Certainty — из хранилища слухов владельца, если соответствующий слух есть.
-                var rumor = ownerRumors.FirstOrDefault(r =>
-                    r.FromId == fromId &&
-                    r.ToId == toId &&
-                    r.Relationship.GetType() == indirect.Relationship.GetType());
+                if (relationshipType == typeof(ActionKnowledge))
+                {
+                    edge.Attr.Color = Microsoft.Msagl.Drawing.Color.Orange;
+                    edge.Attr.AddStyle(Microsoft.Msagl.Drawing.Style.Dotted);
+                }
+                else
+                {
+                    edge.Attr.Color = Microsoft.Msagl.Drawing.Color.Gray;
+                    edge.Attr.AddStyle(Microsoft.Msagl.Drawing.Style.Dashed);
+                }
 
-                edge.LabelText = rumor is not null
-                    ? $"знание {owner.EntityId}: {fromId}→{toId}, certainty={rumor.Certainty:F2}"
-                    : $"знание {owner.EntityId}: {fromId}→{toId}";
+                string certaintyText = ownerRumors.TryGetValue((fromId, toId, relationshipType), out var rumor)
+                    ? $", certainty={rumor.Certainty:F2}"
+                    : string.Empty;
+
+                edge.LabelText = $"знание {owner.EntityId}: {fromId}→{toId}{certaintyText}";
             }
         }
 

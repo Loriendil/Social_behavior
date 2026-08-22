@@ -98,16 +98,23 @@ public sealed record RumorSnapshot(
     [property: JsonPropertyName("time")] float Time);
 
 /// <summary>
-/// Сериализуемое представление одного события сценария.
+/// Сериализуемое представление одного шага сценария.
 /// </summary>
-/// <param name="PerceiverId">Кто воспринимает событие.</param>
+/// <param name="PerceiverId">
+/// Для события — кто воспринимает; для наблюдения — наблюдатель;
+/// для передачи информации — говорящий.
+/// </param>
 /// <param name="AgentId">Агент события (кто совершил действие).</param>
 /// <param name="ActionId">Идентификатор действия.</param>
-/// <param name="PatientId">Пациент события (над кем совершено действие).</param>
+/// <param name="PatientId">
+/// Для события — пациент; для наблюдения — тот, кого наблюдают;
+/// для передачи информации — слушающий.
+/// </param>
 /// <param name="Dc">Достоверность события ∈ [0,1] (вычисляемая, сохраняется для обратной совместимости).</param>
-/// <param name="Time">Момент времени события.</param>
+/// <param name="Time">Момент времени шага.</param>
 /// <param name="Status">Статус события (с версии 4).</param>
-/// <param name="Certainty">Уверенность в событии при статусе Prospective (с версии 4).</param>
+/// <param name="Certainty">Уверенность в событии при статусе Prospective; для передачи информации — конфиденциальность.</param>
+/// <param name="Kind">Тип шага (с версии 5).</param>
 public sealed record EventSnapshot(
     [property: JsonPropertyName("perceiverId")] int PerceiverId,
     [property: JsonPropertyName("agentId")] int AgentId,
@@ -116,4 +123,5 @@ public sealed record EventSnapshot(
     [property: JsonPropertyName("dc")] float Dc,
     [property: JsonPropertyName("time")] float Time,
     [property: JsonPropertyName("status")] EventStatus Status = EventStatus.Occurred,
-    [property: JsonPropertyName("certainty")] float Certainty = 1f);
+    [property: JsonPropertyName("certainty")] float Certainty = 1f,
+    [property: JsonPropertyName("kind")] StepKind Kind = StepKind.Event);
