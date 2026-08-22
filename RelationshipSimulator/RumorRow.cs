@@ -5,6 +5,7 @@ using System.Text.Json;
 using RelationshipCore;
 using RelationshipCore.Dynamics;
 using RelationshipCore.Learning;
+using RelationshipCore.Persistence;
 
 namespace RelationshipSimulator;
 
@@ -16,14 +17,8 @@ namespace RelationshipSimulator;
 /// </summary>
 public sealed class RumorRow : INotifyPropertyChanged
 {
-    /// <summary>Тип знания «Действие» — слух вида «агент совершил действие над пациентом».</summary>
-    public const string KindAction = "Действие";
-
-    /// <summary>Тип знания «Отношение» — слух о чужом отношении (JSON SocialRelation).</summary>
-    public const string KindRelation = "Отношение";
-
-    /// <summary>Варианты для колонки «Тип знания»; по умолчанию — «Действие» (основной сценарий).</summary>
-    public static IReadOnlyList<string> KnowledgeKinds { get; } = new[] { KindAction, KindRelation };
+    /// <summary>Варианты для колонки «Тип знания» (E5-C14).</summary>
+    public static IReadOnlyList<KnowledgeKind> KnowledgeKinds { get; } = new[] { KnowledgeKind.Action, KnowledgeKind.Relation };
 
     /// <summary>Шаблон JSON для типа «Отношение» (тот же, что подставлялся раньше при добавлении строки).</summary>
     public const string RelationTemplate =
@@ -34,7 +29,7 @@ public sealed class RumorRow : INotifyPropertyChanged
     private string _knowledge = "";
     private float _certainty = 1f;
     private float _time;
-    private string _knowledgeKind = KindAction;
+    private KnowledgeKind _knowledgeKind = KnowledgeKind.Action;
     private int _agentId;
     private int _actionId;
     private int _patientId;
@@ -94,8 +89,8 @@ public sealed class RumorRow : INotifyPropertyChanged
         }
     }
 
-    /// <summary>Тип знания: <see cref="KindAction"/> или <see cref="KindRelation"/>.</summary>
-    public string KnowledgeKind
+    /// <summary>Тип знания: <see cref="KnowledgeKind.Action"/> или <see cref="KnowledgeKind.Relation"/>.</summary>
+    public KnowledgeKind KnowledgeKind
     {
         get => _knowledgeKind;
         set
@@ -118,7 +113,7 @@ public sealed class RumorRow : INotifyPropertyChanged
     }
 
     /// <summary>True, если выбран тип «Действие»: ComboBox агента/действия/пациента активны, «Знание» read-only.</summary>
-    public bool IsActionKnowledge => _knowledgeKind == KindAction;
+    public bool IsActionKnowledge => _knowledgeKind == KnowledgeKind.Action;
 
     /// <summary>Агент слуха-действия (кто совершил действие).</summary>
     public int AgentId
@@ -199,73 +194,55 @@ public sealed class RumorRow : INotifyPropertyChanged
             return false;
         }
 
-        var root = document.RootElement;
-
-        // Если в JSON есть "kind":"action" — строим знание-действие (ActionKnowledge);
-        // иначе — прежний путь (знание-отношение SocialRelation).
-        if (root.TryGetProperty("kind", out var kindElement) && kindElement.GetString() == "action")
+        using (document)
         {
-            return TryBuildActionKnowledgeItem(root, out item, out error);
-        }
+            var root = document.RootElement;
 
-        if (!root.TryGetProperty("fromId", out var fromIdElement) ||
-            !root.TryGetProperty("toId", out var toIdElement) ||
-            !root.TryGetProperty("relationship", out var relationshipElement))
-        {
-            error = "Ожидаются поля fromId, toId и relationship.";
-            return false;
-        }
+            // Если в JSON есть "kind":"action" — строим знание-действие (ActionKnowledge);
+            // иначе — прежний путь (знание-отношение SocialRelation).
+            if (root.TryGetProperty("kind", out var kindElement) && kindElement.GetString() == "action")
+            {
+                return TryBuildActionKnowledgeItem(root, out item, out error);
+            }
 
-        if (fromIdElement.ValueKind != JsonValueKind.Number || !fromIdElement.TryGetInt32(out int fromId))
-        {
-            error = "Поле fromId должно быть целым числом.";
-            return false;
-        }
+            if (!root.TryGetProperty("fromId", out var fromIdElement) ||
+                !root.TryGetProperty("toId", out var toIdElement) ||
+                !root.TryGetProperty("relationship", out var relationshipElement))
+            {
+                error = "Ожидаются поля fromId, toId и relationship.";
+                return false;
+            }
 
-        if (toIdElement.ValueKind != JsonValueKind.Number || !toIdElement.TryGetInt32(out int toId))
-        {
-            error = "Поле toId должно быть целым числом.";
-            return false;
-        }
+            if (fromIdElement.ValueKind != JsonValueKind.Number || !fromIdElement.TryGetInt32(out int fromId))
+            {
+                error = "Поле fromId должно быть целым числом.";
+                return false;
+            }
 
-        if (!TryParseRelationship(relationshipElement, out var relationship, out error))
-        {
-            return false;
-        }
+            if (toIdElement.ValueKind != JsonValueKind.Number || !toIdElement.TryGetInt32(out int toId))
+            {
+                error = "Поле toId должно быть целым числом.";
+                return false;
+            }
 
-        item = new KnowledgeItem(fromId, toId, relationship!, _certainty, _sourceId, _time);
-        error = string.Empty;
-        return true;
+            if (!TryParseRelationship(relationshipElement, out var relationship, out error))
+            {
+                return false;
+            }
+
+            item = new KnowledgeItem(fromId, toId, relationship!, _certainty, _sourceId, _time);
+            error = string.Empty;
+            return true;
+        }
     }
 
     /// <summary>
-    /// Форматирует принятый слух в читаемую строку для панели «Слухи NPC».
+    /// Форматирует принятый слух в читаемую строку для панели «Слухи NPC» через реестр сериализаторов.
     /// </summary>
-    public static string FormatStoredKnowledge(KnowledgeItem item)
-    {
-        if (item.Relationship is ActionKnowledge actionKnowledge)
-        {
-            return string.Format(
-                CultureInfo.InvariantCulture,
-                "{{\"type\":\"ActionKnowledge\",\"agentId\":{0},\"actionId\":{1},\"patientId\":{2}}}",
-                actionKnowledge.AgentId,
-                actionKnowledge.ActionValue,
-                actionKnowledge.PatientId);
-        }
-
-        if (item.Relationship is SocialRelation sr)
-        {
-            return string.Format(
-                CultureInfo.InvariantCulture,
-                "{{\"type\":\"SocialRelation\",\"liking\":{0:F2},\"dominance\":{1:F2},\"familiarity\":{2:F2},\"solidarity\":{3:F2}}}",
-                sr.Liking,
-                sr.Dominance,
-                sr.Familiarity,
-                sr.Solidarity);
-        }
-
-        return item.Relationship.GetType().Name;
-    }
+    public static string FormatStoredKnowledge(KnowledgeItem item) =>
+        RelationshipSerialization.TryWrite(item.Relationship, RelationshipSerializerRegistry.Default, out var json, out _)
+            ? json!
+            : item.Relationship.GetType().Name;
 
     /// <summary>
     /// Строит <see cref="KnowledgeItem"/> со знанием-действием из JSON вида
@@ -315,54 +292,8 @@ public sealed class RumorRow : INotifyPropertyChanged
         return true;
     }
 
-    private static bool TryParseRelationship(JsonElement element, out RelationshipCore.IRelationship? relationship, out string error)
-    {
-        relationship = null;
-
-        if (element.ValueKind != JsonValueKind.Object)
-        {
-            error = "Поле relationship должно быть объектом.";
-            return false;
-        }
-
-        if (!element.TryGetProperty("type", out var typeElement) ||
-            typeElement.GetString() is not "SocialRelation")
-        {
-            error = "Поле relationship.type должно быть 'SocialRelation'.";
-            return false;
-        }
-
-        if (!TryGetSingle(element, "liking", out float liking, out error) ||
-            !TryGetSingle(element, "dominance", out float dominance, out error) ||
-            !TryGetSingle(element, "familiarity", out float familiarity, out error) ||
-            !TryGetSingle(element, "solidarity", out float solidarity, out error))
-        {
-            return false;
-        }
-
-        relationship = new SocialRelation(liking, dominance, familiarity, solidarity);
-        error = string.Empty;
-        return true;
-    }
-
-    private static bool TryGetSingle(JsonElement element, string propertyName, out float value, out string error)
-    {
-        if (!element.TryGetProperty(propertyName, out var property))
-        {
-            value = 0f;
-            error = $"В relationship отсутствует поле '{propertyName}'.";
-            return false;
-        }
-
-        if (!property.TryGetSingle(out value))
-        {
-            error = $"Поле relationship.{propertyName} должно быть числом.";
-            return false;
-        }
-
-        error = string.Empty;
-        return true;
-    }
+    private static bool TryParseRelationship(JsonElement element, out RelationshipCore.IRelationship? relationship, out string error) =>
+        RelationshipSerialization.TryRead(element, RelationshipSerializerRegistry.Default, out relationship, out error);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

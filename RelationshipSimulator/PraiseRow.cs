@@ -13,14 +13,16 @@ namespace RelationshipSimulator;
 public sealed class PraiseRow : INotifyPropertyChanged
 {
     private readonly SocialDynamicsEngine _engine;
+    private readonly Func<PraiseRow, int, int, bool>? _isDuplicate;
     private int _ownerId;
     private int _actionId;
 
-    public PraiseRow(SocialDynamicsEngine engine, int ownerId, int actionId)
+    public PraiseRow(SocialDynamicsEngine engine, int ownerId, int actionId, Func<PraiseRow, int, int, bool>? isDuplicate = null)
     {
         _engine = engine;
         _ownerId = ownerId;
         _actionId = actionId;
+        _isDuplicate = isDuplicate;
     }
 
     public int OwnerId
@@ -28,6 +30,12 @@ public sealed class PraiseRow : INotifyPropertyChanged
         get => _ownerId;
         set
         {
+            if (_isDuplicate?.Invoke(this, value, _actionId) == true)
+            {
+                OnPropertyChanged(); // откатить UI к прежнему значению
+                return;
+            }
+
             _ownerId = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Praise));
@@ -39,6 +47,12 @@ public sealed class PraiseRow : INotifyPropertyChanged
         get => _actionId;
         set
         {
+            if (_isDuplicate?.Invoke(this, _ownerId, value) == true)
+            {
+                OnPropertyChanged(); // откатить UI к прежнему значению
+                return;
+            }
+
             _actionId = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Praise));
@@ -59,19 +73,7 @@ public sealed class PraiseRow : INotifyPropertyChanged
         }
     }
 
-    private bool TryGetOwner(out NpcState owner)
-    {
-        try
-        {
-            owner = _engine.GetState(_ownerId);
-            return true;
-        }
-        catch (InvalidOperationException)
-        {
-            owner = null!;
-            return false;
-        }
-    }
+    private bool TryGetOwner(out NpcState owner) => _engine.TryGetState(_ownerId, out owner);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

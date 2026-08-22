@@ -78,19 +78,7 @@ public sealed class AttitudeRow : INotifyPropertyChanged
         }
     }
 
-    private bool TryGetOwner(out NpcState owner)
-    {
-        try
-        {
-            owner = _engine.GetState(_ownerId);
-            return true;
-        }
-        catch (InvalidOperationException)
-        {
-            owner = null!;
-            return false;
-        }
-    }
+    private bool TryGetOwner(out NpcState owner) => _engine.TryGetState(_ownerId, out owner);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

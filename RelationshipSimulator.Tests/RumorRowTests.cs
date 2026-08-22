@@ -40,7 +40,7 @@ public class RumorRowTests
     [InlineData("not json", "Некорректный JSON")]
     [InlineData("{\"toId\":2,\"relationship\":{}}", "Ожидаются поля fromId, toId и relationship.")]
     [InlineData("{\"fromId\":\"x\",\"toId\":2,\"relationship\":{}}", "Поле fromId должно быть целым числом.")]
-    [InlineData("{\"fromId\":1,\"toId\":2,\"relationship\":{\"type\":\"Other\"}}", "Поле relationship.type должно быть 'SocialRelation'.")]
+    [InlineData("{\"fromId\":1,\"toId\":2,\"relationship\":{\"type\":\"Other\"}}", "Неизвестный тип Relationship 'Other'.")]
     public void TryBuildKnowledgeItem_InvalidJson_ReturnsError(string knowledge, string expectedFragment)
     {
         var row = new RumorRow { Knowledge = knowledge };
@@ -103,7 +103,7 @@ public class RumorRowTests
         var row = new RumorRow();
 
         // По умолчанию — тип «Действие», JSON генерируется автоматически.
-        Assert.Equal(RumorRow.KindAction, row.KnowledgeKind);
+        Assert.Equal(KnowledgeKind.Action, row.KnowledgeKind);
         Assert.True(row.IsActionKnowledge);
         Assert.Equal("{\"kind\":\"action\",\"agentId\":0,\"actionId\":0,\"patientId\":0}", row.Knowledge);
 
@@ -119,13 +119,13 @@ public class RumorRowTests
     {
         var row = new RumorRow { AgentId = 1, ActionId = 2, PatientId = 3 };
 
-        row.KnowledgeKind = RumorRow.KindRelation;
+        row.KnowledgeKind = KnowledgeKind.Relation;
 
         Assert.False(row.IsActionKnowledge);
         Assert.Equal(RumorRow.RelationTemplate, row.Knowledge);
 
         // Переключение обратно — снова автогенерация из полей Агент/Действие/Пациент.
-        row.KnowledgeKind = RumorRow.KindAction;
+        row.KnowledgeKind = KnowledgeKind.Action;
         Assert.Equal("{\"kind\":\"action\",\"agentId\":1,\"actionId\":2,\"patientId\":3}", row.Knowledge);
     }
 

@@ -67,8 +67,6 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = this;
 
-        // DataGridComboBoxColumn не наследует DataContext окна, ItemsSource задаём из кода.
-        KnowledgeKindColumn.ItemsSource = RumorRow.KnowledgeKinds;
         UpdateFileIndicator();
     }
 
@@ -248,7 +246,7 @@ public partial class MainWindow : Window
     {
         int ownerId = Npcs.Count > 0 ? Npcs[0].EntityId : 0;
         int actionId = Actions.Count > 0 ? Actions[0].ActionId : 0;
-        Praises.Add(new PraiseRow(_engine, ownerId, actionId));
+        Praises.Add(new PraiseRow(_engine, ownerId, actionId, PraiseWouldDuplicate));
     }
 
     private void DeletePraise_Click(object sender, RoutedEventArgs e)
@@ -435,6 +433,12 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// Задача 2 (раунд правок 2): дубли по (OwnerId, ActionId) запрещены при редактировании.
+    /// </summary>
+    private bool PraiseWouldDuplicate(PraiseRow row, int ownerId, int actionId) =>
+        Praises.Any(r => !ReferenceEquals(r, row) && r.OwnerId == ownerId && r.ActionId == actionId);
+
+    /// <summary>
     /// «Файл → Новая симуляция» (п. 5.3): очищает все таблицы и пересоздаёт движок с нуля.
     /// </summary>
     private void NewSimulation_Click(object sender, RoutedEventArgs e)
@@ -507,7 +511,7 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            Praises.Add(new PraiseRow(_engine, praise.OwnerId, praise.ActionId));
+            Praises.Add(new PraiseRow(_engine, praise.OwnerId, praise.ActionId, PraiseWouldDuplicate));
         }
 
         StoredRumors.Clear();
@@ -545,7 +549,7 @@ public partial class MainWindow : Window
 
             foreach (var praise in npc.Praises)
             {
-                Praises.Add(new PraiseRow(_engine, npc.EntityId, praise.ActionId));
+                Praises.Add(new PraiseRow(_engine, npc.EntityId, praise.ActionId, PraiseWouldDuplicate));
             }
         }
 
@@ -582,10 +586,6 @@ public partial class MainWindow : Window
     private void MainTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         CommitAllGridEdits();
-    }
-
-    private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
-    {
     }
 
     /// <summary>
@@ -728,7 +728,7 @@ public partial class MainWindow : Window
             [EmotionKind.Anger] = (OxyColor.FromRgb(0x17, 0xBE, 0xCF), MarkerType.Square),
         };
 
-        foreach (var kind in Enum.GetValues<EmotionKind>())
+        foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
         {
             var config = emotionConfig[kind];
             var series = new LineSeries

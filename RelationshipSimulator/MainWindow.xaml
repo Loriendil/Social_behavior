@@ -6,7 +6,6 @@
         xmlns:local="clr-namespace:RelationshipSimulator"
         xmlns:oxy="http://oxyplot.org/wpf"
         mc:Ignorable="d"
-        PreviewMouseDown="Window_PreviewMouseDown"
         Title="RelationshipSimulator" Height="700" Width="1200">
     <Window.Resources>
         <!-- Задача 3: подсветка ячейки при невалидном вводе (Validation.HasError выставляется
@@ -21,6 +20,11 @@
             </Style.Triggers>
         </Style>
         <local:FloatConverter x:Key="FloatConverter" />
+        <local:KnowledgeKindConverter x:Key="KnowledgeKindConverter" />
+        <x:Array x:Key="KnowledgeKindValues" Type="local:KnowledgeKind">
+            <local:KnowledgeKind>Action</local:KnowledgeKind>
+            <local:KnowledgeKind>Relation</local:KnowledgeKind>
+        </x:Array>
     </Window.Resources>
     <Grid>
         <Grid.RowDefinitions>
@@ -60,7 +64,7 @@
                             <DataGridTextColumn Header="EntityId" Binding="{Binding EntityId}" IsReadOnly="True" Width="80"  />
                             <DataGridTextColumn Header="Extraversion [-1..1]" Width="160" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
-                                    <Binding Path="Extraversion" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                    <Binding Path="Extraversion" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
                                         <Binding.ValidationRules>
                                             <local:RangeValidationRule Min="-1" Max="1" />
                                         </Binding.ValidationRules>
@@ -69,7 +73,7 @@
                             </DataGridTextColumn>
                             <DataGridTextColumn Header="Neuroticism [-1..1]" Width="160" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
-                                    <Binding Path="Neuroticism" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                    <Binding Path="Neuroticism" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
                                         <Binding.ValidationRules>
                                             <local:RangeValidationRule Min="-1" Max="1" />
                                         </Binding.ValidationRules>
@@ -94,7 +98,7 @@
                             <DataGridTextColumn Header="ActionId" Binding="{Binding ActionId}" IsReadOnly="True" Width="80" />
                             <DataGridTextColumn Header="Эффект [-1..1]" Width="160" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
-                                    <Binding Path="Effect" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                    <Binding Path="Effect" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
                                         <Binding.ValidationRules>
                                             <local:RangeValidationRule Min="-1" Max="1"  />
                                         </Binding.ValidationRules>
@@ -124,7 +128,7 @@
                             <DataGridTextColumn Header="Цель (TargetEntityId)" Binding="{Binding TargetEntityId}" Width="150" />
                             <DataGridTextColumn Header="Attitude [-1..1]" Width="150" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
-                                    <Binding Path="Attitude" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                    <Binding Path="Attitude" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
                                         <Binding.ValidationRules>
                                             <local:RangeValidationRule Min="-1" Max="1"  />
                                         </Binding.ValidationRules>
@@ -146,7 +150,7 @@
                             <DataGridTextColumn Header="Действие (ActionId)" Binding="{Binding ActionId}" Width="140" />
                             <DataGridTextColumn Header="Praise [-1..1]" Width="150" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
-                                    <Binding Path="Praise" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                    <Binding Path="Praise" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
                                         <Binding.ValidationRules>
                                             <local:RangeValidationRule Min="-1" Max="1"  />
                                         </Binding.ValidationRules>
@@ -190,7 +194,7 @@
                             <DataGridTextColumn Header="Объект (patientId)" Binding="{Binding PatientId}" Width="120" />
                             <DataGridTextColumn Header="dc [0..1]" Width="90" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
-                                    <Binding Path="Dc" StringFormat="F2" Converter="{StaticResource FloatConverter}" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                    <Binding Path="Dc" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
                                         <Binding.ValidationRules>
                                             <local:RangeValidationRule Min="0" Max="1"  />
                                         </Binding.ValidationRules>
@@ -199,7 +203,7 @@
                             </DataGridTextColumn>
                             <DataGridTextColumn Header="Время [&gt;=0]" Width="90" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
-                                    <Binding Path="Time" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                    <Binding Path="Time" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
                                         <Binding.ValidationRules>
                                             <local:RangeValidationRule Min="0"  />
                                         </Binding.ValidationRules>
@@ -237,8 +241,25 @@
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Источник (SourceId)" Binding="{Binding SourceId}" Width="110" />
                             <DataGridTextColumn Header="Получатель (ListenerId)" Binding="{Binding ListenerId}" Width="130" />
-                            <DataGridComboBoxColumn x:Name="KnowledgeKindColumn" Header="Тип знания" Width="100"
-                                                    SelectedItemBinding="{Binding KnowledgeKind, UpdateSourceTrigger=PropertyChanged}" />
+                            <DataGridTemplateColumn Header="Тип знания" Width="100">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding KnowledgeKind, Converter={StaticResource KnowledgeKindConverter}}" VerticalAlignment="Center" Margin="2,0" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                                <DataGridTemplateColumn.CellEditingTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding Source={StaticResource KnowledgeKindValues}}"
+                                                  SelectedItem="{Binding KnowledgeKind, UpdateSourceTrigger=PropertyChanged}">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Converter={StaticResource KnowledgeKindConverter}}" />
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellEditingTemplate>
+                            </DataGridTemplateColumn>
                             <!-- Для типа «Действие»: три ComboBox (Агент/Действие/Пациент), активны только при IsActionKnowledge. -->
                             <DataGridTemplateColumn Header="Агент" Width="80">
                                 <DataGridTemplateColumn.CellTemplate>
@@ -287,7 +308,7 @@
                             </DataGridTemplateColumn>
                             <DataGridTextColumn Header="Уверенность [0..1]" Width="120" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
-                                    <Binding Path="Certainty" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                    <Binding Path="Certainty" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
                                         <Binding.ValidationRules>
                                             <local:RangeValidationRule Min="0" Max="1" />
                                         </Binding.ValidationRules>
@@ -296,7 +317,7 @@
                             </DataGridTextColumn>
                             <DataGridTextColumn Header="Время [&gt;=0]" Width="100" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
-                                    <Binding Path="Time" Converter="{StaticResource FloatConverter}" StringFormat="F2" ValidatesOnExceptions="True" NotifyOnValidationError="True">
+                                    <Binding Path="Time" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
                                         <Binding.ValidationRules>
                                             <local:RangeValidationRule Min="0" />
                                         </Binding.ValidationRules>
