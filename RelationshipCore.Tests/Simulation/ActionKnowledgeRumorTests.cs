@@ -28,9 +28,10 @@ public class ActionKnowledgeRumorTests
 
         engine.PerceiveRumor(5, rumor, time: 0f, Parameters);
 
-        // Эмоции совпадают (эпсилон 1e-4) с прямым Perceive того же события с dc = certainty.
+        // Эмоции совпадают (эпсилон 1e-4) с прямым Perceive того же события: Occurred с
+        // certainty слуха — знание о совершённом действии, а не об ожидаемом (R4-C4).
         var (directEngine, _) = CreateStand();
-        directEngine.Perceive(5, new GameEvent(1, Hit, 2, dc: certainty), time: 0f);
+        directEngine.Perceive(5, new GameEvent(1, Hit, 2, EventStatus.Occurred, certainty), time: 0f);
         foreach (EmotionKind kind in Enum.GetValues<EmotionKind>())
         {
             Assert.Equal(
@@ -38,17 +39,77 @@ public class ActionKnowledgeRumorTests
                 engine.GetState(5).Emotions[kind],
                 precision: 4);
         }
-        // Sanity: ветка effect<0 / attitude>0 при dc∈]0,1[ даёт Fear > 0.
-        Assert.True(engine.GetState(5).Emotions[EmotionKind.Fear] > 0f);
+        // Sanity: ветка effect<0 / attitude>0 при Occurred даёт Distress > 0 (не Fear).
+        Assert.True(engine.GetState(5).Emotions[EmotionKind.Distress] > 0f);
 
         // Ребро 5→1 (SocialRelation) создано конвейером Perceive, liking сместился в минус
-        // (Fear входит в LikingNegative по рис. 4 статьи Ochs).
+        // (Distress входит в LikingNegative по рис. 4 статьи Ochs).
         var edge = graph.GetEdge<SocialRelation>(graph.GetNode(5)!, graph.GetNode(1)!);
         Assert.NotNull(edge);
         Assert.True(((SocialRelation)edge.Relationship).Liking < 0f);
 
         // Слух принят и сохранён для ретрансляции.
         Assert.Single(engine.RumorsOf(5));
+    }
+
+    [Fact]
+    public void PerceiveRumor_AboutCompletedAction_ProducesDistressNotFear()
+    {
+        // Слух о СОВЕРШЁННОМ действии — это не ожидание будущего: даже при certainty < 1
+        // эмоция — distress (огорчение свершившимся фактом), а не fear/hope (R4-C4).
+        var (engine, _) = CreateStand();
+        var rumor = new KnowledgeItem(
+            fromId: 1,
+            toId: 2,
+            new ActionKnowledge(agentId: 1, actionId: Hit.Value, patientId: 2),
+            certainty: 0.6f,
+            sourceId: 4,
+            time: 0f);
+
+        engine.PerceiveRumor(5, rumor, time: 0f, Parameters);
+
+        var emotions = engine.GetState(5).Emotions;
+        Assert.True(emotions[EmotionKind.Distress] > 0f);
+        Assert.Equal(0f, emotions[EmotionKind.Fear], precision: 5);
+        Assert.Equal(0f, emotions[EmotionKind.Hope], precision: 5);
+    }
+
+    [Fact]
+    public void PerceiveRumor_LowerCertainty_ProducesWeakerEmotion()
+    {
+        // Certainty масштабирует интенсивность distress: тот же слух с certainty 0.4
+        // даёт ровно 0.4 от интенсивности при certainty 1.0.
+        var (engineCertain, _) = CreateStand();
+        var (engineUncertain, _) = CreateStand();
+
+        engineCertain.PerceiveRumor(5, BuildRumor(certainty: 1.0f), time: 0f, Parameters);
+        engineUncertain.PerceiveRumor(5, BuildRumor(certainty: 0.4f), time: 0f, Parameters);
+
+        float certain = engineCertain.GetState(5).Emotions[EmotionKind.Distress];
+        float uncertain = engineUncertain.GetState(5).Emotions[EmotionKind.Distress];
+        Assert.True(certain > 0f);
+        Assert.Equal(certain * 0.4f, uncertain, precision: 4);
+    }
+
+    private static KnowledgeItem BuildRumor(float certainty) =>
+        new(
+            fromId: 1,
+            toId: 2,
+            new ActionKnowledge(agentId: 1, actionId: Hit.Value, patientId: 2),
+            certainty: certainty,
+            sourceId: 4,
+            time: 0f);
+
+    [Fact]
+    public void PerceiveRumor_ZeroCertainty_NotAcceptedAndNoEmotion()
+    {
+        // Явная защита: слух с нулевой уверенностью не принимается и не доходит до ToEvent
+        // (Occurred-событие с certainty = 0 запрещено конструктором GameEvent).
+        var (engine, _) = CreateStand();
+
+        Assert.False(engine.PerceiveRumor(5, BuildRumor(certainty: 0f), time: 0f, Parameters));
+        Assert.Empty(engine.RumorsOf(5));
+        Assert.Equal(0f, engine.GetState(5).Emotions[EmotionKind.Distress], precision: 5);
     }
 
     [Fact]

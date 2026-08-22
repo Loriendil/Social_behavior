@@ -3,7 +3,9 @@ namespace RelationshipCore.Dynamics;
 /// <summary>
 /// Знание о совершённом действии — слух вида «agentId совершил actionId над patientId».
 /// Реализует <see cref="IActionCarrying"/>: при принятии слуха оркестратор превращает знание
-/// в <see cref="GameEvent"/> с dc = certainty слуха и прогоняет через обычный конвейер Perceive.
+/// в <see cref="GameEvent"/> со статусом Occurred и уверенностью слуха (R4-C4: действие уже
+/// совершено, поэтому это joy/distress, ослабленные неуверенностью, а не hope/fear)
+/// и прогоняет через обычный конвейер Perceive.
 /// Это не <see cref="SocialRelation"/>: никакой динамики отношений тип не несёт,
 /// только факт действия и структурное равенство по трём идентификаторам.
 /// </summary>
@@ -30,12 +32,13 @@ public sealed class ActionKnowledge : IRelationship, IActionCarrying
     }
 
     /// <summary>
-    /// Преобразует знание в событие модели Ochs ⟨agent, action, patient, dc⟩.
-    /// dc передаётся извне (certainty слуха); момент симуляции не входит в событие —
-    /// время задаётся вызывающей стороной при Perceive(perceiverId, evt, time) (E4-K10).
+    /// Преобразует знание в событие модели Ochs ⟨agent, action, patient, Occurred, certainty⟩.
+    /// Знание описывает совершённое действие, поэтому статус всегда Occurred, а certainty
+    /// слуха передаётся извне и масштабирует интенсивность эмоций. Момент симуляции не входит
+    /// в событие — время задаётся вызывающей стороной при Perceive(perceiverId, evt, time) (E4-K10).
     /// </summary>
-    public GameEvent? ToEvent(float dc) =>
-        new GameEvent(AgentId, new ActionId(ActionValue), PatientId, dc);
+    public GameEvent? ToEvent(float certainty) =>
+        new GameEvent(AgentId, new ActionId(ActionValue), PatientId, EventStatus.Occurred, certainty);
 
     /// <summary>Структурное равенство по тройке (AgentId, ActionValue, PatientId).</summary>
     public bool Matches(IRelationship other) =>

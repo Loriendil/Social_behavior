@@ -61,14 +61,18 @@ public readonly struct GameEvent
     public EventStatus Status { get; }
 
     /// <summary>
-    /// Уверенность в том, что событие произойдёт. Имеет смысл только при
-    /// <see cref="Status"/> == <see cref="EventStatus.Prospective"/>.
+    /// Уверенность воспринимающего. Для <see cref="EventStatus.Prospective"/> — уверенность
+    /// в том, что событие произойдёт; для <see cref="EventStatus.Occurred"/> — уверенность
+    /// в свершившемся факте (масштабирует интенсивность joy/distress, см. EmotionRules);
+    /// для <see cref="EventStatus.Disconfirmed"/> всегда 0.
     /// </summary>
     public float Certainty { get; }
 
     /// <summary>
-    /// Вычисляемая достоверность для совместимости со старой моделью: Occurred → 1,
-    /// Prospective → Certainty, Disconfirmed → 0.
+    /// Вычисляемая достоверность: Occurred → 1 (независимо от <see cref="Certainty"/>),
+    /// Prospective → Certainty, Disconfirmed → 0. Свойство совместимости со старым форматом
+    /// ⟨agent, action, patient, dc⟩; в новой логике оно НЕ должно использоваться —
+    /// работайте через <see cref="Status"/> + <see cref="Certainty"/>.
     /// </summary>
     public float Dc => Status switch
     {

@@ -6,7 +6,7 @@ namespace RelationshipCore.Tests;
 
 /// <summary>
 /// Тестовый тип relationship, который описывает действие и умеет превращаться в событие Ochs.
-/// Используется в тестах слухов для проверки стыковки с моделью Ochs через certainty=dc.
+/// Используется в тестах слухов для проверки стыковки с моделью Ochs через Occurred + certainty.
 /// </summary>
 internal sealed class ActionCarryingRelationship : IRelationship, IActionCarrying
 {
@@ -23,8 +23,8 @@ internal sealed class ActionCarryingRelationship : IRelationship, IActionCarryin
 
     public int PatientId { get; }
 
-    public GameEvent? ToEvent(float dc) =>
-        new GameEvent(AgentId, Action, PatientId, dc);
+    public GameEvent? ToEvent(float certainty) =>
+        new GameEvent(AgentId, Action, PatientId, EventStatus.Occurred, certainty);
 
     public bool Matches(IRelationship other) =>
         other is ActionCarryingRelationship r &&

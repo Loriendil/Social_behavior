@@ -22,6 +22,13 @@ public static class EmotionRules
         float effect = actions.GetEffect(evt.Action);
         float attitude = attitudeSource.GetAttitude(evt.PatientId);
 
+        // Единый множитель интенсивности для всех веток (R4-C4): слух о свершившемся
+        // действии (Occurred с Certainty < 1) даёт joy/distress, ослабленные неуверенностью,
+        // а не hope/fear. Disconfirmed: Certainty по определению 0, но интенсивность
+        // relief/disappointment не должна обнуляться — она определяется силой
+        // несбывшегося ожидания.
+        float intensityScale = evt.Status == EventStatus.Disconfirmed ? 1f : evt.Certainty;
+
         // Рис. 2: верхняя ветка — (effect >= 0 И attitude > 0) ИЛИ (effect < 0 И attitude < 0);
         // effect = 0 считается "положительным" наравне с effect > 0 — это НЕ обычный знак (sign(0) = 0),
         // поэтому нельзя использовать MathF.Sign(effect) напрямую.
@@ -35,12 +42,12 @@ public static class EmotionRules
             var desirabilityKind = DesirabilityEmotion(desirability, evt.Status);
             if (desirabilityKind is { } kind)
             {
-                builder.Set(kind, evt.Status == EventStatus.Prospective ? intensity * evt.Certainty : intensity);
+                builder.Set(kind, intensity * intensityScale);
             }
         }
 
         // Рис. 2: ветки pride/admiration/shame/anger отделены веткой dc=1 от prospect-эмоций,
-        // но это НЕ означает, что они доступны только очевидцу. Для слухов dc=certainty<1
+        // но это НЕ означает, что они доступны только очевидцу. Для слухов certainty<1
         // атрибутивные эмоции должны сохраняться, иначе вся система слухов теряет половину
         // модели атрибуции. Масштабирование на certainty — аналогично hope/fear.
         // При Disconfirmed ожидаемое событие не произошло, похвальное/постыдное действие совершено
@@ -49,7 +56,7 @@ public static class EmotionRules
         if (praise != 0f && evt.Status != EventStatus.Disconfirmed && evt.Certainty > 0f)
         {
             bool perceiverIsAgent = perceiverId == evt.AgentId;
-            builder.Set(PraiseEmotion(praise, perceiverIsAgent), MathF.Abs(praise) * evt.Certainty);
+            builder.Set(PraiseEmotion(praise, perceiverIsAgent), MathF.Abs(praise) * intensityScale);
         }
 
         return builder.Build();

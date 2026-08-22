@@ -452,8 +452,9 @@ public class MainWindowTests
             Assert.Equal(1, knowledge.ActionValue);
             Assert.Equal(2, knowledge.PatientId);
 
-            // Эмоции NPC 5 ненулевые (Fear > 0 при effect < 0 и attitude > 0).
-            Assert.True(engine.GetState(5).Emotions[EmotionKind.Fear] > 0f);
+            // Эмоции NPC 5 ненулевые (Distress > 0 при effect < 0 и attitude > 0 — слух о
+            // совершённом действии даёт Occurred-событие, R4-C4).
+            Assert.True(engine.GetState(5).Emotions[EmotionKind.Distress] > 0f);
 
             // Direct-ребро 5 → 1 с liking < 0.
             var directEdge = graph.GetEdge<SocialRelation>(graph.GetNode(5)!, graph.GetNode(1)!);

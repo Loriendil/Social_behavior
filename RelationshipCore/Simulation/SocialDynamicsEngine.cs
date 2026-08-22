@@ -296,10 +296,18 @@ public sealed class SocialDynamicsEngine
     /// доверия к источнику (§4.4.2, §6.2.1 дисс. О'Коннора). Вес присланного знания =
     /// сила знания × доверие к источнику × уверенность в слухе. Если знание принято,
     /// оно заменяет ранее принятый слух о той же паре и типе в хранилище слухов узла.
+    /// Слух с certainty ≤ 0 не принимается: он не несёт знания (вес обнуляется), а для
+    /// слухов о совершённых действиях Occurred-событие с нулевой уверенностью запрещено
+    /// конструктором <see cref="GameEvent"/> — явная защита вместо падения в ToEvent.
     /// </summary>
     public bool ReceiveRumor(int learnerId, KnowledgeItem item, float time, RumorParameters? parameters = null)
     {
         ArgumentNullException.ThrowIfNull(item);
+        if (item.Certainty <= 0f)
+        {
+            return false;
+        }
+
         var learner = Graph.GetNode(learnerId)
             ?? throw new InvalidOperationException($"Узел {learnerId} отсутствует в графе.");
 
@@ -485,7 +493,9 @@ public sealed class SocialDynamicsEngine
     /// Восприятие слуха как события модели Ochs: сначала принятие по доверию
     /// (<see cref="ReceiveRumor"/>), затем — если знание принято и отношение умеет
     /// отдавать связанное действие (<see cref="IActionCarrying"/>) — эмоциональная
-    /// реакция через обычный <see cref="Perceive"/> с dc = item.Certainty.
+    /// реакция через обычный <see cref="Perceive"/> с событием Occurred и уверенностью
+    /// item.Certainty (R4-C4). Слухи с certainty ≤ 0 отвергаются ещё в
+    /// <see cref="ReceiveRumor"/>, поэтому сюда нулевая уверенность не доходит.
     /// Возвращает <c>true</c>, если слух был принят (независимо от того, породил ли он эмоции).
     /// </summary>
     public bool PerceiveRumor(int perceiverId, KnowledgeItem item, float time, RumorParameters? parameters = null)

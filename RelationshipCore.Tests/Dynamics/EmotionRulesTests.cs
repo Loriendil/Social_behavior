@@ -162,6 +162,37 @@ public class EmotionRulesTests
     }
 
     [Fact]
+    public void ComputeStimulus_Disconfirmed_IntensityNotScaledByCertainty()
+    {
+        // R4-C4: единый множитель интенсивности не должен обнулять relief/disappointment —
+        // у Disconfirmed certainty по определению 0, а интенсивность определяется силой
+        // несбывшегося ожидания.
+        var (actions, appraisal) = BuildDictionaries(effect: -0.6f, attitude: 0.4f);
+        var evt = GameEvent.Disconfirmed(AgentId, Action, PatientId);
+
+        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+
+        // Нежелательное событие не произошло → relief с полной интенсивностью, без множителя 0.
+        float expectedIntensity = (0.4f + 0.6f) / 2f;
+        FloatAssert.Approximately(expectedIntensity, stimulus[EmotionKind.Relief]);
+    }
+
+    [Fact]
+    public void ComputeStimulus_OccurredWithPartialCertainty_ScalesIntensity()
+    {
+        // R4-C4: свершившееся событие, в котором воспринимающий не уверен (слух), даёт
+        // distress, ослабленное certainty — в отличие от hope/fear это эмоция о факте.
+        var (actions, appraisal) = BuildDictionaries(effect: -0.6f, attitude: 0.4f);
+        var evt = new GameEvent(AgentId, Action, PatientId, EventStatus.Occurred, certainty: 0.5f);
+
+        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+
+        float expectedIntensity = (0.4f + 0.6f) / 2f * 0.5f;
+        FloatAssert.Approximately(expectedIntensity, stimulus[EmotionKind.Distress]);
+        Assert.Equal(0f, stimulus[EmotionKind.Fear], precision: 5);
+    }
+
+    [Fact]
     public void EmotionRules_BranchesByStatusNotFloatComparison()
     {
         // Prospective с certainty=0 — это ещё не "не произошло", поэтому не должно давать

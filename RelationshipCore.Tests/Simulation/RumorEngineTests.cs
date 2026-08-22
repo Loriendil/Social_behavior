@@ -225,7 +225,7 @@ public class RumorEngineTests
     }
 
     [Fact]
-    public void PerceiveRumor_TriggersEmotionWithDc()
+    public void PerceiveRumor_TriggersEmotionWithCertainty()
     {
         var graph = new DeepGraph();
         var perceiver = new Node(1);
@@ -254,12 +254,12 @@ public class RumorEngineTests
 
         engine.PerceiveRumor(1, rumor, time: 0f, Parameters);
 
-        // Сравниваем с прямым вызовом Perceive с тем же dc.
+        // Сравниваем с прямым вызовом Perceive события Occurred с той же certainty (R4-C4).
         var directEngine = CreateDirectEngine();
-        directEngine.Perceive(1, new GameEvent(2, Arrest, 3, dc: certainty), time: 0f);
+        directEngine.Perceive(1, new GameEvent(2, Arrest, 3, EventStatus.Occurred, certainty), time: 0f);
 
-        Assert.Equal(directEngine.GetState(1).Emotions[EmotionKind.Fear], engine.GetState(1).Emotions[EmotionKind.Fear], precision: 5);
-        Assert.True(engine.GetState(1).Emotions[EmotionKind.Fear] > 0f);
+        Assert.Equal(directEngine.GetState(1).Emotions[EmotionKind.Distress], engine.GetState(1).Emotions[EmotionKind.Distress], precision: 5);
+        Assert.True(engine.GetState(1).Emotions[EmotionKind.Distress] > 0f);
     }
 
     [Fact]
@@ -303,7 +303,7 @@ public class RumorEngineTests
 
         // Эмоции не должны измениться после отвергнутого слуха (time 1, но decay не влияет,
         // т.к. не прошло время, а новый триггер отвергнут).
-        Assert.Equal(emotionsAfterStrong[EmotionKind.Fear], engine.GetState(1).Emotions[EmotionKind.Fear], precision: 5);
+        Assert.Equal(emotionsAfterStrong[EmotionKind.Distress], engine.GetState(1).Emotions[EmotionKind.Distress], precision: 5);
     }
 
     [Fact]
