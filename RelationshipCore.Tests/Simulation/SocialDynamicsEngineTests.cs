@@ -749,7 +749,7 @@ public class SocialDynamicsEngineTests
         Assert.False(engine.TryGetState(1, out _));
         Assert.Null(graph.GetNode(1));
         Assert.Empty(engine.RumorsOf(1));
-        Assert.Null(graph.GetEdge<SocialRelation>(graph.GetNode(2)!, graph.GetNode(1)!));
+        Assert.Empty(graph.GetDirectEdges(graph.GetNode(2)!));
     }
 
     [Fact]
@@ -764,7 +764,7 @@ public class SocialDynamicsEngineTests
 
         engine.RemoveNpc(1);
 
-        Assert.Null(graph.GetEdge<SocialRelation>(graph.GetNode(2)!, graph.GetNode(1)!));
+        Assert.Empty(graph.GetDirectEdges(graph.GetNode(2)!));
     }
 
     [Fact]

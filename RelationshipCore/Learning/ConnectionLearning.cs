@@ -28,6 +28,10 @@ public static class ConnectionLearning
     /// </summary>
     public static bool Learn(DeepGraph graph, INode learner, IEdge received, Func<IRelationship, float> weight)
     {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(learner);
+        ArgumentNullException.ThrowIfNull(received);
+        ArgumentNullException.ThrowIfNull(weight);
         var existing = graph.GetNodeEdge(learner, received.From, received.To, received.Relationship.GetType());
 
         if (existing is not null && weight(existing.Relationship) >= weight(received.Relationship))
@@ -40,8 +44,14 @@ public static class ConnectionLearning
     }
 
     /// <summary>Удобная перегрузка — принимает уже упакованное в ConnectionMessage ребро.</summary>
-    public static bool Learn(DeepGraph graph, INode learner, ConnectionMessage message, Func<IRelationship, float> weight) =>
-        Learn(graph, learner, message.Connection, weight);
+    public static bool Learn(DeepGraph graph, INode learner, ConnectionMessage message, Func<IRelationship, float> weight)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(learner);
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentNullException.ThrowIfNull(weight);
+        return Learn(graph, learner, message.Connection, weight);
+    }
 
     /// <summary>
     /// Оценивает присланное знание <paramref name="item"/> с точки зрения learner с учётом
@@ -62,6 +72,12 @@ public static class ConnectionLearning
         RumorParameters parameters,
         float existingStrength = -1f)
     {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(learner);
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(weight);
+        ArgumentNullException.ThrowIfNull(trustOf);
+        ArgumentNullException.ThrowIfNull(parameters);
         var source = graph.GetNode(item.SourceId)
             ?? throw new InvalidOperationException($"Узел-источник слуха {item.SourceId} отсутствует в графе.");
         var from = graph.GetNode(item.FromId)

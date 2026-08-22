@@ -20,6 +20,8 @@ public sealed class SocialDynamicsEngine
 
     public SocialDynamicsEngine(DeepGraph graph, ActionDictionary actions, EmotionThresholds? thresholds = null)
     {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(actions);
         Graph = graph;
         Actions = actions;
         Thresholds = thresholds ?? new EmotionThresholds();
@@ -101,6 +103,7 @@ public sealed class SocialDynamicsEngine
     /// </summary>
     public void SetInitialRelation(int fromId, int toId, SocialRelation relation)
     {
+        ArgumentNullException.ThrowIfNull(relation);
         var from = Graph.GetNode(fromId) ?? CreateAndRegisterNode(fromId);
         var to = Graph.GetNode(toId) ?? CreateAndRegisterNode(toId);
 
@@ -296,6 +299,7 @@ public sealed class SocialDynamicsEngine
     /// </summary>
     public bool ReceiveRumor(int learnerId, KnowledgeItem item, float time, RumorParameters? parameters = null)
     {
+        ArgumentNullException.ThrowIfNull(item);
         var learner = Graph.GetNode(learnerId)
             ?? throw new InvalidOperationException($"Узел {learnerId} отсутствует в графе.");
 
@@ -404,6 +408,7 @@ public sealed class SocialDynamicsEngine
     /// </summary>
     public bool RelayRumor(int tellerId, int listenerId, KnowledgeItem item, float time, RumorParameters? parameters = null)
     {
+        ArgumentNullException.ThrowIfNull(item);
         if (!TellerKnows(tellerId, item))
         {
             return false;
@@ -429,6 +434,7 @@ public sealed class SocialDynamicsEngine
         float time,
         RumorParameters? parameters = null)
     {
+        ArgumentNullException.ThrowIfNull(relationshipType);
         var item = RumorsOf(tellerId).FirstOrDefault(r =>
             r.FromId == fromId &&
             r.ToId == toId &&
@@ -462,6 +468,7 @@ public sealed class SocialDynamicsEngine
         out bool accepted,
         RumorParameters? parameters = null)
     {
+        ArgumentNullException.ThrowIfNull(item);
         var p = parameters ?? new RumorParameters();
         if (!TellerKnows(tellerId, item))
         {
@@ -483,6 +490,7 @@ public sealed class SocialDynamicsEngine
     /// </summary>
     public bool PerceiveRumor(int perceiverId, KnowledgeItem item, float time, RumorParameters? parameters = null)
     {
+        ArgumentNullException.ThrowIfNull(item);
         bool accepted = ReceiveRumor(perceiverId, item, time, parameters);
         if (!accepted)
         {

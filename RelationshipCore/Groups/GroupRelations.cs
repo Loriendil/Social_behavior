@@ -28,12 +28,20 @@ public enum KnowledgeSource
 public static class GroupRelations
 {
     /// <summary>Узлы, являющиеся прямыми MEMBER группы group (у кого прямое ребро member-&gt;group имеет Relationship MEMBER).</summary>
-    public static IReadOnlyList<INode> MembersOf(DeepGraph graph, INode group) =>
-        graph.WithRelationshipTo(group, MemberRelationship.Instance);
+    public static IReadOnlyList<INode> MembersOf(DeepGraph graph, INode group)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(group);
+        return graph.WithRelationshipTo(group, MemberRelationship.Instance);
+    }
 
     /// <summary>Группы, MEMBER'ом которых является member.</summary>
-    public static IReadOnlyList<INode> GroupsOf(DeepGraph graph, INode member) =>
-        graph.WithRelationship(member, MemberRelationship.Instance);
+    public static IReadOnlyList<INode> GroupsOf(DeepGraph graph, INode member)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(member);
+        return graph.WithRelationship(member, MemberRelationship.Instance);
+    }
 
     /// <summary>
     /// Есть ли у member отношение к target, совпадающее с pattern — напрямую, ИЛИ унаследованное
@@ -54,6 +62,10 @@ public static class GroupRelations
         IRelationship pattern,
         KnowledgeSource source = KnowledgeSource.MemberBelief)
     {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(member);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(pattern);
         // Перебираем ВСЕ рёбра пары (WideEdge): untyped GetEdge мог вернуть только первое найденное,
         // что приводит к молчаливому пропуску совпадения, если нужный Relationship — не первый.
         foreach (var direct in graph.GetEdges(member, member, target))
@@ -92,6 +104,9 @@ public static class GroupRelations
     /// </summary>
     public static void Broadcast(DeepGraph graph, INode group, IMessage message)
     {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(group);
+        ArgumentNullException.ThrowIfNull(message);
         foreach (var member in MembersOf(graph, group))
         {
             member.HandleMessage(message);

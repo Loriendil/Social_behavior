@@ -25,10 +25,21 @@ public class DeepGraph : Graph
     private readonly Dictionary<int, List<IEdge>> _edgesByTarget = new();
 
     /// <summary>Есть ли прямое ребро from -&gt; to.</summary>
-    public bool HasEdge(INode from, INode to) => GetEdge(from, to) is not null;
+    public bool HasEdge(INode from, INode to)
+    {
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        return GetEdge(from, to) is not null;
+    }
 
     /// <summary>Есть ли у owner (прямое или косвенное) ребро from -&gt; to.</summary>
-    public bool NodeHasEdge(INode owner, INode from, INode to) => FindEdge(owner, from, to) is not null;
+    public bool NodeHasEdge(INode owner, INode from, INode to)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        return FindEdge(owner, from, to) is not null;
+    }
 
     /// <summary>
     /// Добавляет ребро в список owner. Если у owner уже есть ребро с тем же From/To И ТЕМ ЖЕ
@@ -41,6 +52,8 @@ public class DeepGraph : Graph
     /// </summary>
     public void AddEdge(INode owner, IEdge edge)
     {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(edge);
         var existing = FindEdge(owner, edge.From, edge.To, edge.Relationship.GetType());
         if (existing is not null)
         {
@@ -54,7 +67,11 @@ public class DeepGraph : Graph
     }
 
     /// <summary>Добавляет прямое ребро — сохраняет его в списке узла edge.From.</summary>
-    public void AddDirectEdge(IEdge edge) => AddEdge(edge.From, edge);
+    public void AddDirectEdge(IEdge edge)
+    {
+        ArgumentNullException.ThrowIfNull(edge);
+        AddEdge(edge.From, edge);
+    }
 
     /// <summary>
     /// Добавляет пару встречных прямых рёбер from-&gt;to и to-&gt;from. Используется, когда связь
@@ -63,63 +80,110 @@ public class DeepGraph : Graph
     /// </summary>
     public void AddCommonEdge(INode from, INode to, IRelationship relationship, IRelationship reverseRelationship)
     {
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        ArgumentNullException.ThrowIfNull(relationship);
+        ArgumentNullException.ThrowIfNull(reverseRelationship);
         AddDirectEdge(new Edge(from, to, relationship));
         AddDirectEdge(new Edge(to, from, reverseRelationship));
     }
 
     /// <summary>Все рёбра, хранящиеся у узла (и прямые, и косвенные).</summary>
-    public IReadOnlyList<IEdge> GetEdges(INode node) => EdgesOf(node);
+    public IReadOnlyList<IEdge> GetEdges(INode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        return EdgesOf(node);
+    }
 
     /// <summary>
     /// Прямые рёбра узла — те, где сам узел является источником (From). Ленивая фильтрация без
     /// аллокации списка (E4-P4); вызывающему, кому нужен именно список, надо явно вызвать ToList().
     /// </summary>
-    public IEnumerable<IEdge> GetDirectEdges(INode node) =>
-        EdgesOf(node).Where(e => e.From.EntityId == node.EntityId);
+    public IEnumerable<IEdge> GetDirectEdges(INode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        return EdgesOf(node).Where(e => e.From.EntityId == node.EntityId);
+    }
 
     /// <summary>
     /// Косвенные рёбра узла — его предположения об отношениях между двумя другими сущностями;
     /// не обязательно совпадают с реальным прямым ребром между ними. Ленивая фильтрация (E4-P4).
     /// </summary>
-    public IEnumerable<IEdge> GetIndirectEdges(INode node) =>
-        EdgesOf(node).Where(e => e.From.EntityId != node.EntityId);
+    public IEnumerable<IEdge> GetIndirectEdges(INode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        return EdgesOf(node).Where(e => e.From.EntityId != node.EntityId);
+    }
 
     /// <summary>
     /// Прямое ребро from -&gt; to, если оно есть. Если между этой парой узлов хранится несколько
     /// Relationship разных типов (WideEdge, см. AddEdge), возвращает ПЕРВОЕ найденное — для
     /// однозначного результата, когда типов несколько, используйте <see cref="GetEdge{TRelationship}"/>.
     /// </summary>
-    public IEdge? GetEdge(INode from, INode to) => FindEdge(from, from, to);
+    public IEdge? GetEdge(INode from, INode to)
+    {
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        return FindEdge(from, from, to);
+    }
 
     /// <summary>Прямое ребро from -&gt; to с Relationship ровно типа TRelationship — однозначный доступ при нескольких параллельных типах между одной парой узлов (WideEdge).</summary>
-    public IEdge? GetEdge<TRelationship>(INode from, INode to) where TRelationship : IRelationship =>
-        FindEdge(from, from, to, typeof(TRelationship));
+    public IEdge? GetEdge<TRelationship>(INode from, INode to) where TRelationship : IRelationship
+    {
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        return FindEdge(from, from, to, typeof(TRelationship));
+    }
 
     /// <summary>Ребро from -&gt; to так, как его хранит owner (может быть косвенным, если owner != from).</summary>
-    public IEdge? GetNodeEdge(INode owner, INode from, INode to) => FindEdge(owner, from, to);
+    public IEdge? GetNodeEdge(INode owner, INode from, INode to)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        return FindEdge(owner, from, to);
+    }
 
     /// <summary>То же самое, но с уточнением типа Relationship — см. GetEdge&lt;TRelationship&gt;.</summary>
-    public IEdge? GetNodeEdge<TRelationship>(INode owner, INode from, INode to) where TRelationship : IRelationship =>
-        FindEdge(owner, from, to, typeof(TRelationship));
+    public IEdge? GetNodeEdge<TRelationship>(INode owner, INode from, INode to) where TRelationship : IRelationship
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        return FindEdge(owner, from, to, typeof(TRelationship));
+    }
 
     /// <summary>
     /// То же самое, но тип Relationship передаётся как рантайм-значение — нужно, когда конкретный
     /// тип известен только во время выполнения (например, тип присланного слуха в ConnectionLearning).
     /// </summary>
-    public IEdge? GetNodeEdge(INode owner, INode from, INode to, Type relationshipType) =>
-        FindEdge(owner, from, to, relationshipType);
+    public IEdge? GetNodeEdge(INode owner, INode from, INode to, Type relationshipType)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        ArgumentNullException.ThrowIfNull(relationshipType);
+        return FindEdge(owner, from, to, relationshipType);
+    }
 
     /// <summary>
     /// Все рёбра, которые owner хранит для конкретной пары from-&gt;to, независимо от типа
     /// Relationship (WideEdge "как есть", без комбинирующей функции — дисс. О'Коннора §6.2.6).
     /// </summary>
-    public IReadOnlyList<IEdge> GetEdges(INode owner, INode from, INode to) =>
-        EdgesOf(owner)
+    public IReadOnlyList<IEdge> GetEdges(INode owner, INode from, INode to)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        return EdgesOf(owner)
             .Where(e => e.From.EntityId == from.EntityId && e.To.EntityId == to.EntityId)
             .ToList();
+    }
 
     public bool RemoveEdge(INode owner, IEdge edge)
     {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(edge);
         bool removed = MutableEdgesOf(owner).Remove(edge);
         if (removed)
         {
@@ -129,7 +193,11 @@ public class DeepGraph : Graph
         return removed;
     }
 
-    public bool RemoveDirectEdge(IEdge edge) => RemoveEdge(edge.From, edge);
+    public bool RemoveDirectEdge(IEdge edge)
+    {
+        ArgumentNullException.ThrowIfNull(edge);
+        return RemoveEdge(edge.From, edge);
+    }
 
     /// <summary>
     /// Удаляет ребро у owner по паре (from, to) и (опционально) типу Relationship — вся остальная
@@ -138,6 +206,9 @@ public class DeepGraph : Graph
     /// </summary>
     public bool RemoveEdge(INode owner, INode from, INode to, Type? relationshipType = null)
     {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
         var edge = FindEdge(owner, from, to, relationshipType);
         return edge is not null && RemoveEdge(owner, edge);
     }
@@ -148,6 +219,9 @@ public class DeepGraph : Graph
     /// </summary>
     public int RemoveEdges(INode owner, INode from, INode to)
     {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
         var edges = GetEdges(owner, from, to);
         int removed = 0;
         foreach (var edge in edges)
@@ -163,6 +237,7 @@ public class DeepGraph : Graph
 
     public bool ClearEdges(INode node)
     {
+        ArgumentNullException.ThrowIfNull(node);
         if (!IsGraphed(node))
         {
             return false;
@@ -179,6 +254,7 @@ public class DeepGraph : Graph
 
     public override bool RemoveNode(INode node)
     {
+        ArgumentNullException.ThrowIfNull(node);
         foreach (var edge in GetEdges(node))
         {
             RemoveEdgeFromTargetIndex(edge, node);
@@ -188,15 +264,21 @@ public class DeepGraph : Graph
     }
 
     /// <summary>Узлы, к которым node имеет прямое ребро с отношением, совпадающим (Matches) с заданным.</summary>
-    public IReadOnlyList<INode> WithRelationship(INode node, IRelationship relationship) =>
-        GetDirectEdges(node)
+    public IReadOnlyList<INode> WithRelationship(INode node, IRelationship relationship)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        ArgumentNullException.ThrowIfNull(relationship);
+        return GetDirectEdges(node)
             .Where(e => e.Relationship.Matches(relationship))
             .Select(e => e.To)
             .ToList();
+    }
 
     /// <summary>Узлы, чьи прямые рёбра указывают на node с отношением, совпадающим (Matches) с заданным.</summary>
     public IReadOnlyList<INode> WithRelationshipTo(INode node, IRelationship relationship)
     {
+        ArgumentNullException.ThrowIfNull(node);
+        ArgumentNullException.ThrowIfNull(relationship);
         if (!_edgesByTarget.TryGetValue(node.EntityId, out var edges))
         {
             return Array.Empty<INode>();
