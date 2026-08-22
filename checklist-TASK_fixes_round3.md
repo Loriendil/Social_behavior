@@ -2,7 +2,7 @@
 
 Сформирован: 2026-08-22.
 Состояние: `dotnet build RelationshipCore.slnx -warnaserror` чистый, `dotnet test RelationshipCore.slnx --no-build` — 284 + 41 = 325 зелёных тестов.
-Последний коммит по функциональности: `d670e3a docs: ADR-001..007, README, убраны ссылки на CLAUDE.md/TASK из кода [TASK_fixes_round3.md][E5-D1][E5-D2]`.
+Последний коммит по функциональности: `eced276 fix: убрать Obsolete с GameEvent(..., float dc), исправить CS8600 в тестах, обновить checklist [TASK_fixes_round3.md]`.
 
 ## Легенда
 
