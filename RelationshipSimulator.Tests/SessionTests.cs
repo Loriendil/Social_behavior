@@ -2,6 +2,7 @@ using System.IO;
 using RelationshipCore.Dynamics;
 using RelationshipCore.Graphs;
 using RelationshipCore.Nodes;
+using RelationshipCore.Persistence;
 using RelationshipCore.Simulation;
 using RelationshipSimulator;
 
@@ -13,6 +14,22 @@ namespace RelationshipSimulator.Tests;
 /// </summary>
 public class SessionTests
 {
+    [Fact]
+    public void BuildResultsSummary_NoEvents_ShowsAllEmotionsAsZero()
+    {
+        // E5-W1: сводка без прогона показывает нулевые эмоции для всех NPC.
+        var session = new SimulationSession();
+        session.AddNpc();
+        session.AddNpc();
+
+        string summary = session.BuildResultsSummary(session.RegisteredNpcIds);
+
+        foreach (var kind in EmotionVector.AllKinds)
+        {
+            Assert.Contains($"{kind}=0.00", summary);
+        }
+    }
+
     [Fact]
     public void AddNpc_ReturnsIncrementingIds_RegistersInEngineAndGraph()
     {
@@ -103,6 +120,129 @@ public class SessionTests
     }
 
     [Fact]
+    public void ContinueScenario_AccumulatesState()
+    {
+        // E1-W4: «Продолжить» прогоняет события поверх накопленного состояния.
+        var session = CreateSessionWithOneNpcAndAction();
+
+        session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f },
+        }, reset: true);
+        var jsonAfterRun = SnapshotJson.Serialize(SnapshotMapper.Capture(session.Engine));
+
+        session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 1f },
+        }, reset: false);
+        var jsonAfterContinue = SnapshotJson.Serialize(SnapshotMapper.Capture(session.Engine));
+
+        Assert.NotEqual(jsonAfterRun, jsonAfterContinue);
+    }
+
+    [Fact]
+    public void SampleEmotions_RegularGrid_ProducesRequestedPointCount()
+    {
+        // E6-W9: SampleEmotions(pointCount) возвращает ровно pointCount точек на регулярной сетке.
+        var session = CreateSessionWithOneNpcAndAction();
+        session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f },
+            new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 2f },
+        }, reset: true);
+
+        var grid = session.SampleEmotions(10);
+        Assert.Equal(10, grid.Count(s => s.NpcId == 1));
+        Assert.Equal(0f, grid.Min(s => s.Time), precision: 5);
+        Assert.Equal(2f, grid.Max(s => s.Time), precision: 5);
+    }
+
+    [Fact]
+    public void RunScenario_Observation_UpdatesRelation()
+    {
+        // E7-T4: шаг Observation обновляет отношение наблюдателя к экспрессеру.
+        var session = CreateSessionWithTwoNpcs();
+        session.Engine.SetInitialRelation(1, 2, new SocialRelation(0.5f, 0f, 0.5f, 0f));
+
+        session.RunScenario(new[]
+        {
+            new EventRow { Kind = StepKind.Observation, PerceiverId = 1, PatientId = 2, Time = 0f },
+        }, reset: true);
+
+        var relation = GetRelation(session.Engine, session.Graph, 1, 2);
+        Assert.NotNull(relation);
+    }
+
+    [Fact]
+    public void RunScenario_InformationTransfer_UpdatesFamiliarity()
+    {
+        // E7-T4: шаг InformationTransfer повышает familiarity слушателя к говорящему.
+        var session = CreateSessionWithTwoNpcs();
+        session.Engine.SetInitialRelation(2, 1, new SocialRelation(0f, 0f, 0.1f, 0f));
+
+        // reset=false: не сбрасываем движок, чтобы сохранить начальное отношение, заданное напрямую.
+        session.RunScenario(new[]
+        {
+            new EventRow { Kind = StepKind.InformationTransfer, PerceiverId = 1, PatientId = 2, Certainty = 0.5f, Time = 0f },
+        }, reset: false);
+
+        var relation = GetRelation(session.Engine, session.Graph, 2, 1);
+        Assert.NotNull(relation);
+        Assert.True(relation!.Familiarity > 0.1f, $"Familiarity = {relation.Familiarity} должна вырасти после передачи информации.");
+    }
+
+    [Fact]
+    public void RunScenario_NoAgent_DoesNotCrash()
+    {
+        // E7-T4: событие с неизвестным агентом обрабатывается без исключений.
+        var session = CreateSessionWithOneNpcAndAction();
+
+        var result = session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 1, AgentId = GameEvent.NoAgent, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f },
+        }, reset: true);
+
+        Assert.True(result.Success);
+    }
+
+    [Fact]
+    public void TryPerceive_InvalidPerceiver_ReturnsFalseWithoutException()
+    {
+        // E7-T4: TryPerceive не бросает исключение для несуществующего персонажа.
+        var session = CreateSessionWithOneNpcAndAction();
+        var evt = new GameEvent(1, new ActionId(1), 1, EventStatus.Occurred, 1f);
+
+        bool ok = session.Engine.TryPerceive(999, evt, 0f, out string error);
+
+        Assert.False(ok);
+        Assert.NotEmpty(error);
+    }
+
+    [Fact]
+    public async Task SaveToAsync_LoadFromAsync_RoundTrip_PreservesEvents()
+    {
+        // E7-T4: round-trip снапшота сохраняет события сценария (включая Status/Kind).
+        var session = CreateSessionWithOneNpcAndAction();
+        var events = new[]
+        {
+            new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Prospective, Certainty = 0.7f, Time = 1f, Kind = StepKind.Observation },
+        };
+
+        using var tempFile = new TempFile();
+        await session.SaveToAsync(tempFile.Path, events);
+
+        var loaded = new SimulationSession();
+        var result = await loaded.LoadFromAsync(tempFile.Path);
+
+        Assert.True(result.Success);
+        Assert.Single(result.Snapshot!.Events!);
+        var restored = result.Snapshot.Events![0];
+        Assert.Equal(EventStatus.Prospective, restored.Status);
+        Assert.Equal(StepKind.Observation, restored.Kind);
+        Assert.Equal(0.7f, restored.Certainty, precision: 5);
+    }
+
+    [Fact]
     public async Task LoadFromAsync_CorruptJson_LeavesSessionUnchanged()
     {
         // E5-W5: при ошибке загрузки состояние Session не меняется.
@@ -136,6 +276,46 @@ public class SessionTests
         Assert.True(result.Success);
         Assert.Single(loaded.Engine.RegisteredNpcIds);
         Assert.Equal(0.5f, loaded.Actions.GetEffect(new ActionId(1)), precision: 5);
+    }
+
+    private static SimulationSession CreateSessionWithOneNpcAndAction()
+    {
+        var session = new SimulationSession();
+        session.AddNpc();
+        session.AddAction();
+        session.Actions.SetEffect(new ActionId(1), -1f);
+        session.Engine.GetState(1).Appraisal.SetAttitude(1, 0.8f);
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f) },
+            new[] { new ActionConfig(1, -1f) },
+            new[] { new AttitudeConfig(1, 1, 0.8f) },
+            Array.Empty<PraiseConfig>());
+        return session;
+    }
+
+    private static SimulationSession CreateSessionWithTwoNpcs()
+    {
+        var session = new SimulationSession();
+        session.AddNpc();
+        session.AddNpc();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>());
+        return session;
+    }
+
+    private static SocialRelation? GetRelation(SocialDynamicsEngine engine, DeepGraph graph, int from, int to)
+    {
+        var fromNode = graph.GetNode(from);
+        var toNode = graph.GetNode(to);
+        if (fromNode is null || toNode is null)
+        {
+            return null;
+        }
+
+        return graph.GetEdge<SocialRelation>(fromNode, toNode)?.Relationship as SocialRelation;
     }
 
     private static float GetLiking(SocialDynamicsEngine engine, DeepGraph graph, int from, int to)

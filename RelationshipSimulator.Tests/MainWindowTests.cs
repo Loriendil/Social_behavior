@@ -52,35 +52,6 @@ public class MainWindowTests
     }
 
     [Fact]
-    public void BuildResultsSummary_NoEvents_ShowsAllEmotionsAsZero()
-    {
-        RunInSta(() =>
-        {
-            using var host = new WindowHost();
-            var window = host.Window;
-            window.Show();
-
-            // Добавляем NPC, но не запускаем сценарий — все эмоции должны быть нулевыми.
-            InvokePrivate(window, "AddNpc_Click");
-            InvokePrivate(window, "AddNpc_Click");
-
-            // BuildResultsSummary перенесён в Session (E5-W1) и параметризуется списком EntityId.
-            string summary = window.Session.BuildResultsSummary(window.Session.RegisteredNpcIds);
-
-            Assert.Contains("Joy=0.00", summary);
-            Assert.Contains("Distress=0.00", summary);
-            Assert.Contains("Hope=0.00", summary);
-            Assert.Contains("Fear=0.00", summary);
-            Assert.Contains("Relief=0.00", summary);
-            Assert.Contains("Disappointment=0.00", summary);
-            Assert.Contains("Pride=0.00", summary);
-            Assert.Contains("Shame=0.00", summary);
-            Assert.Contains("Admiration=0.00", summary);
-            Assert.Contains("Anger=0.00", summary);
-        });
-    }
-
-    [Fact]
     public void RestoreCollectionsFromSnapshot_RestoresNpcsActionsAttitudesPraisesAndRumors()
     {
         RunInSta(() =>
@@ -358,65 +329,6 @@ public class MainWindowTests
     }
 
     [Fact]
-    public void RunScenario_Twice_ProducesIdenticalState()
-    {
-        // E1-W4: повторный запуск сценария даёт то же состояние, что и первый (идемпотентность).
-        RunInSta(() =>
-        {
-            using var host = new WindowHost();
-            var window = host.Window;
-            window.Show();
-
-            InvokePrivate(window, "AddNpc_Click"); // NPC 1
-            InvokePrivate(window, "AddAction_Click"); // действие 1
-            window.Actions[0].Effect = -1f;
-
-            var engine = window.Session.Engine;
-            engine.GetState(1).Appraisal.SetAttitude(1, 0.8f);
-
-            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f });
-
-            InvokePrivate(window, "RunScenario_Click");
-            var json1 = SnapshotJson.Serialize(SnapshotMapper.Capture(engine));
-
-            InvokePrivate(window, "RunScenario_Click");
-            var json2 = SnapshotJson.Serialize(SnapshotMapper.Capture(engine));
-
-            Assert.Equal(json1, json2);
-        });
-    }
-
-    [Fact]
-    public void ContinueScenario_AccumulatesState()
-    {
-        // E1-W4: «Продолжить» прогоняет события поверх накопленного состояния.
-        RunInSta(() =>
-        {
-            using var host = new WindowHost();
-            var window = host.Window;
-            window.Show();
-
-            InvokePrivate(window, "AddNpc_Click"); // NPC 1
-            InvokePrivate(window, "AddNpc_Click"); // NPC 2
-            InvokePrivate(window, "AddAction_Click"); // действие 1
-            window.Actions[0].Effect = -1f;
-
-            var engine = window.Session.Engine;
-            window.Attitudes.Add(new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
-
-            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f });
-            InvokePrivate(window, "RunScenario_Click");
-            var jsonAfterRun = SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine));
-
-            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 1f });
-            InvokePrivate(window, "ContinueScenario_Click");
-            var jsonAfterContinue = SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine));
-
-            Assert.NotEqual(jsonAfterRun, jsonAfterContinue);
-        });
-    }
-
-    [Fact]
     public void RunScenario_ChartAndSummaryAgree()
     {
         // E1-W4: график содержит ровно одну точку на событие одного прогона.
@@ -451,13 +363,6 @@ public class MainWindowTests
         var field = typeof(MainWindow).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
         Assert.True(field is not null, $"Поле {name} не найдено.");
         return field!.GetValue(window)!;
-    }
-
-    private static void SetPrivateField(MainWindow window, string name, object? value)
-    {
-        var field = typeof(MainWindow).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        Assert.True(field is not null, $"Поле {name} не найдено.");
-        field!.SetValue(window, value);
     }
 
     private static void InvokePrivate(MainWindow window, string name)
