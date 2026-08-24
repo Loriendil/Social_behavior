@@ -963,4 +963,338 @@ public class SocialDynamicsEngineTests
         var edge = graph.GetEdge<SocialRelation>(graph.GetNode(1)!, graph.GetNode(2)!);
         Assert.NotNull(edge);
     }
+
+    // ===================== Составные эмоции (OCC-2e, таблица 7.2; этап A, шаг 3) =====================
+
+    // Общая конфигурация пары "атрибуция + последствие" от одного события: агент 2 действует
+    // на пациента 1 (сам перцевер, attitude к себе = 0.9 из Appraisal). Числа выбраны так,
+    // чтобы родители попадали внутрь [0,1] без клампа: distress/joy = avg(0.9, 0.8) = 0.85,
+    // attribution = |praise| = 0.7, составная = avg(0.7, 0.85) = 0.775.
+    private static readonly ActionId BlameworthyAct = new(50);
+    private static readonly ActionId PraiseworthyAct = new(51);
+
+    [Fact]
+    public void Perceive_AdmirationAndJoy_ProduceGratitude()
+    {
+        // §5 тест 7: чужое похвальное действие с пользой для самого перцевера →
+        // admiration (praise > 0) + joy (effect > 0, attitude > 0) → gratitude = среднее родителей.
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(PraiseworthyAct, 0.8f);
+
+        var perceiver = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+        graph.AddCommonEdge(graph.GetNode(1)!, graph.GetNode(2)!, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        perceiver.Appraisal.SetAttitude(1, 0.9f);
+        perceiver.Appraisal.SetPraise(PraiseworthyAct, 0.7f);
+
+        engine.Perceive(1, GameEvent.Occurred(agentId: 2, PraiseworthyAct, patientId: 1), time: 0f);
+
+        FloatAssert.Approximately(0.7f, perceiver.Emotions[EmotionKind.Admiration]);
+        FloatAssert.Approximately(0.85f, perceiver.Emotions[EmotionKind.Joy]);
+        FloatAssert.Approximately(0.775f, perceiver.Emotions[EmotionKind.Gratitude]);
+    }
+
+    [Fact]
+    public void Perceive_ReproachAndDistress_ProduceAnger()
+    {
+        // §5 тест 8: чужое предосудительное действие ПРОТИВ перцевера →
+        // reproach (praise < 0) + distress (effect < 0, attitude > 0) → anger = среднее родителей.
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(BlameworthyAct, -0.8f);
+
+        var perceiver = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+        graph.AddCommonEdge(graph.GetNode(1)!, graph.GetNode(2)!, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        perceiver.Appraisal.SetAttitude(1, 0.9f);
+        perceiver.Appraisal.SetPraise(BlameworthyAct, -0.7f);
+
+        engine.Perceive(1, GameEvent.Occurred(agentId: 2, BlameworthyAct, patientId: 1), time: 0f);
+
+        FloatAssert.Approximately(0.7f, perceiver.Emotions[EmotionKind.Reproach]);
+        FloatAssert.Approximately(0.85f, perceiver.Emotions[EmotionKind.Distress]);
+        FloatAssert.Approximately(0.775f, perceiver.Emotions[EmotionKind.Anger]);
+    }
+
+    [Fact]
+    public void Perceive_PrideAndJoy_ProduceSelfSatisfaction()
+    {
+        // §5 тест 9: очевидец — сам агент похвального действия с полезным эффектом → pride + joy.
+        // Пациент 3 — не-NPC сущность, attitude к ней берётся из Appraisal.
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(PraiseworthyAct, 0.8f);
+
+        var perceiver = engine.RegisterNpc(1);
+        graph.AddNode(new Node(1));
+
+        perceiver.Appraisal.SetAttitude(3, 0.9f);
+        perceiver.Appraisal.SetPraise(PraiseworthyAct, 0.7f);
+
+        engine.Perceive(1, GameEvent.Occurred(agentId: 1, PraiseworthyAct, patientId: 3), time: 0f);
+
+        FloatAssert.Approximately(0.7f, perceiver.Emotions[EmotionKind.Pride]);
+        FloatAssert.Approximately(0.85f, perceiver.Emotions[EmotionKind.Joy]);
+        FloatAssert.Approximately(0.775f, perceiver.Emotions[EmotionKind.SelfSatisfaction]);
+    }
+
+    [Fact]
+    public void Perceive_SelfReproachAndDistress_ProduceSelfAnger()
+    {
+        // §5 тест 10: очевидец — сам агент предосудительного действия с вредным эффектом →
+        // self-reproach + distress → self-anger (OCC-1e: remorse).
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(BlameworthyAct, -0.8f);
+
+        var perceiver = engine.RegisterNpc(1);
+        graph.AddNode(new Node(1));
+
+        perceiver.Appraisal.SetAttitude(3, 0.9f);
+        perceiver.Appraisal.SetPraise(BlameworthyAct, -0.7f);
+
+        engine.Perceive(1, GameEvent.Occurred(agentId: 1, BlameworthyAct, patientId: 3), time: 0f);
+
+        FloatAssert.Approximately(0.7f, perceiver.Emotions[EmotionKind.SelfReproach]);
+        FloatAssert.Approximately(0.85f, perceiver.Emotions[EmotionKind.Distress]);
+        FloatAssert.Approximately(0.775f, perceiver.Emotions[EmotionKind.SelfAnger]);
+    }
+
+    [Fact]
+    public void Perceive_ReproachWithoutDistress_NoAnger()
+    {
+        // §5 тест 11: есть reproach, но attitude к пациенту нулевой → distress не возникает,
+        // составная anger обязана остаться нулевой (условие «обе родительские строго > 0»).
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(BlameworthyAct, -0.8f);
+
+        var perceiver = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+
+        perceiver.Appraisal.SetPraise(BlameworthyAct, -0.7f);
+        // Attitude к пациенту 3 не задаётся → 0 → ветка desirability не отрабатывает.
+
+        engine.Perceive(1, GameEvent.Occurred(agentId: 2, BlameworthyAct, patientId: 3), time: 0f);
+
+        Assert.True(perceiver.Emotions[EmotionKind.Reproach] > 0f);
+        Assert.Equal(0f, perceiver.Emotions[EmotionKind.Distress]);
+        Assert.Equal(0f, perceiver.Emotions[EmotionKind.Anger]);
+    }
+
+    [Fact]
+    public void Perceive_DistressWithoutPraise_NoAnger()
+    {
+        // §5 тест 12: есть distress, но praise == 0 → reproach не возникает, anger нулевой.
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(BlameworthyAct, -0.8f);
+
+        var perceiver = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+
+        perceiver.Appraisal.SetAttitude(1, 0.9f);
+        // Praise не задаётся → 0 → attribution-эмоция не порождается.
+
+        engine.Perceive(1, GameEvent.Occurred(agentId: 2, BlameworthyAct, patientId: 1), time: 0f);
+
+        Assert.True(perceiver.Emotions[EmotionKind.Distress] > 0f);
+        Assert.Equal(0f, perceiver.Emotions[EmotionKind.Reproach]);
+        Assert.Equal(0f, perceiver.Emotions[EmotionKind.Anger]);
+    }
+
+    [Fact]
+    public void Perceive_NeuroticPersonality_AmplifiesAngerCompoundMoreThanNeutral()
+    {
+        // §5 тест 13: составная считается ПОСЛЕ модуляции личностью. Нейротизм усиливает
+        // distress (родителя anger), reproach не модулируется — значит anger нейротика
+        // строго больше anger нейтральной личности на том же событии.
+        // Значения занижены (0.6/0.5/0.5), чтобы усиленный distress не упёрся в кламп [0,1]:
+        // нейтральная: distress = avg(0.6, 0.5) = 0.55 → anger = (0.5 + 0.55)/2 = 0.525;
+        // нейротик 0.8: distress = 0.55 * 1.4 = 0.77 → anger = (0.5 + 0.77)/2 = 0.635.
+        float angerNeutral = PerceiveBlameworthyForAnger(Personality.Neutral);
+        float angerNeurotic = PerceiveBlameworthyForAnger(new Personality(extraversion: 0f, neuroticism: 0.8f));
+
+        FloatAssert.Approximately(0.525f, angerNeutral);
+        FloatAssert.Approximately(0.635f, angerNeurotic);
+        Assert.True(angerNeurotic > angerNeutral);
+    }
+
+    private static float PerceiveBlameworthyForAnger(Personality personality)
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        var action = new ActionId(53);
+        actions.SetEffect(action, -0.5f);
+
+        var perceiver = engine.RegisterNpc(1, personality);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+
+        perceiver.Appraisal.SetAttitude(1, 0.6f);
+        perceiver.Appraisal.SetPraise(action, -0.5f);
+
+        engine.Perceive(1, GameEvent.Occurred(agentId: 2, action, patientId: 1), time: 0f);
+        return perceiver.Emotions[EmotionKind.Anger];
+    }
+
+    [Fact]
+    public void Perceive_ParentsFromDifferentEvents_DoNotFabricateAnger()
+    {
+        // §5 тест 14 (инвариант И-2, главный страж размещения AddCompounds): составная
+        // вычисляется только из вектора ОДНОГО события. Событие 1 (t=0) даёт только reproach,
+        // событие 2 (t=1) — только distress; в накопленном векторе оба родителя ненулевые
+        // одновременно, но anger возникнуть НЕ должен.
+        var engine = CreateEngine(out var graph, out var actions);
+        var reproachOnlyAction = new ActionId(54); // effect 0 + attitude к пациенту 0 → только attribution
+        var distressOnlyAction = new ActionId(55); // без praise → только desirability
+        actions.SetEffect(distressOnlyAction, -0.8f);
+
+        var perceiver = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+
+        perceiver.Appraisal.SetPraise(reproachOnlyAction, -0.7f);
+        perceiver.Appraisal.SetAttitude(1, 0.9f);
+
+        engine.Perceive(1, GameEvent.Occurred(agentId: 2, reproachOnlyAction, patientId: 3), time: 0f);
+        engine.Perceive(1, GameEvent.Occurred(agentId: 2, distressOnlyAction, patientId: 1), time: 1f);
+
+        Assert.True(perceiver.Emotions[EmotionKind.Reproach] > 0f); // затухший, но ненулевой
+        Assert.True(perceiver.Emotions[EmotionKind.Distress] > 0f);
+        Assert.Equal(0f, perceiver.Emotions[EmotionKind.Anger]);
+    }
+
+    [Fact]
+    public void Perceive_CompoundParentsRemainInVector()
+    {
+        // §5 тест 15: по OCC условия составной — надмножество условий родителей, поэтому
+        // родители остаются в векторе после появления составной.
+        var engine = CreateEngine(out var graph, out var actions);
+        actions.SetEffect(BlameworthyAct, -0.8f);
+
+        var perceiver = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+
+        perceiver.Appraisal.SetAttitude(1, 0.9f);
+        perceiver.Appraisal.SetPraise(BlameworthyAct, -0.7f);
+
+        engine.Perceive(1, GameEvent.Occurred(agentId: 2, BlameworthyAct, patientId: 1), time: 0f);
+
+        Assert.True(perceiver.Emotions[EmotionKind.Reproach] > 0f);
+        Assert.True(perceiver.Emotions[EmotionKind.Distress] > 0f);
+        Assert.True(perceiver.Emotions[EmotionKind.Anger] > 0f);
+    }
+
+    [Fact]
+    public void PerceiveRumor_BlameworthyActionAgainstPerceiver_ProducesAngerWeakerThanEyewitness()
+    {
+        // §5 тест 16 (решение 4): слух о предосудительном действии ПРОТИВ самого перцевера
+        // (patientId = 1 — обязательно, иначе attitude к постороннему пациенту нулевой и
+        // distress не возникает) даёт обоих родителей, ослабленных certainty = 0.8:
+        // distress = avg(0.9, 0.8) * 0.8 = 0.68, reproach = 0.7 * 0.8 = 0.56 → anger = 0.62,
+        // строго меньше anger очевидца того же действия при dc = 1 (0.775).
+        float rumorAnger = PerceiveBlameworthyAction(viaRumor: true);
+        float eyewitnessAnger = PerceiveBlameworthyAction(viaRumor: false);
+
+        Assert.True(rumorAnger > 0f);
+        Assert.True(rumorAnger < eyewitnessAnger);
+        FloatAssert.Approximately(0.62f, rumorAnger);
+        FloatAssert.Approximately(0.775f, eyewitnessAnger);
+    }
+
+    private static float PerceiveBlameworthyAction(bool viaRumor)
+    {
+        var engine = CreateEngine(out var graph, out var actions);
+        var action = new ActionId(56);
+        actions.SetEffect(action, -0.8f);
+
+        var perceiver = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        engine.RegisterNpc(4); // источник слуха
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+        graph.AddNode(new Node(4));
+        graph.AddCommonEdge(graph.GetNode(1)!, graph.GetNode(2)!, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        perceiver.Appraisal.SetAttitude(1, 0.9f);
+        perceiver.Appraisal.SetPraise(action, -0.7f);
+
+        if (viaRumor)
+        {
+            // Доверие к источнику положительное, иначе слух отвергается до правил
+            // (как в PerceiveRumor_BlameworthyAction_ProducesReproachTowardAgent).
+            engine.SetInitialRelation(1, 4, new SocialRelation(liking: 0.8f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+
+            var rumor = new KnowledgeItem(
+                fromId: 2,
+                toId: 1,
+                relationship: new ActionKnowledge(agentId: 2, actionId: action.Value, patientId: 1),
+                certainty: 0.8f,
+                sourceId: 4,
+                time: 0f);
+
+            Assert.True(engine.PerceiveRumor(1, rumor, 0f));
+        }
+        else
+        {
+            engine.Perceive(1, GameEvent.Occurred(agentId: 2, action, patientId: 1), time: 0f);
+        }
+
+        return perceiver.Emotions[EmotionKind.Anger];
+    }
+
+    [Theory]
+    [InlineData(EmotionKind.Gratification)]
+    [InlineData(EmotionKind.FearsConfirmed)]
+    [InlineData(EmotionKind.HappyFor)]
+    [InlineData(EmotionKind.SorryFor)]
+    [InlineData(EmotionKind.Resentment)]
+    [InlineData(EmotionKind.Schadenfreude)]
+    [InlineData(EmotionKind.Affection)]
+    [InlineData(EmotionKind.Enmity)]
+    [InlineData(EmotionKind.Appreciation)]
+    [InlineData(EmotionKind.Distaste)]
+    public void InertKinds_RemainZeroAfterEventsObservationAndRumors(EmotionKind inertKind)
+    {
+        // §5 тест 20: десять типов, помеченных [этап B/C/D], не имеют триггеров на этапе A —
+        // произвольный сценарий из событий, наблюдений и слухов обязан оставить их нулевыми.
+        var engine = CreateEngine(out var graph, out var actions);
+        var action = new ActionId(57);
+        actions.SetEffect(action, -0.8f);
+
+        var perceiver = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        engine.RegisterNpc(4);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+        graph.AddNode(new Node(4));
+        graph.AddCommonEdge(graph.GetNode(1)!, graph.GetNode(2)!, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        perceiver.Appraisal.SetAttitude(1, 0.9f);
+        perceiver.Appraisal.SetPraise(action, -0.7f);
+
+        // Событие (даёт distress/reproach/anger), наблюдение выражения, слух — полный набор каналов.
+        engine.Perceive(1, GameEvent.Occurred(agentId: 2, action, patientId: 1), time: 0f);
+        engine.ObserveExpression(1, 2, time: 1f);
+        engine.SetInitialRelation(1, 4, new SocialRelation(liking: 0.8f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        var rumor = new KnowledgeItem(
+            fromId: 2,
+            toId: 1,
+            relationship: new ActionKnowledge(agentId: 2, actionId: action.Value, patientId: 1),
+            certainty: 0.8f,
+            sourceId: 4,
+            time: 2f);
+        Assert.True(engine.PerceiveRumor(1, rumor, 2f));
+
+        Assert.Equal(0f, perceiver.Emotions[inertKind]);
+    }
 }

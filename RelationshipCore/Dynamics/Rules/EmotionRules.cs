@@ -63,6 +63,62 @@ public static class EmotionRules
     }
 
     /// <summary>
+    /// Достраивает составные эмоции OCC (OCC-2e, таблица 7.2 и характеризации 7.5-7.8).
+    /// Составная возникает, когда одно и то же событие породило и эмоцию атрибуции (оценка
+    /// действия), и эмоцию последствия (оценка результата): например, Anger — отрицательное
+    /// чувство по поводу предосудительного действия другого И СВЯЗАННОГО С НИМ нежелательного
+    /// события. Ключевое слово «связанного» и есть причина ограничения из remarks.
+    ///
+    /// Интенсивность — среднее интенсивностей родителей [П]: сумма выходит за [0,1] и требует
+    /// клампа, обнуляющего различия при насыщении; максимум делает составную неотличимой от
+    /// сильнейшего родителя. Среднее по аналогии с av() из статьи Ochs (раздел IV-A), где
+    /// оно применяется для свёртки двух факторов интенсивности одной эмоции; для слияния
+    /// двух эмоций это проектный выбор, зафиксированный числами сценария 3 (§6.2).
+    ///
+    /// Родители в векторе СОХРАНЯЮТСЯ: по OCC условия составной эмоции являются надмножеством
+    /// условий родительских, значит родительские эмоции тоже вызваны.
+    ///
+    /// Составные достижимы и для событий, порождённых слухом: обе родительские ветки
+    /// масштабированы на уверенность через intensityScale, поэтому пересказанное постыдное
+    /// действие даёт ослабленный, но ненулевой Anger. Отдельной проверки Status/Certainty
+    /// здесь НЕ требуется — она уже выполнена в ComputeStimulus.
+    /// </summary>
+    /// <remarks>
+    /// Применяется ТОЛЬКО к вектору, порождённому одним событием, и ДО слияния с накопленным
+    /// состоянием. Применение к накопленному состоянию сфабриковало бы гнев из затухшего
+    /// Reproach одного события и свежего Distress совсем другого (инвариант И-2).
+    /// </remarks>
+    public static EmotionVector AddCompounds(EmotionVector triggered)
+    {
+        // Таблица 7.2 OCC-2e: (составная, родитель-атрибуция, родитель-последствие).
+        // Составная выставляется тогда и только тогда, когда ОБЕ родительские компоненты
+        // строго больше нуля; значение — среднее интенсивностей родителей. Один Builder —
+        // одна аллокация буфера вместо цепочки With (бюджеты проверяются тестами, шаг 6).
+        var builder = new EmotionVector.Builder();
+        foreach (var kind in EmotionVector.AllKinds)
+        {
+            builder.Set(kind, triggered[kind]);
+        }
+
+        AddCompound(builder, EmotionKind.Gratitude, EmotionKind.Admiration, EmotionKind.Joy);
+        AddCompound(builder, EmotionKind.Anger, EmotionKind.Reproach, EmotionKind.Distress);
+        AddCompound(builder, EmotionKind.SelfSatisfaction, EmotionKind.Pride, EmotionKind.Joy);
+        AddCompound(builder, EmotionKind.SelfAnger, EmotionKind.SelfReproach, EmotionKind.Distress);
+
+        return builder.Build();
+
+        void AddCompound(EmotionVector.Builder b, EmotionKind compound, EmotionKind parentA, EmotionKind parentB)
+        {
+            float a = triggered[parentA];
+            float c = triggered[parentB];
+            if (a > 0f && c > 0f)
+            {
+                b.Set(compound, (a + c) / 2f);
+            }
+        }
+    }
+
+    /// <summary>
     /// Occurred → joy/distress; Prospective → hope/fear; Disconfirmed → disappointment/relief.
     /// Возвращает null, если статус не сопоставлен с эмоцией.
     /// </summary>

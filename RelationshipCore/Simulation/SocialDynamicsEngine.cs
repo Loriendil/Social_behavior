@@ -544,6 +544,7 @@ public sealed class SocialDynamicsEngine
         var attitudeSource = new EngineAttitudeSource(this, perceiverId, perceiver.Appraisal);
         var stimulus = EmotionRules.ComputeStimulus(evt, Actions, attitudeSource, perceiver.Appraisal, perceiverId);
         var triggered = PersonalityRules.Modulate(perceiver.Personality, stimulus);
+        triggered = EmotionRules.AddCompounds(triggered);
 
         perceiver.Emotions = DecayRules.Merge(perceiver.Emotions, triggered);
 
