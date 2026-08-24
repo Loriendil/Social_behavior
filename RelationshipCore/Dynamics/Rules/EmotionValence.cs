@@ -32,11 +32,16 @@ internal static class EmotionValence
     };
 
     /// <summary>
-    /// Рис. 5: "emotions of i caused by j" → +dominance.
-    /// Примечание: <see cref="EmotionKind.Pride"/> здесь недостижим (самопричинённая эмоция
-    /// не обновляет социальное ребро). См. E2-A6.
+    /// Рис. 5 статьи Ochs: "emotions of i caused by j" → +dominance. Anger добавлен по правилу
+    /// разрешения конфликта родителей (см. ADR-010): Reproach даёт +dominance, Distress даёт
+    /// -dominance, вклады взаимно гасятся; конфликт решается в пользу родителя из ветви
+    /// атрибуции, потому что именно он несёт социальную направленность на виновника.
+    /// Примечание: Pride здесь недостижим — самопричинённая эмоция не обновляет социальное ребро.
     /// </summary>
-    public static readonly EmotionKind[] DominancePositive = { EmotionKind.Pride, EmotionKind.Reproach };
+    public static readonly EmotionKind[] DominancePositive =
+    {
+        EmotionKind.Pride, EmotionKind.Reproach, EmotionKind.Anger,
+    };
 
     /// <summary>
     /// Рис. 5: "emotions of i caused by j" → -dominance. Текст статьи (раздел IV-D-2) явно

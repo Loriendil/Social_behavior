@@ -49,6 +49,55 @@ public class SocialRelationRulesTests
     }
 
     [Fact]
+    public void FromOwnEmotion_CompoundAngerOnly_IncreasesDominanceButNotLikingOrSolidarity()
+    {
+        // §4.6: составная anger добавляет вклад только по конфликтующей компоненте родителей
+        // (dominance: reproach «+», distress «−»); по liking и solidarity родители согласны,
+        // поэтому составная там не участвует. Ассерты на нули отличают правильную реализацию
+        // правила от «добавить anger во все наборы, где стоял старый anger».
+        var delta = SocialRelationRules.FromOwnEmotion(EmotionVector.Single(EmotionKind.Anger, 0.8f));
+
+        Assert.True(delta.Dominance > 0f);
+        Assert.Equal(0f, delta.Liking);
+        Assert.Equal(0f, delta.Solidarity);
+    }
+
+    [Fact]
+    public void FromOwnEmotion_ReproachAndDistressWithoutCompound_CancelOutDominance()
+    {
+        // Сырой набор EmotionValence до правила §4.6: вклады reproach (+dominance) и distress
+        // (−dominance) равной интенсивности взаимно гасятся. Это проверка уровня EmotionValence,
+        // а не конвейера: в реальном пайплайне после шага 3 такой вектор без anger невозможен
+        // (AddCompounds достроил бы составную) — см. сценарий 3 (CompoundEmotionScenarioTests).
+        var emotions = EmotionVector.Zero
+            .With(EmotionKind.Reproach, 0.7f)
+            .With(EmotionKind.Distress, 0.7f);
+
+        var delta = SocialRelationRules.FromOwnEmotion(emotions);
+
+        Assert.Equal(0f, delta.Dominance);
+    }
+
+    [Fact]
+    public void FromOwnEmotion_Gratitude_AddsNothingBeyondAdmirationAndJoy()
+    {
+        // §4.6: родители gratitude по dominance не конфликтуют (admiration «−», joy отсутствует;
+        // отсутствие — нулевой вклад, а не противоположный знак), поэтому составная
+        // не добавляет ничего сверх вклада родителей ни по одному измерению.
+        var parentsOnly = EmotionVector.Zero
+            .With(EmotionKind.Admiration, 0.7f)
+            .With(EmotionKind.Joy, 0.85f);
+        var withCompound = parentsOnly.With(EmotionKind.Gratitude, 0.775f);
+
+        var deltaParents = SocialRelationRules.FromOwnEmotion(parentsOnly);
+        var deltaCompound = SocialRelationRules.FromOwnEmotion(withCompound);
+
+        Assert.Equal(deltaParents.Liking, deltaCompound.Liking);
+        Assert.Equal(deltaParents.Dominance, deltaCompound.Dominance);
+        Assert.Equal(deltaParents.Solidarity, deltaCompound.Solidarity);
+    }
+
+    [Fact]
     public void FromOwnEmotion_NegativeSolidaritySet_DecreasesSolidarity()
     {
         var delta = SocialRelationRules.FromOwnEmotion(EmotionVector.Single(EmotionKind.Disappointment, 0.6f));
