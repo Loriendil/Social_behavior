@@ -798,7 +798,9 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Строит график эмоций выбранного персонажа во времени (рис. 9 статьи Ochs).
-    /// Все 10 эмоций всегда отображаются; фон светло-серый, сетка белая, легенда горизонтальная внизу.
+    /// Отображаются только эмоции, хотя бы раз превысившие ноль в выборке (24 линии нечитаемы,
+    /// а инертные типы этапов B-D тождественно нулевые). Фон светло-серый, сетка белая,
+    /// легенда горизонтальная внизу.
     /// </summary>
     private void RebuildChart()
     {
@@ -851,6 +853,9 @@ public partial class MainWindow : Window
             MinorGridlineStyle = LineStyle.Dot,
         });
 
+        // Палитра tab20: первые 10 — тёмные варианты, новые 14 — светлые варианты tab20
+        // и начало tab20b. Маркер — по валентности чувства (OCC-2e), а не по моральной окраске:
+        // Circle = положительная эмоция (Schadenfreude — положительная!), Square = отрицательная.
         var emotionConfig = new Dictionary<EmotionKind, (OxyColor Color, MarkerType Marker)>
         {
             [EmotionKind.Joy] = (OxyColor.FromRgb(0x1F, 0x77, 0xB4), MarkerType.Circle),
@@ -863,11 +868,39 @@ public partial class MainWindow : Window
             [EmotionKind.SelfReproach] = (OxyColor.FromRgb(0x7F, 0x7F, 0x7F), MarkerType.Square),
             [EmotionKind.Admiration] = (OxyColor.FromRgb(0xBC, 0xBD, 0x22), MarkerType.Circle),
             [EmotionKind.Reproach] = (OxyColor.FromRgb(0x17, 0xBE, 0xCF), MarkerType.Square),
+            [EmotionKind.Gratification] = (OxyColor.FromRgb(0xAE, 0xC7, 0xE8), MarkerType.Circle),
+            [EmotionKind.FearsConfirmed] = (OxyColor.FromRgb(0xFF, 0xBB, 0x78), MarkerType.Square),
+            [EmotionKind.HappyFor] = (OxyColor.FromRgb(0x98, 0xDF, 0x8A), MarkerType.Circle),
+            [EmotionKind.SorryFor] = (OxyColor.FromRgb(0xFF, 0x98, 0x96), MarkerType.Square),
+            [EmotionKind.Resentment] = (OxyColor.FromRgb(0xC5, 0xB0, 0xD5), MarkerType.Square),
+            [EmotionKind.Schadenfreude] = (OxyColor.FromRgb(0xC4, 0x9C, 0x94), MarkerType.Circle),
+            [EmotionKind.Gratitude] = (OxyColor.FromRgb(0xF7, 0xB6, 0xD2), MarkerType.Circle),
+            [EmotionKind.Anger] = (OxyColor.FromRgb(0xC7, 0xC7, 0xC7), MarkerType.Square),
+            [EmotionKind.SelfSatisfaction] = (OxyColor.FromRgb(0xDB, 0xDB, 0x8D), MarkerType.Circle),
+            [EmotionKind.SelfAnger] = (OxyColor.FromRgb(0x9E, 0xDA, 0xE5), MarkerType.Square),
+            [EmotionKind.Affection] = (OxyColor.FromRgb(0x39, 0x3B, 0x79), MarkerType.Circle),
+            [EmotionKind.Enmity] = (OxyColor.FromRgb(0x52, 0x54, 0xA3), MarkerType.Square),
+            [EmotionKind.Appreciation] = (OxyColor.FromRgb(0x6B, 0x6E, 0xCF), MarkerType.Circle),
+            [EmotionKind.Distaste] = (OxyColor.FromRgb(0x9C, 0x9E, 0xDE), MarkerType.Square),
         };
+
+        // Нейтральный дефолт — страховка на будущие расширения перечисления.
+        var fallbackConfig = (Color: OxyColors.Gray, Marker: MarkerType.None);
 
         foreach (var kind in EmotionVector.AllKinds)
         {
-            var config = emotionConfig[kind];
+            // Серию не строим для эмоции, которая ни в одной выборке не превысила ноль.
+            if (samples.Count > 0 && samples.All(s => s.Emotions[kind] <= 0f))
+            {
+                continue;
+            }
+
+            if (samples.Count == 0)
+            {
+                continue;
+            }
+
+            var config = emotionConfig.TryGetValue(kind, out var entry) ? entry : fallbackConfig;
             var series = new LineSeries
             {
                 Title = kind.ToString().ToUpperInvariant(),
@@ -879,16 +912,9 @@ public partial class MainWindow : Window
                 StrokeThickness = 2,
             };
 
-            if (samples.Count == 0)
+            foreach (var sample in samples)
             {
-                series.Points.Add(new DataPoint(0, 0));
-            }
-            else
-            {
-                foreach (var sample in samples)
-                {
-                    series.Points.Add(new DataPoint(sample.Time, sample.Emotions[kind]));
-                }
+                series.Points.Add(new DataPoint(sample.Time, sample.Emotions[kind]));
             }
 
             model.Series.Add(series);

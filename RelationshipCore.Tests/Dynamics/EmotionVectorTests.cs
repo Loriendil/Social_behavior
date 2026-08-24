@@ -41,9 +41,9 @@ public class EmotionVectorTests
     }
 
     [Fact]
-    public void Count_IsTen()
+    public void Count_Is24()
     {
-        Assert.Equal(10, EmotionVector.Count);
+        Assert.Equal(24, EmotionVector.Count);
     }
 
     [Fact]

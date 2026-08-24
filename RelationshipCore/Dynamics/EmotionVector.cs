@@ -1,13 +1,13 @@
 namespace RelationshipCore.Dynamics;
 
 /// <summary>
-/// Вектор интенсивностей десяти эмоций, каждая в [0,1] (раздел III статьи Ochs).
+/// Вектор интенсивностей двадцати четырёх эмоций (полный набор OCC-2e), каждая в [0,1].
 /// Immutable: любое изменение возвращает новый вектор через <see cref="With"/>.
 /// </summary>
 public readonly struct EmotionVector : IEquatable<EmotionVector>
 {
-    /// <summary>Число компонент вектора эмоций (10 — упрощение OCC по Ortony, раздел III-B статьи).</summary>
-    public const int Count = 10;
+    /// <summary>Число компонент вектора эмоций (24 — полный набор листовых типов OCC-2e).</summary>
+    public const int Count = 24;
 
     /// <summary>
     /// Закэшированный массив всех значений <see cref="EmotionKind"/>. Enum.GetValues&lt;T&gt;
@@ -27,7 +27,7 @@ public readonly struct EmotionVector : IEquatable<EmotionVector>
     }
 
     /// <summary>
-    /// Создаёт вектор из уже подготовленного буфера длины 10, принимая его во владение.
+    /// Создаёт вектор из уже подготовленного буфера длины <see cref="Count"/>, принимая его во владение.
     /// Внутренний способ построить вектор за одну аллокацию; буфер не публикуется наружу.
     /// </summary>
     internal static EmotionVector FromBuffer(float[] values)
@@ -85,13 +85,13 @@ public readonly struct EmotionVector : IEquatable<EmotionVector>
 
     private static float Clamp(float v) => Math.Clamp(v, 0f, 1f);
 
-    // Доступ к компоненте по индексу с трактовкой null-буфера (Zero = default) как десяти нулей —
-    // нужен покомпонентному равенству и хеш-коду, чтобы Zero (default) равнялся вектору из десяти
-    // нулей, построенному через With/Builder (E4-K1).
+    // Доступ к компоненте по индексу с трактовкой null-буфера (Zero = default) как Count нулей —
+    // нужен покомпонентному равенству и хеш-коду, чтобы Zero (default) равнялся вектору из
+    // Count нулей, построенному через With/Builder (E4-K1).
     private float Component(int i) => _values is null ? 0f : _values[i];
 
     /// <summary>
-    /// Покомпонентное равенство (включая вектор из десяти нулей, построенный через With/Builder,
+    /// Покомпонентное равенство (включая вектор из Count нулей, построенный через With/Builder,
     /// и <see cref="Zero"/> = default). Без этой реализации ValueType.Equals ушёл бы в рефлексию
     /// и сравнил ссылки на массивы, что сделало бы Zero ≠ new Builder().Build() (E4-K1).
     /// </summary>
