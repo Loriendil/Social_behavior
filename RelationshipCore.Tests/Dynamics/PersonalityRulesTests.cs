@@ -49,15 +49,15 @@ public class PersonalityRulesTests
     }
 
     [Fact]
-    public void Modulate_DoesNotAffectAdmirationOrAnger()
+    public void Modulate_DoesNotAffectAdmirationOrReproach()
     {
-        var stimulus = EmotionVector.Single(EmotionKind.Admiration, 0.5f).With(EmotionKind.Anger, 0.5f);
+        var stimulus = EmotionVector.Single(EmotionKind.Admiration, 0.5f).With(EmotionKind.Reproach, 0.5f);
         var personality = new Personality(extraversion: 1f, neuroticism: 1f);
 
         var modulated = PersonalityRules.Modulate(personality, stimulus);
 
         FloatAssert.Approximately(0.5f, modulated[EmotionKind.Admiration]);
-        FloatAssert.Approximately(0.5f, modulated[EmotionKind.Anger]);
+        FloatAssert.Approximately(0.5f, modulated[EmotionKind.Reproach]);
     }
 
     [Fact]

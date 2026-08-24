@@ -83,10 +83,10 @@ public class EmotionRulesTests
 
     [Theory]
     [InlineData(true, 0.7f, EmotionKind.Pride)]
-    [InlineData(true, -0.7f, EmotionKind.Shame)]
+    [InlineData(true, -0.7f, EmotionKind.SelfReproach)]
     [InlineData(false, 0.7f, EmotionKind.Admiration)]
-    [InlineData(false, -0.7f, EmotionKind.Anger)]
-    public void ComputeStimulus_Praise_TriggersPrideShameAdmirationOrAnger(bool perceiverIsAgent, float praise, EmotionKind expectedKind)
+    [InlineData(false, -0.7f, EmotionKind.Reproach)]
+    public void ComputeStimulus_Praise_TriggersPrideSelfReproachAdmirationOrReproach(bool perceiverIsAgent, float praise, EmotionKind expectedKind)
     {
         var actions = new ActionDictionary();
         var appraisal = new Appraisal();
@@ -119,7 +119,7 @@ public class EmotionRulesTests
     public void ComputeStimulus_Praise_ZeroDc_NoAttributionEmotion()
     {
         // dc=0 означает, что ожидаемое событие не произошло; похвальное/постыдное действие
-        // совершено не было, поэтому attribution-эмоции (pride/shame/admiration/anger) не
+        // совершено не было, поэтому attribution-эмоции (pride/self-reproach/admiration/reproach) не
         // порождаются — в отличие от relief/disappointment, которые идут по ветке desirability.
         var actions = new ActionDictionary();
         var appraisal = new Appraisal();
@@ -129,9 +129,9 @@ public class EmotionRulesTests
         var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
 
         Assert.Equal(0f, stimulus[EmotionKind.Pride]);
-        Assert.Equal(0f, stimulus[EmotionKind.Shame]);
+        Assert.Equal(0f, stimulus[EmotionKind.SelfReproach]);
         Assert.Equal(0f, stimulus[EmotionKind.Admiration]);
-        Assert.Equal(0f, stimulus[EmotionKind.Anger]);
+        Assert.Equal(0f, stimulus[EmotionKind.Reproach]);
     }
 
     [Theory]

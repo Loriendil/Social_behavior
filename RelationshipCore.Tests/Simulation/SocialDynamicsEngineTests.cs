@@ -154,10 +154,10 @@ public class SocialDynamicsEngineTests
 
     [Theory]
     [InlineData(0.7f, EmotionKind.Pride)]
-    [InlineData(-0.7f, EmotionKind.Shame)]
-    public void PrideAndShame_NeverReachSocialUpdate_ByConstruction(float praise, EmotionKind expectedKind)
+    [InlineData(-0.7f, EmotionKind.SelfReproach)]
+    public void PrideAndSelfReproach_NeverReachSocialUpdate_ByConstruction(float praise, EmotionKind expectedKind)
     {
-        // E2-A6: pride/shame порождаются только при perceiver == agent, но Perceive отбрасывает
+        // E2-A6: pride/self-reproach порождаются только при perceiver == agent, но Perceive отбрасывает
         // социальный эффект для самопричинённых эмоций. Это намеренное свойство модели:
         // эмоция есть, а ребро "к себе" не обновляется. Документируем тестом, чтобы не искали баг.
         var engine = CreateEngine(out var graph, out var actions);
@@ -544,9 +544,9 @@ public class SocialDynamicsEngineTests
     }
 
     [Fact]
-    public void Perceive_NegativePraiseFromOtherAgent_AngerIncreasesDominanceTowardAgent()
+    public void Perceive_NegativePraiseFromOtherAgent_ReproachIncreasesDominanceTowardAgent()
     {
-        // Задача 2: praise субъективен (Appraisal.GetPraise), а не часть ActionDictionary. Anger (рис. 5,
+        // Задача 2: praise субъективен (Appraisal.GetPraise), а не часть ActionDictionary. Reproach (рис. 5,
         // DominancePositive) поднимает dominance перцевера над агентом действия.
         var engine = CreateEngine(out var graph, out var actions);
         var action = new ActionId(5);
@@ -561,7 +561,7 @@ public class SocialDynamicsEngineTests
 
         engine.Perceive(1, new GameEvent(agentId: 2, action, patientId: 3, dc: 1f), time: 0f);
 
-        Assert.True(perceiver.Emotions[EmotionKind.Anger] > 0f);
+        Assert.True(perceiver.Emotions[EmotionKind.Reproach] > 0f);
         var relation = (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
         Assert.True(relation.Dominance > 0f);
     }
@@ -588,9 +588,9 @@ public class SocialDynamicsEngineTests
     }
 
     [Fact]
-    public void PerceiveRumor_BlameworthyAction_ProducesAngerTowardAgent()
+    public void PerceiveRumor_BlameworthyAction_ProducesReproachTowardAgent()
     {
-        // E2-A7: слух с certainty<1 должен порождать attribution-эмоции (anger/admiration/pride/shame),
+        // E2-A7: слух с certainty<1 должен порождать attribution-эмоции (reproach/admiration/pride/self-reproach),
         // масштабированные на certainty. Иначе половина модели атрибуции теряется.
         var engine = CreateEngine(out var graph, out var actions);
         var action = new ActionId(6);
@@ -622,7 +622,7 @@ public class SocialDynamicsEngineTests
         bool accepted = engine.PerceiveRumor(1, rumor, 0f);
 
         Assert.True(accepted);
-        Assert.True(perceiver.Emotions[EmotionKind.Anger] > 0f);
+        Assert.True(perceiver.Emotions[EmotionKind.Reproach] > 0f);
         var relation = (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
         Assert.True(relation.Dominance > 0f);
     }

@@ -860,9 +860,9 @@ public partial class MainWindow : Window
             [EmotionKind.Relief] = (OxyColor.FromRgb(0x94, 0x67, 0xBD), MarkerType.Square),
             [EmotionKind.Disappointment] = (OxyColor.FromRgb(0x8C, 0x56, 0x4B), MarkerType.Square),
             [EmotionKind.Pride] = (OxyColor.FromRgb(0xE3, 0x77, 0xC2), MarkerType.Circle),
-            [EmotionKind.Shame] = (OxyColor.FromRgb(0x7F, 0x7F, 0x7F), MarkerType.Square),
+            [EmotionKind.SelfReproach] = (OxyColor.FromRgb(0x7F, 0x7F, 0x7F), MarkerType.Square),
             [EmotionKind.Admiration] = (OxyColor.FromRgb(0xBC, 0xBD, 0x22), MarkerType.Circle),
-            [EmotionKind.Anger] = (OxyColor.FromRgb(0x17, 0xBE, 0xCF), MarkerType.Square),
+            [EmotionKind.Reproach] = (OxyColor.FromRgb(0x17, 0xBE, 0xCF), MarkerType.Square),
         };
 
         foreach (var kind in EmotionVector.AllKinds)

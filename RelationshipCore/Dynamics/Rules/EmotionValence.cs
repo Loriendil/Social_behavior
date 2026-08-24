@@ -22,13 +22,13 @@ internal static class EmotionValence
 
     /// <summary>
     /// Рис. 4: "emotions of i caused by j" → -liking.
-    /// Примечание: <see cref="EmotionKind.Shame"/> теоретически попадает сюда, но в текущей
+    /// Примечание: <see cref="EmotionKind.SelfReproach"/> теоретически попадает сюда, но в текущей
     /// модели недостижим по той же причине, что и pride (самопричинённые эмоции не обновляют
     /// социальное ребро). См. E2-A6.
     /// </summary>
     public static readonly EmotionKind[] LikingNegative =
     {
-        EmotionKind.Distress, EmotionKind.Fear, EmotionKind.Anger, EmotionKind.Shame,
+        EmotionKind.Distress, EmotionKind.Fear, EmotionKind.Reproach, EmotionKind.SelfReproach,
     };
 
     /// <summary>
@@ -36,18 +36,19 @@ internal static class EmotionValence
     /// Примечание: <see cref="EmotionKind.Pride"/> здесь недостижим (самопричинённая эмоция
     /// не обновляет социальное ребро). См. E2-A6.
     /// </summary>
-    public static readonly EmotionKind[] DominancePositive = { EmotionKind.Pride, EmotionKind.Anger };
+    public static readonly EmotionKind[] DominancePositive = { EmotionKind.Pride, EmotionKind.Reproach };
 
     /// <summary>
     /// Рис. 5: "emotions of i caused by j" → -dominance. Текст статьи (раздел IV-D-2) явно
-    /// перечисляет 4 эмоции ("fear, distress, admiration, or shame"), хотя на самой диаграмме
-    /// shame визуально отсутствует (вероятно, опечатка в оригинале) — доверяем тексту.
-    /// Примечание: <see cref="EmotionKind.Shame"/> здесь недостижим по той же причине, что и
+    /// перечисляет 4 эмоции: fear, distress, admiration и четвёртую, которую статья называет
+    /// термином OCC-1e (в OCC-2e это <see cref="EmotionKind.SelfReproach"/>), хотя на самой
+    /// диаграмме она визуально отсутствует (вероятно, опечатка в оригинале) — доверяем тексту.
+    /// Примечание: <see cref="EmotionKind.SelfReproach"/> здесь недостижим по той же причине, что и
     /// pride (самопричинённые эмоции не обновляют социальное ребро). См. E2-A6.
     /// </summary>
     public static readonly EmotionKind[] DominanceNegative =
     {
-        EmotionKind.Fear, EmotionKind.Distress, EmotionKind.Admiration, EmotionKind.Shame,
+        EmotionKind.Fear, EmotionKind.Distress, EmotionKind.Admiration, EmotionKind.SelfReproach,
     };
 
     /// <summary>Рис. 5: "emotions expressed by j" → +dominance у наблюдателя i. Только эти две.</summary>
@@ -55,13 +56,13 @@ internal static class EmotionValence
 
     /// <summary>
     /// Рис. 6: "emotions of i caused by j" → -solidarity.
-    /// Примечание: <see cref="EmotionKind.Shame"/> здесь недостижим (самопричинённые эмоции не
-    /// обновляют социальное ребро). <see cref="EmotionKind.Anger"/> достижим через слухи или
+    /// Примечание: <see cref="EmotionKind.SelfReproach"/> здесь недостижим (самопричинённые эмоции не
+    /// обновляют социальное ребро). <see cref="EmotionKind.Reproach"/> достижим через слухи или
     /// чужие действия. См. E2-A6.
     /// </summary>
     public static readonly EmotionKind[] SolidarityNegative =
     {
-        EmotionKind.Distress, EmotionKind.Fear, EmotionKind.Disappointment, EmotionKind.Shame, EmotionKind.Anger,
+        EmotionKind.Distress, EmotionKind.Fear, EmotionKind.Disappointment, EmotionKind.SelfReproach, EmotionKind.Reproach,
     };
 
     /// <summary>Рис. 6: типы эмоций, участвующие в сравнении "совпадение/несовпадение" для solidarity.</summary>

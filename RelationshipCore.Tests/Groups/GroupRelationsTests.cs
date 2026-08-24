@@ -99,13 +99,13 @@ public class GroupRelationsTests
         var graph = new DeepGraph();
         var group = new Node(1);
         var member = new Node(2);
-        var stranger = new Node(3);
+        var outsider = new Node(3);
         var enemyPattern = new SocialRelationPattern { Liking = FloatRange.AtMost(-0.5f) };
 
         graph.AddDirectEdge(new Edge(member, group, MemberRelationship.Instance));
-        graph.AddDirectEdge(new Edge(group, stranger, new SocialRelation(liking: 0.1f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
+        graph.AddDirectEdge(new Edge(group, outsider, new SocialRelation(liking: 0.1f, dominance: 0f, familiarity: 0f, solidarity: 0f)));
 
-        Assert.False(GroupRelations.HasInheritedRelationship(graph, member, stranger, enemyPattern));
+        Assert.False(GroupRelations.HasInheritedRelationship(graph, member, outsider, enemyPattern));
     }
 
     [Fact]

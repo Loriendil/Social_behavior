@@ -10,7 +10,7 @@ public enum EmotionKind
     Relief,
     Disappointment,
     Pride,
-    Shame,
+    SelfReproach,
     Admiration,
-    Anger,
+    Reproach,
 }

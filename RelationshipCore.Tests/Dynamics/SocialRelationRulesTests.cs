@@ -70,7 +70,7 @@ public class SocialRelationRulesTests
     [Fact]
     public void FromObservedExpression_OtherEmotions_DoNotAffectDominance()
     {
-        // Рис. 5 "emotions expressed by j" содержит только fear/distress — pride/anger туда не входят.
+        // Рис. 5 "emotions expressed by j" содержит только fear/distress — pride/reproach туда не входят.
         var delta = SocialRelationRules.FromObservedExpression(EmotionVector.Single(EmotionKind.Pride, 0.8f));
 
         FloatAssert.Approximately(0f, delta.Dominance);

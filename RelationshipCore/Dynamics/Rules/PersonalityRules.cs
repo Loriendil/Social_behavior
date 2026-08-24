@@ -2,8 +2,8 @@ namespace RelationshipCore.Dynamics.Rules;
 
 /// <summary>
 /// Модуляция интенсивности эмоций личностью (раздел IV-A статьи Ochs): экстраверсия усиливает
-/// joy/hope/pride/relief, нейротизм — distress/fear/shame/disappointment. Admiration и anger
-/// личностью не модулируются — в статье они не связаны напрямую с этими двумя чертами.
+/// joy/hope/pride/relief, нейротизм — distress/fear/self-reproach/disappointment. Admiration и
+/// reproach личностью не модулируются — в статье они не связаны напрямую с этими двумя чертами.
 /// Нейтральная личность (0,0) — множитель 1.0; максимальная черта (±1) — множитель 1.5/0.5.
 /// </summary>
 public static class PersonalityRules
@@ -15,7 +15,7 @@ public static class PersonalityRules
 
     private static readonly EmotionKind[] NeuroticismScaled =
     {
-        EmotionKind.Distress, EmotionKind.Fear, EmotionKind.Shame, EmotionKind.Disappointment,
+        EmotionKind.Distress, EmotionKind.Fear, EmotionKind.SelfReproach, EmotionKind.Disappointment,
     };
 
     public static EmotionVector Modulate(Personality personality, EmotionVector stimulus)

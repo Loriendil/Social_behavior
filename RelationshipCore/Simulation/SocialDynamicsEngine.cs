@@ -553,9 +553,9 @@ public sealed class SocialDynamicsEngine
         {
             UpdateRelation(perceiverId, causeId, SocialRelationRules.FromOwnEmotion(triggered));
         }
-        // Побочный эффект: Pride и Shame могут возникнуть только при perceiver == agent,
+        // Побочный эффект: Pride и SelfReproach могут возникнуть только при perceiver == agent,
         // но в этой ветке causeId == perceiverId, поэтому социальный апдейт пропущен.
-        // Отсюда Pride/Shame теоретически присутствуют в EmotionValence, но никогда не
+        // Отсюда Pride/SelfReproach теоретически присутствуют в EmotionValence, но никогда не
         // достигают SocialRelationRules.FromOwnEmotion. См. E2-A6.
     }
 

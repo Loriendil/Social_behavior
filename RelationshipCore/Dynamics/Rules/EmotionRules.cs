@@ -46,7 +46,7 @@ public static class EmotionRules
             }
         }
 
-        // Рис. 2: ветки pride/admiration/shame/anger отделены веткой dc=1 от prospect-эмоций,
+        // Рис. 2: ветки pride/admiration/self-reproach/reproach отделены веткой dc=1 от prospect-эмоций,
         // но это НЕ означает, что они доступны только очевидцу. Для слухов certainty<1
         // атрибутивные эмоции должны сохраняться, иначе вся система слухов теряет половину
         // модели атрибуции. Масштабирование на certainty — аналогично hope/fear.
@@ -81,7 +81,7 @@ public static class EmotionRules
 
     /// <summary>
     /// praise + роль воспринимающего в событии: сам совершил похвальное/постыдное
-    /// действие → pride/shame; чужое похвальное/постыдное действие → admiration/anger.
+    /// действие → pride/self-reproach; чужое похвальное/постыдное действие → admiration/reproach.
     /// </summary>
     private static EmotionKind PraiseEmotion(float praise, bool perceiverIsAgent)
     {
@@ -90,9 +90,9 @@ public static class EmotionRules
         return (perceiverIsAgent, praiseworthy) switch
         {
             (true, true) => EmotionKind.Pride,
-            (true, false) => EmotionKind.Shame,
+            (true, false) => EmotionKind.SelfReproach,
             (false, true) => EmotionKind.Admiration,
-            (false, false) => EmotionKind.Anger,
+            (false, false) => EmotionKind.Reproach,
         };
     }
 
