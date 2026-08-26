@@ -3,11 +3,14 @@ namespace RelationshipCore.Dynamics;
 /// <summary>
 /// Пороги активации и насыщения эмоций. Ниже порога активации эмоция не влияет на поведение;
 /// выше порога насыщения — отключает рациональное принятие решений (см. общее описание модели Ochs).
-/// Статья не фиксирует конкретные числа — это настраиваемые параметры игры.
+/// Порог активации 0.2 — по статье Ochs, раздел III-C-3 [П]: OCC-2e вводит порог как
+/// психологический конструкт (глава 9: emotion potential против emotion threshold), но числовых
+/// значений не даёт, поэтому число проектное со ссылкой на Ochs. Порог насыщения статья
+/// не фиксирует — настраиваемый параметр игры.
 /// </summary>
 public sealed class EmotionThresholds
 {
-    public EmotionThresholds(float activation = 0.1f, float saturation = 0.9f)
+    public EmotionThresholds(float activation = 0.2f, float saturation = 0.9f)
     {
         Activation = Math.Clamp(activation, 0f, 1f);
         Saturation = Math.Clamp(saturation, 0f, 1f);

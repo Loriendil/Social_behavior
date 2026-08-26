@@ -476,7 +476,8 @@ public class SnapshotTests
         """;
 
         var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(v2Json));
-        Assert.Equal(0.1f, restored.Engine.Thresholds.Activation, precision: 5);
+        // Дефолтный порог активации — 0.2 начиная с этапа A (Ochs III-C-3).
+        Assert.Equal(0.2f, restored.Engine.Thresholds.Activation, precision: 5);
         Assert.Equal(0.9f, restored.Engine.Thresholds.Saturation, precision: 5);
     }
 

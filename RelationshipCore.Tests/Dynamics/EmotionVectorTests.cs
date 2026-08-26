@@ -41,6 +41,28 @@ public class EmotionVectorTests
     }
 
     [Fact]
+    public void DefaultThresholds_ActivationIs02()
+    {
+        // Этап A (шаг 7): порог активации 0.2 по Ochs, раздел III-C-3.
+        Assert.Equal(0.2f, new EmotionThresholds().Activation, precision: 5);
+    }
+
+    [Fact]
+    public void Gate_WithDefaultActivation_Blocks015AndKeeps025()
+    {
+        // Этап A (шаг 7): при дефолтном пороге 0.2 эмоция 0.15 отсекается, 0.25 — проходит.
+        float activation = new EmotionThresholds().Activation;
+        var vector = EmotionVector.Zero
+            .With(EmotionKind.Joy, 0.15f)
+            .With(EmotionKind.Distress, 0.25f);
+
+        var gated = vector.Gate(activation);
+
+        Assert.Equal(0f, gated[EmotionKind.Joy], precision: 5);
+        Assert.Equal(0.25f, gated[EmotionKind.Distress], precision: 5);
+    }
+
+    [Fact]
     public void Count_Is24()
     {
         Assert.Equal(24, EmotionVector.Count);
