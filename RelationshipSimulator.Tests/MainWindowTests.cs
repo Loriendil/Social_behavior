@@ -406,6 +406,111 @@ public class MainWindowTests
         });
     }
 
+    [Fact]
+    public void AllComboBoxColumns_HaveItemsSourceInCellTemplate()
+    {
+        // R5-A1: DataGridComboBoxColumn держит ItemsSource только в EditingElementStyle,
+        // поэтому вне режима редактирования ячейка пуста. Все ComboBox-колонки переведены
+        // на DataGridTemplateColumn с ComboBox в CellTemplate — фиксируем, что класс
+        // DataGridComboBoxColumn в разметке больше не используется.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            foreach (var gridName in new[] { "AttitudeGrid", "PraiseGrid", "InitialRelationGrid", "EventGrid", "RumorGrid" })
+            {
+                var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, gridName);
+                foreach (var column in grid.Columns)
+                {
+                    Assert.IsNotType<System.Windows.Controls.DataGridComboBoxColumn>(column);
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void LoadedSnapshot_ScenarioRow_ShowsPerceiverActionAndPatient()
+    {
+        // R5-A1: прямая проверка симптома — у строки сценария, восстановленной из снапшота,
+        // колонки «Кто воспринимает», «Действие» и «Объект» показывают значения
+        // без входа в режим редактирования (до правки ячейки рендерились пустыми).
+        RunInSta(() =>
+        {
+            // Снапшот: 3 NPC, действие 10; событие ⟨агент 1, действие 10, пациент 2⟩
+            // воспринимает NPC 3 — все три идентификатора ненулевые.
+            var graph = new RelationshipCore.Graphs.DeepGraph();
+            var actions = new ActionDictionary();
+            actions.SetEffect(new ActionId(10), 0.5f);
+            var engine = new SocialDynamicsEngine(graph, actions);
+            for (int id = 1; id <= 3; id++)
+            {
+                graph.AddNode(new RelationshipCore.Nodes.Node(id));
+                engine.RegisterNpc(id, new Personality(0f, 0f));
+            }
+
+            var events = new[] { new EventSnapshot(3, 1, 10, 2, 1f, 0f) };
+            var snapshot = SnapshotMapper.Capture(engine, events);
+
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+            window.Session.ApplyRestored(SnapshotMapper.Restore(snapshot), snapshot, path: null);
+            window.RestoreCollectionsFromSnapshot(snapshot);
+
+            // Грид живёт на вкладке «Сценарий» — без её выбора строки не материализуются.
+            var tabs = (System.Windows.Controls.TabControl)GetPrivateField(window, "MainTabControl");
+            tabs.SelectedIndex = 4;
+
+            var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "EventGrid");
+            grid.UpdateLayout();
+            var row = (System.Windows.Controls.DataGridRow?)grid.ItemContainerGenerator.ContainerFromIndex(0);
+            Assert.NotNull(row);
+
+            AssertCellComboShowsValue(grid, row!, "Кто воспринимает", 3);
+            AssertCellComboShowsValue(grid, row!, "Действие", 10);
+            AssertCellComboShowsValue(grid, row!, "Объект", 2);
+        });
+    }
+
+    private static void AssertCellComboShowsValue(
+        System.Windows.Controls.DataGrid grid, System.Windows.Controls.DataGridRow row, string header, int expected)
+    {
+        var column = grid.Columns.Single(c => Equals(c.Header, header));
+        // Для DataGridTemplateColumn GetCellContent возвращает ContentPresenter —
+        // ComboBox ищем в его визуальном поддереве.
+        var content = (System.Windows.DependencyObject?)column.GetCellContent(row);
+        var combo = FindVisualChild<System.Windows.Controls.ComboBox>(content);
+        Assert.NotNull(combo);
+        Assert.Equal(expected, Assert.IsType<int>(combo!.SelectedValue));
+    }
+
+    private static T? FindVisualChild<T>(System.Windows.DependencyObject? parent) where T : System.Windows.DependencyObject
+    {
+        if (parent is null)
+        {
+            return null;
+        }
+
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            var nested = FindVisualChild<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
     private static object GetPrivateField(MainWindow window, string name)
     {
         var field = typeof(MainWindow).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);

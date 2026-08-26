@@ -23,7 +23,6 @@
         </Style>
         <local:FloatConverter x:Key="FloatConverter" />
         <local:KnowledgeKindConverter x:Key="KnowledgeKindConverter" />
-        <local:AgentIdDisplayConverter x:Key="AgentIdDisplayConverter" />
         <local:EventStatusConverter x:Key="EventStatusConverter" />
         <local:StepKindConverter x:Key="StepKindConverter" />
         <x:Array x:Key="EventStatusValues" Type="dynamics:EventStatus">
@@ -149,24 +148,26 @@
                             </Style>
                         </DataGrid.RowStyle>
                         <DataGrid.Columns>
-                            <DataGridComboBoxColumn Header="Владелец (OwnerId)" Width="140"
-                                                    SelectedValueBinding="{Binding OwnerId, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
-                                <DataGridComboBoxColumn.EditingElementStyle>
-                                    <Style TargetType="ComboBox">
-                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </Style>
-                                </DataGridComboBoxColumn.EditingElementStyle>
-                            </DataGridComboBoxColumn>
-                            <DataGridComboBoxColumn Header="Цель (TargetEntityId)" Width="150"
-                                                    SelectedValueBinding="{Binding TargetEntityId, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
-                                <DataGridComboBoxColumn.EditingElementStyle>
-                                    <Style TargetType="ComboBox">
-                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </Style>
-                                </DataGridComboBoxColumn.EditingElementStyle>
-                            </DataGridComboBoxColumn>
+                            <DataGridTemplateColumn Header="Владелец (OwnerId)" Width="140">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding OwnerId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Цель (TargetEntityId)" Width="150">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding TargetEntityId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTextColumn Header="Attitude [-1..1]" Width="150">
                                 <DataGridTextColumn.EditingElementStyle>
                                     <Style TargetType="TextBox" BasedOn="{StaticResource ValidatingTextBoxStyle}">
@@ -208,24 +209,26 @@
                             </Style>
                         </DataGrid.RowStyle>
                         <DataGrid.Columns>
-                            <DataGridComboBoxColumn Header="Владелец (OwnerId)" Width="140"
-                                                    SelectedValueBinding="{Binding OwnerId, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
-                                <DataGridComboBoxColumn.EditingElementStyle>
-                                    <Style TargetType="ComboBox">
-                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </Style>
-                                </DataGridComboBoxColumn.EditingElementStyle>
-                            </DataGridComboBoxColumn>
-                            <DataGridComboBoxColumn Header="Действие (ActionId)" Width="140"
-                                                    SelectedValueBinding="{Binding ActionId, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="ActionId" DisplayMemberPath="ActionId">
-                                <DataGridComboBoxColumn.EditingElementStyle>
-                                    <Style TargetType="ComboBox">
-                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Actions, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </Style>
-                                </DataGridComboBoxColumn.EditingElementStyle>
-                            </DataGridComboBoxColumn>
+                            <DataGridTemplateColumn Header="Владелец (OwnerId)" Width="140">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding OwnerId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Действие (ActionId)" Width="140">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Actions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="ActionId" SelectedValuePath="ActionId"
+                                                  SelectedValue="{Binding ActionId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTextColumn Header="Praise [-1..1]" Width="150" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
                                     <Binding Path="Praise" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
@@ -257,24 +260,26 @@
                     <DataGrid x:Name="InitialRelationGrid" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
                               ItemsSource="{Binding InitialRelations}" CanUserAddRows="False">
                         <DataGrid.Columns>
-                            <DataGridComboBoxColumn Header="От кого (FromId)" Width="120"
-                                                    SelectedValueBinding="{Binding FromId, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
-                                <DataGridComboBoxColumn.EditingElementStyle>
-                                    <Style TargetType="ComboBox">
-                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </Style>
-                                </DataGridComboBoxColumn.EditingElementStyle>
-                            </DataGridComboBoxColumn>
-                            <DataGridComboBoxColumn Header="Кому (ToId)" Width="120"
-                                                    SelectedValueBinding="{Binding ToId, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
-                                <DataGridComboBoxColumn.EditingElementStyle>
-                                    <Style TargetType="ComboBox">
-                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </Style>
-                                </DataGridComboBoxColumn.EditingElementStyle>
-                            </DataGridComboBoxColumn>
+                            <DataGridTemplateColumn Header="От кого (FromId)" Width="120">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding FromId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Кому (ToId)" Width="120">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding ToId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTextColumn Header="Liking [-1..1]" Width="110" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
                                     <Binding Path="Liking" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
@@ -354,47 +359,46 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellEditingTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridComboBoxColumn Header="Кто воспринимает" Width="150"
-                                                    SelectedValueBinding="{Binding PerceiverId, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
-                                <DataGridComboBoxColumn.EditingElementStyle>
-                                    <Style TargetType="ComboBox">
-                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </Style>
-                                </DataGridComboBoxColumn.EditingElementStyle>
-                            </DataGridComboBoxColumn>
+                            <DataGridTemplateColumn Header="Кто воспринимает" Width="150">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding PerceiverId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTemplateColumn Header="Агент" Width="120">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding AgentId, Converter={StaticResource AgentIdDisplayConverter}}" VerticalAlignment="Center" Margin="2,0" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                                <DataGridTemplateColumn.CellEditingTemplate>
-                                    <DataTemplate>
                                         <ComboBox ItemsSource="{Binding DataContext.AgentOptions, RelativeSource={RelativeSource AncestorType=Window}}"
                                                   DisplayMemberPath="Display" SelectedValuePath="Id"
-                                                  SelectedValue="{Binding AgentId, UpdateSourceTrigger=PropertyChanged}" />
+                                                  SelectedValue="{Binding AgentId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
                                     </DataTemplate>
-                                </DataGridTemplateColumn.CellEditingTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridComboBoxColumn Header="Действие" Width="110"
-                                                    SelectedValueBinding="{Binding ActionId, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="ActionId" DisplayMemberPath="ActionId">
-                                <DataGridComboBoxColumn.EditingElementStyle>
-                                    <Style TargetType="ComboBox">
-                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Actions, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </Style>
-                                </DataGridComboBoxColumn.EditingElementStyle>
-                            </DataGridComboBoxColumn>
-                            <DataGridComboBoxColumn Header="Объект" Width="110"
-                                                    SelectedValueBinding="{Binding PatientId, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
-                                <DataGridComboBoxColumn.EditingElementStyle>
-                                    <Style TargetType="ComboBox">
-                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </Style>
-                                </DataGridComboBoxColumn.EditingElementStyle>
-                            </DataGridComboBoxColumn>
+                            <DataGridTemplateColumn Header="Действие" Width="110">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Actions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="ActionId" SelectedValuePath="ActionId"
+                                                  SelectedValue="{Binding ActionId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Объект" Width="110">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding PatientId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTemplateColumn Header="Статус" Width="120">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
@@ -461,24 +465,26 @@
                     <DataGrid x:Name="RumorGrid" Grid.Row="1" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
                               ItemsSource="{Binding Rumors}" CanUserAddRows="False">
                         <DataGrid.Columns>
-                            <DataGridComboBoxColumn Header="Источник" Width="110"
-                                                    SelectedValueBinding="{Binding SourceId, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
-                                <DataGridComboBoxColumn.EditingElementStyle>
-                                    <Style TargetType="ComboBox">
-                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </Style>
-                                </DataGridComboBoxColumn.EditingElementStyle>
-                            </DataGridComboBoxColumn>
-                            <DataGridComboBoxColumn Header="Получатель" Width="130"
-                                                    SelectedValueBinding="{Binding ListenerId, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="EntityId" DisplayMemberPath="EntityId">
-                                <DataGridComboBoxColumn.EditingElementStyle>
-                                    <Style TargetType="ComboBox">
-                                        <Setter Property="ItemsSource" Value="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </Style>
-                                </DataGridComboBoxColumn.EditingElementStyle>
-                            </DataGridComboBoxColumn>
+                            <DataGridTemplateColumn Header="Источник" Width="110">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding SourceId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Получатель" Width="130">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding ListenerId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTemplateColumn Header="Тип знания" Width="100">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
@@ -502,17 +508,12 @@
                             <DataGridTemplateColumn Header="Агент" Width="100">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding AgentId, Converter={StaticResource AgentIdDisplayConverter}}" VerticalAlignment="Center" Margin="2,0" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                                <DataGridTemplateColumn.CellEditingTemplate>
-                                    <DataTemplate>
                                         <ComboBox ItemsSource="{Binding DataContext.AgentOptions, RelativeSource={RelativeSource AncestorType=Window}}"
                                                   DisplayMemberPath="Display" SelectedValuePath="Id"
                                                   SelectedValue="{Binding AgentId, UpdateSourceTrigger=PropertyChanged}"
                                                   IsEnabled="{Binding IsActionKnowledge}" VerticalAlignment="Center" />
                                     </DataTemplate>
-                                </DataGridTemplateColumn.CellEditingTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
                             <DataGridTemplateColumn Header="Действие" Width="90">
                                 <DataGridTemplateColumn.CellTemplate>
