@@ -18,14 +18,14 @@ public class EmotionKindTests
     [Fact]
     public void SelfReproach_KeepsIndex7_AfterRename()
     {
-        // Индекс сохранён при переименовании Shame -> SelfReproach (шаг 1).
+        // Индекс сохранён при переименовании на шаге 1 (OCC-1e и вторичная литература: shame).
         Assert.Equal(7, (int)EmotionKind.SelfReproach);
     }
 
     [Fact]
     public void Reproach_KeepsIndex9_AfterRename()
     {
-        // Индекс сохранён при переименовании Anger -> Reproach (шаг 1).
+        // Индекс сохранён при переименовании на шаге 1 (у Ochs эта эмоция ошибочно названа anger).
         Assert.Equal(9, (int)EmotionKind.Reproach);
     }
 
