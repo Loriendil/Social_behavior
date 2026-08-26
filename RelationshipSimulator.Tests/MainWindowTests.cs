@@ -358,6 +358,54 @@ public class MainWindowTests
         });
     }
 
+    [Fact]
+    public void RebuildChart_All24EmotionKinds_BuildsWithoutKeyNotFound()
+    {
+        // Этап A (TASK_occ24_stageA_rev5.md, §5 тест 25): график строится по всем 24 типам
+        // EmotionKind без KeyNotFoundException; инертные типы этапов B-D тождественно нулевые
+        // и серий не порождают, составная Anger при срабатывании видна.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            window.Actions[0].Effect = -0.8f;
+
+            // Конфигурация из таблиц (движок пересоздаётся при запуске): событие задевает
+            // самого перцевера (attitude к себе) и предосудительно (praise < 0).
+            var engine = window.Session.Engine;
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.9f });
+            window.Praises.Add(new PraiseRow(engine, 1, 1) { Praise = -0.7f });
+
+            // Агент 2 предосудительно вредит перцеверу 1 → Reproach + Distress → составная Anger.
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f });
+            InvokePrivate(window, "RunScenario_Click");
+
+            var plot = (OxyPlot.Wpf.PlotView)GetPrivateField(window, "EmotionPlot");
+            Assert.NotNull(plot.Model);
+            var titles = plot.Model.Series.Select(s => s.Title).ToList();
+
+            // Родители и составная отображены.
+            Assert.Contains("REPROACH", titles);
+            Assert.Contains("DISTRESS", titles);
+            Assert.Contains("ANGER", titles);
+
+            // Инертные типы этапов B-D нулевые — серий для них нет.
+            foreach (var inert in new[]
+            {
+                "GRATIFICATION", "FEARSCONFIRMED", "HAPPYFOR", "SORRYFOR", "RESENTMENT",
+                "SCHADENFREUDE", "AFFECTION", "ENMITY", "APPRECIATION", "DISTASTE",
+            })
+            {
+                Assert.DoesNotContain(inert, titles);
+            }
+        });
+    }
+
     private static object GetPrivateField(MainWindow window, string name)
     {
         var field = typeof(MainWindow).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);

@@ -19,15 +19,18 @@ public class AllocationTests
 
     private static readonly ActionId Help = new(1);
 
-    // Замерено локально ~408 байт/вызов. Состав: EngineAttitudeSource (~48 Б), Builder
-    // стимула в ComputeStimulus (~24 Б объекта + 64 Б буфера float[10]), буфер модуляции
-    // личностью в PersonalityRules.Modulate (64 Б), буфер слияния в DecayRules.Merge (64 Б),
-    // новый Edge при записи отношения (~40 Б).
-    private const long PerceiveBudgetBytes = 800;
+    // Замерено локально ~720 байт/вызов (этап A, 24 эмоции). Состав: EngineAttitudeSource
+    // (~48 Б), Builder стимула в ComputeStimulus (~24 Б объекта + 120 Б буфера float[24]),
+    // буфер модуляции личностью в PersonalityRules.Modulate (120 Б), Builder составных в
+    // EmotionRules.AddCompounds (~24 Б + 120 Б), буфер слияния в DecayRules.Merge (120 Б),
+    // новый Edge при записи отношения (~40 Б) и мелочь. Рост от 10 эмоций (408 Б) — 1.8x,
+    // ниже пропорционального 24/10 = 2.4x: три буфера выросли с 64 до 120 Б, плюс один
+    // новый Builder из AddCompounds.
+    private const long PerceiveBudgetBytes = 1440;
 
-    // Замерено локально ~216 байт/вызов. Состав: буфер выраженных эмоций в
-    // ExpressedEmotions (64 Б), новый Edge при записи отношения (~40 Б) и мелочь.
-    private const long ObserveExpressionBudgetBytes = 400;
+    // Замерено локально ~272 байт/вызов (этап A, 24 эмоции). Состав: буфер выраженных эмоций
+    // в ExpressedEmotions (120 Б вместо 64 Б), новый Edge при записи отношения (~40 Б) и мелочь.
+    private const long ObserveExpressionBudgetBytes = 544;
 
     private const int WarmupIterations = 100;
     private const int MeasureIterations = 1000;
