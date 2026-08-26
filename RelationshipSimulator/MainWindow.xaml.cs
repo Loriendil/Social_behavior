@@ -363,7 +363,7 @@ public partial class MainWindow : Window
 
             MessageBox.Show(
                 !relayOk
-                    ? "Слух не может быть передан: источник не владеет этим знанием."
+                    ? "Слух не может быть передан: источник не владеет этим знанием. Нажмите «Заложить знание источнику», если источник знает об этом из первых рук."
                     : accepted
                         ? $"Слух принят. Исходная уверенность: {item.Certainty:F2}, итоговая: {relayed.Certainty:F2}."
                         : $"Слух отвергнут (недостаточное доверие к источнику / вес знания). Исходная уверенность: {item.Certainty:F2}, итоговая: {relayed.Certainty:F2}.",
@@ -391,6 +391,54 @@ public partial class MainWindow : Window
     }
 
     private void RumorNpcSelector_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshStoredRumors();
+
+    /// <summary>
+    /// «Заложить знание источнику» (R5-A2): кладёт знание выделенной строки напрямую
+    /// источнику, минуя передачу. Без этого первая передача невозможна: RelayAndPerceive
+    /// требует, чтобы источник уже владел знанием (ADR-006).
+    /// </summary>
+    private void SeedKnowledge_Click(object sender, RoutedEventArgs e)
+    {
+        CommitAllGridEdits();
+
+        if (RumorGrid.SelectedItem is not RumorRow row)
+        {
+            MessageBox.Show("Выделите строку слуха, знание которой закладывается источнику.", "Закладка знания", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (!row.TryBuildKnowledgeItem(out var item, out string error))
+        {
+            int rowNumber = Rumors.IndexOf(row) + 1;
+            ShowError($"Строка {rowNumber}: {error}");
+            return;
+        }
+
+        try
+        {
+            if (!_session.SeedKnowledge(row.SourceId, item!, row.Time))
+            {
+                ShowError("Знание не заложено: источник не зарегистрирован или знание не принято (нулевая уверенность).");
+                return;
+            }
+
+            // Обновить панель принятых слухов: переключаем селектор на источника,
+            // чтобы результат закладки был виден сразу.
+            var sourceRow = Npcs.FirstOrDefault(n => n.EntityId == row.SourceId);
+            if (sourceRow is not null && !ReferenceEquals(RumorNpcSelector.SelectedItem, sourceRow))
+            {
+                RumorNpcSelector.SelectedItem = sourceRow;
+            }
+            else
+            {
+                RefreshStoredRumors();
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
+    }
 
     private void RefreshStoredRumors()
     {

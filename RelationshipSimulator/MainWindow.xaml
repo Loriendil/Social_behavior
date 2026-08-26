@@ -458,6 +458,7 @@
 
                     <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="8">
                         <Button Content="Добавить слух" Padding="8,4" Click="AddRumor_Click" />
+                        <Button Content="Заложить знание источнику" Padding="8,4" Margin="8,0,0,0" Click="SeedKnowledge_Click" />
                         <Button Content="Передать слух" Padding="8,4" Margin="8,0,0,0" Click="RelayRumor_Click" />
                         <Button Content="Удалить выделенную строку" Padding="8,4" Margin="8,0,0,0" Click="DeleteRumor_Click" />
                     </StackPanel>
@@ -591,7 +592,7 @@
                     </DataGrid>
 
                     <TextBlock Grid.Row="4" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
-                               Text="Тип «Действие» — слух о событии: агент совершил действие над пациентом; при принятии вызывает эмоции и меняет отношения (событие Occurred с certainty слуха). Тип «Отношение» — слух о чужом отношении (JSON SocialRelation). Certainty деградирует при каждой передаче (×0.8 по умолчанию)." />
+                               Text="Тип «Действие» — слух о событии: агент совершил действие над пациентом; при принятии вызывает эмоции и меняет отношения (событие Occurred с certainty слуха). Тип «Отношение» — слух о чужом отношении (JSON SocialRelation). Certainty деградирует при каждой передаче (×0.8 по умолчанию). Порядок работы в два шага: 1) «Заложить знание источнику» — если источник знает об этом из первых рук; 2) «Передать слух» — источник передаёт знание получателю." />
                 </Grid>
             </TabItem>
             <TabItem Header="Графики эмоций">

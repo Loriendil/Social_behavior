@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading;
 using RelationshipCore.Dynamics;
 using RelationshipCore.Graphs;
+using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
 using RelationshipCore.Persistence;
 using RelationshipCore.Simulation;
@@ -106,6 +107,25 @@ public sealed class SimulationSession
         }
 
         return removed;
+    }
+
+    /// <summary>
+    /// Закладывает знание напрямую в хранилище NPC, минуя правило владения при передаче.
+    /// Нужен как точка входа в цепочку слухов: RelayAndPerceive требует, чтобы источник уже
+    /// владел знанием (см. ADR-006), а иначе первая передача невозможна в принципе.
+    /// Соответствует персонажу, который знает нечто из первых рук.
+    /// Возвращает false, если владелец не зарегистрирован или знание не принято
+    /// (принятие внутри ReceiveRumor — по доверию и весу знания, как при обычном приёме).
+    /// </summary>
+    public bool SeedKnowledge(int ownerId, KnowledgeItem item, float time)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (Graph.GetNode(ownerId) is null)
+        {
+            return false;
+        }
+
+        return Engine.ReceiveRumor(ownerId, item, time);
     }
 
     /// <summary>

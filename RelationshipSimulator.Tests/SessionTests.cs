@@ -1,6 +1,7 @@
 using System.IO;
 using RelationshipCore.Dynamics;
 using RelationshipCore.Graphs;
+using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
 using RelationshipCore.Persistence;
 using RelationshipCore.Simulation;
@@ -509,6 +510,79 @@ public class SessionTests
         Assert.True(result.Success);
         Assert.Single(loaded.Engine.RegisteredNpcIds);
         Assert.Equal(0.5f, loaded.Actions.GetEffect(new ActionId(1)), precision: 5);
+    }
+
+    [Fact]
+    public void SeedKnowledge_ThenRelay_DeliversRumorToListener()
+    {
+        // R5-A2: сквозная цепочка слухов — заложить знание источнику, передать получателю.
+        // Получатель владеет знанием (с деградированной уверенностью) и имеет косвенное ребро.
+        var session = CreateSessionWithTwoNpcs();
+        var item = new KnowledgeItem(1, 2, new SocialRelation(0.7f, 0f, 0f, 0f), 1f, 1, 0f);
+
+        Assert.True(session.SeedKnowledge(1, item, 0f));
+        bool relayOk = session.Engine.RelayAndPerceive(1, 2, item, 0f, out bool accepted, new RumorParameters());
+
+        Assert.True(relayOk);
+        Assert.True(accepted);
+
+        // Уверенность после одного хопа: 1.0 × 0.8 (HopDecay по умолчанию).
+        var rumor = Assert.Single(session.Engine.RumorsOf(2));
+        Assert.Equal(0.8f, rumor.Certainty, precision: 5);
+
+        // Косвенное ребро «знание NPC 2: 1 → 2».
+        var indirectEdge = session.Graph.GetIndirectEdges(session.Graph.GetNode(2)!)
+            .SingleOrDefault(e => e.From.EntityId == 1 && e.To.EntityId == 2);
+        Assert.NotNull(indirectEdge);
+    }
+
+    [Fact]
+    public void RelayWithoutSeeding_Fails()
+    {
+        // R5-A2: правило владения (ADR-006, E2-B6) — намеренное: без закладки знания
+        // источнику передача отклоняется.
+        var session = CreateSessionWithTwoNpcs();
+        var item = new KnowledgeItem(1, 2, new SocialRelation(0.7f, 0f, 0f, 0f), 1f, 1, 0f);
+
+        bool relayOk = session.Engine.RelayAndPerceive(1, 2, item, 0f, out bool accepted, new RumorParameters());
+
+        Assert.False(relayOk);
+        Assert.False(accepted);
+        Assert.Empty(session.Engine.RumorsOf(2));
+    }
+
+    [Fact]
+    public void SeedKnowledge_ActionKnowledge_ThenRelay_ProducesEmotionInListener()
+    {
+        // R5-A2: цепочка для знания о действии — у получателя появляется ненулевая эмоция
+        // (ADR-009: слух о действии порождает Occurred с уверенностью слуха).
+        var session = new SimulationSession();
+        session.AddNpc(); // 1 — источник и агент
+        session.AddNpc(); // 2 — пациент
+        session.AddNpc(); // 3 — получатель
+        session.AddAction();
+        session.Actions.SetEffect(new ActionId(1), -1f);
+        // Эмоция требует ненулевого attitude получателя к пациенту (ветка desirability).
+        session.Engine.SetInitialRelation(3, 2, new SocialRelation(0.8f, 0f, 0f, 0f));
+
+        var item = new KnowledgeItem(1, 2, new ActionKnowledge(1, 1, 2), 1f, 1, 0f);
+
+        Assert.True(session.SeedKnowledge(1, item, 0f));
+        bool relayOk = session.Engine.RelayAndPerceive(1, 3, item, 0f, out bool accepted, new RumorParameters());
+
+        Assert.True(relayOk);
+        Assert.True(accepted);
+        Assert.True(session.Engine.GetState(3).Emotions[EmotionKind.Distress] > 0f);
+    }
+
+    [Fact]
+    public void SeedKnowledge_UnknownOwner_ReturnsFalseWithoutException()
+    {
+        // R5-A2: незарегистрированный владелец — false, а не исключение из ReceiveRumor.
+        var session = CreateSessionWithTwoNpcs();
+        var item = new KnowledgeItem(1, 2, new SocialRelation(0.7f, 0f, 0f, 0f), 1f, 1, 0f);
+
+        Assert.False(session.SeedKnowledge(99, item, 0f));
     }
 
     private static SimulationSession CreateSessionWithOneNpcAndAction()
