@@ -22,4 +22,9 @@
     <ProjectReference Include="..\RelationshipCore\RelationshipCore.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Фикстуры старых версий снапшота — файлы в репозитории, не генерируются кодом. -->
+    <Content Include="Persistence\Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "nodeIds": [1, 2],
+  "edges": [
+    {
+      "ownerId": 1,
+      "fromId": 1,
+      "toId": 2,
+      "isHistory": false,
+      "relationships": [
+        { "type": "SocialRelation", "liking": 0.5, "dominance": -0.2, "familiarity": 0.1, "solidarity": 0.3 }
+      ]
+    }
+  ],
+  "npcs": [
+    {
+      "entityId": 1,
+      "extraversion": 0.2,
+      "neuroticism": 0.7,
+      "emotions": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.85],
+      "lastUpdateTime": 1.5,
+      "attitudes": [
+        { "targetEntityId": 2, "value": 0.5 }
+      ],
+      "praises": [
+        { "actionId": 1, "value": -0.4 }
+      ]
+    }
+  ],
+  "actions": [
+    { "actionId": 1, "effect": -0.8 }
+  ],
+  "rumors": [
+    {
+      "ownerId": 2,
+      "fromId": 1,
+      "toId": 2,
+      "relationship": { "type": "SocialRelation", "liking": 0.9, "dominance": 0, "familiarity": 0, "solidarity": 0 },
+      "certainty": 0.8,
+      "sourceId": 1,
+      "time": 1
+    }
+  ],
+  "events": [
+    { "perceiverId": 1, "agentId": 2, "actionId": 1, "patientId": 1, "dc": 1, "time": 0 }
+  ]
+}

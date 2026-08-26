@@ -47,6 +47,14 @@ public class EmotionVectorTests
     }
 
     [Fact]
+    public void FromBuffer_RejectsBufferOfLength10()
+    {
+        // Буфер старого 10-эмоционного формата не должен молча проходить: чтение снапшотов
+        // версий 1-5 идёт через SnapshotMapper.ToEmotionVector, который добирает нули сам.
+        Assert.Throws<ArgumentException>(() => EmotionVector.FromBuffer(new float[10]));
+    }
+
+    [Fact]
     public void AllKinds_ContainsEveryEmotionKindExactlyOnce()
     {
         var allKinds = EmotionVector.AllKinds.ToArray();

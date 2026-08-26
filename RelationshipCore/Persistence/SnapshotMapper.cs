@@ -14,7 +14,7 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>Текущая версия формата снапшота.</summary>
-    public const int CurrentVersion = 5;
+    public const int CurrentVersion = 6;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -285,15 +285,21 @@ public static class SnapshotMapper
 
     private static EmotionVector ToEmotionVector(IReadOnlyList<float> values)
     {
-        if (values.Count != EmotionVector.Count)
+        // Версии 1-5 хранили 10 эмоций, версия 6 — 24. Индексы 0..9 в обоих форматах означают
+        // одно и то же (append-only порядок EmotionKind), поэтому миграция данных не нужна:
+        // недостающие компоненты добираются нулями. В частности, индексы 7 и 9 в старых файлах —
+        // это те же эмоции, что теперь называются SelfReproach и Reproach (позиции сохранены
+        // при переименовании на этапе A, TASK_occ24_stageA_rev5.md).
+        const int LegacyCount = 10;
+        if (values.Count != EmotionVector.Count && values.Count != LegacyCount)
         {
-            throw new ArgumentException($"Ожидался массив из {EmotionVector.Count} эмоций, получено {values.Count}.", nameof(values));
+            throw new ArgumentException(
+                $"Ожидался массив из {EmotionVector.Count} или {LegacyCount} эмоций, получено {values.Count}.",
+                nameof(values));
         }
 
-        // Одна аллокация вместо десяти последовательных With (E4-P2): заполняем буфер и
-        // передаём во владение через internal-фабрику FromBuffer.
         var buffer = new float[EmotionVector.Count];
-        for (int i = 0; i < EmotionVector.Count; i++)
+        for (int i = 0; i < values.Count; i++)
         {
             buffer[i] = values[i];
         }

@@ -50,7 +50,8 @@ public sealed record EdgeSnapshot(
 /// <param name="EntityId">EntityId NPC.</param>
 /// <param name="Extraversion">Экстраверсия личности ∈ [-1,1].</param>
 /// <param name="Neuroticism">Нейротизм личности ∈ [-1,1].</param>
-/// <param name="Emotions">Интенсивности 10 эмоций в порядке <see cref="EmotionKind"/>.</param>
+/// <param name="Emotions">Интенсивности эмоций в порядке <see cref="EmotionKind"/>:
+/// 24 начиная с версии 6, 10 в версиях 1–5.</param>
 /// <param name="LastUpdateTime">Момент последнего decay (критичен для ленивого затухания).</param>
 /// <param name="Attitudes">Attitude к сущностям, отсортированные по targetEntityId.</param>
 /// <param name="Praises">Praise действий, отсортированные по actionId.</param>
