@@ -576,6 +576,23 @@ public class SessionTests
     }
 
     [Fact]
+    public void RelayResult_ReportsActualDegradedCertainty()
+    {
+        // R5-B1: отчёт о передаче возвращает фактическую уверенность из хранилища получателя
+        // (0.8 при HopDecay=0.8 и исходной 1.0), а не пересчитанное в UI значение.
+        var session = CreateSessionWithTwoNpcs();
+        var item = new KnowledgeItem(1, 2, new SocialRelation(0.7f, 0f, 0f, 0f), 1f, 1, 0f);
+        Assert.True(session.SeedKnowledge(1, item, 0f));
+
+        bool relayOk = session.RelayRumor(1, 2, item, 0f, out bool accepted, out float? resultingCertainty);
+
+        Assert.True(relayOk);
+        Assert.True(accepted);
+        Assert.NotNull(resultingCertainty);
+        Assert.Equal(0.8f, resultingCertainty!.Value, precision: 5);
+    }
+
+    [Fact]
     public void SeedKnowledge_UnknownOwner_ReturnsFalseWithoutException()
     {
         // R5-A2: незарегистрированный владелец — false, а не исключение из ReceiveRumor.

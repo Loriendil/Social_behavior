@@ -129,6 +129,30 @@ public sealed class SimulationSession
     }
 
     /// <summary>
+    /// Передаёт слух от источника получателю (Engine.RelayAndPerceive) и возвращает фактически
+    /// принятую уверенность из хранилища получателя, чтобы UI не пересчитывал деградацию сам
+    /// (R5-B1: единственное вычисление правила хопа остаётся в ядре). resultingCertainty —
+    /// null, если передача не состоялась или слух отвергнут.
+    /// </summary>
+    public bool RelayRumor(int sourceId, int listenerId, KnowledgeItem item, float time,
+        out bool accepted, out float? resultingCertainty)
+    {
+        bool relayOk = Engine.RelayAndPerceive(sourceId, listenerId, item, time, out accepted, new RumorParameters());
+        resultingCertainty = null;
+        if (relayOk && accepted)
+        {
+            resultingCertainty = Engine.RumorsOf(listenerId)
+                .FirstOrDefault(r =>
+                    r.FromId == item.FromId &&
+                    r.ToId == item.ToId &&
+                    r.Relationship.GetType() == item.Relationship.GetType())
+                ?.Certainty;
+        }
+
+        return relayOk;
+    }
+
+    /// <summary>
     /// Пересоздаёт граф/движок/словарь, заполняя их конфигурацией таблиц, и запоминает её как
     /// последний применённый конфиг (основа для RunScenario(reset=true)). Сэмплы эмоций чистятся.
     /// </summary>

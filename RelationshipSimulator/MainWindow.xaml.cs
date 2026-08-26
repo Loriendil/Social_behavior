@@ -354,19 +354,18 @@ public partial class MainWindow : Window
 
         try
         {
-            // E6-W11: используем RelayAndPerceive — он выполняет ретрансляцию и восприятие
-            // слуха как события Ochs в одной атомарной операции ядра.
-            var parameters = new RumorParameters();
-            var relayed = item!.ForRelay(row.SourceId, parameters.HopDecay, row.Time);
-            bool relayOk = _engine.RelayAndPerceive(
-                row.SourceId, row.ListenerId, item, row.Time, out bool accepted, parameters);
+            // E6-W11: передача и восприятие слуха как события Ochs — одна атомарная операция
+            // ядра. R5-B1: итоговая уверенность читается из хранилища получателя через
+            // Session.RelayRumor — UI не пересчитывает деградацию самостоятельно.
+            bool relayOk = _session.RelayRumor(
+                row.SourceId, row.ListenerId, item!, row.Time, out bool accepted, out float? resultingCertainty);
 
             MessageBox.Show(
                 !relayOk
                     ? "Слух не может быть передан: источник не владеет этим знанием. Нажмите «Заложить знание источнику», если источник знает об этом из первых рук."
                     : accepted
-                        ? $"Слух принят. Исходная уверенность: {item.Certainty:F2}, итоговая: {relayed.Certainty:F2}."
-                        : $"Слух отвергнут (недостаточное доверие к источнику / вес знания). Исходная уверенность: {item.Certainty:F2}, итоговая: {relayed.Certainty:F2}.",
+                        ? $"Слух принят. Исходная уверенность: {item.Certainty:F2}, итоговая: {resultingCertainty:F2}."
+                        : $"Слух отвергнут (недостаточное доверие к источнику / вес знания). Исходная уверенность: {item.Certainty:F2}.",
                 "Результат передачи", MessageBoxButton.OK, MessageBoxImage.Information);
 
             if (accepted)
