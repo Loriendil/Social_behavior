@@ -511,6 +511,57 @@ public class MainWindowTests
         return null;
     }
 
+    [Fact]
+    public void AttitudeRow_ChangingTarget_RecalculatesAttitude()
+    {
+        // R5-B2: после перевода колонок на CellTemplate (R5-A1) ComboBox пишет в модель
+        // немедленно (UpdateSourceTrigger=PropertyChanged) — смена цели пересчитывает Attitude
+        // и уведомляет привязку без принудительного коммита строки (CrossFieldGrid_CellEditEnding
+        // удалён). Это модельный тест: присваивание свойству — тот же путь, что у привязки.
+        var engine = CreateEngineWithTwoNpcsAndRelation();
+        var row = new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.3f };
+
+        var notified = new List<string?>();
+        row.PropertyChanged += (_, args) => notified.Add(args.PropertyName);
+
+        row.TargetEntityId = 2;
+
+        Assert.Equal(0.6f, row.Attitude, precision: 5); // attitude к NPC 2 — из Liking ребра 1→2
+        Assert.Contains(nameof(AttitudeRow.Attitude), notified);
+    }
+
+    [Fact]
+    public void AttitudeRow_ChangingTarget_RecalculatesIsReadOnly()
+    {
+        // R5-B2: смена цели пересчитывает и IsReadOnly (цель — другой NPC → attitude выводится
+        // из Liking и недоступно для редактирования), иначе триггер колонки Attitude не сработает.
+        var engine = CreateEngineWithTwoNpcsAndRelation();
+        var row = new AttitudeRow(engine, 1, 1, (_, _, _) => false);
+        Assert.False(row.IsReadOnly); // цель — сам владелец
+
+        var notified = new List<string?>();
+        row.PropertyChanged += (_, args) => notified.Add(args.PropertyName);
+
+        row.TargetEntityId = 2;
+
+        Assert.True(row.IsReadOnly); // цель — другой зарегистрированный NPC
+        Assert.Contains(nameof(AttitudeRow.IsReadOnly), notified);
+    }
+
+    private static SocialDynamicsEngine CreateEngineWithTwoNpcsAndRelation()
+    {
+        var graph = new RelationshipCore.Graphs.DeepGraph();
+        var engine = new SocialDynamicsEngine(graph, new ActionDictionary());
+        foreach (var id in new[] { 1, 2 })
+        {
+            graph.AddNode(new RelationshipCore.Nodes.Node(id));
+            engine.RegisterNpc(id, new Personality(0f, 0f));
+        }
+
+        engine.SetInitialRelation(1, 2, new SocialRelation(0.6f, 0f, 0f, 0f));
+        return engine;
+    }
+
     private static object GetPrivateField(MainWindow window, string name)
     {
         var field = typeof(MainWindow).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);

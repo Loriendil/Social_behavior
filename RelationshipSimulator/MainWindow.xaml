@@ -136,7 +136,7 @@
 
                     <TextBlock Grid.Row="0" Text="Attitudes (задача 1): отношение владельца к произвольной сущности (EntityId)" Margin="8,8,8,0" FontWeight="Bold" />
                     <DataGrid x:Name="AttitudeGrid" Grid.Row="1" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
-                              ItemsSource="{Binding Attitudes}" CanUserAddRows="False" CellEditEnding="CrossFieldGrid_CellEditEnding">
+                              ItemsSource="{Binding Attitudes}" CanUserAddRows="False">
                         <DataGrid.RowStyle>
                             <Style TargetType="DataGridRow">
                                 <Style.Triggers>
@@ -197,7 +197,7 @@
 
                     <TextBlock Grid.Row="2" Text="Praise (задача 2): оценка владельцем похвальности действия (ActionId)" Margin="8,16,8,0" FontWeight="Bold" />
                     <DataGrid x:Name="PraiseGrid" Grid.Row="4" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
-                              ItemsSource="{Binding Praises}" CanUserAddRows="False" CellEditEnding="CrossFieldGrid_CellEditEnding">
+                              ItemsSource="{Binding Praises}" CanUserAddRows="False">
                         <DataGrid.RowStyle>
                             <Style TargetType="DataGridRow">
                                 <Style.Triggers>

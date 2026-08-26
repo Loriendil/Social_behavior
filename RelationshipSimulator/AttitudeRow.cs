@@ -45,6 +45,7 @@ public sealed class AttitudeRow : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(Attitude));
             OnPropertyChanged(nameof(IsUnbound));
+            OnPropertyChanged(nameof(IsReadOnly)); // триггер колонки Attitude (R5-B2)
         }
     }
 
@@ -63,6 +64,7 @@ public sealed class AttitudeRow : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(Attitude));
             OnPropertyChanged(nameof(IsUnbound));
+            OnPropertyChanged(nameof(IsReadOnly)); // триггер колонки Attitude (R5-B2)
         }
     }
 

@@ -763,27 +763,6 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// AttitudeRow/PraiseRow имеют "перекрёстные" ячейки: Attitude/Praise читают значение по
-    /// ключу, собранному из OwnerId+TargetEntityId (или OwnerId+ActionId) ДРУГИХ ячеек той же
-    /// строки. Обнаружено вручную: если отредактировать
-    /// TargetEntityId, а затем сразу Attitude на той же строке и уйти со вкладки, WPF DataGrid
-    /// может не закрыть транзакцию редактирования строки полностью, и второе значение теряется
-    /// (не долетает до модели) — воспроизводится и настоящим кликом мыши, это не баг автоматизации.
-    /// Форсируем CommitEdit строки сразу после КАЖДОЙ ячейки (не дожидаясь ухода со строки/вкладки).
-    /// Dispatcher.BeginInvoke — чтобы не вызывать CommitEdit реентрантно изнутри CellEditEnding.
-    /// </summary>
-    private void CrossFieldGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
-    {
-        if (e.EditAction != DataGridEditAction.Commit)
-        {
-            return;
-        }
-
-        var grid = (DataGrid)sender;
-        Dispatcher.BeginInvoke(new Action(() => grid.CommitEdit(DataGridEditingUnit.Row, true)));
-    }
-
     private void CommitAllGridEdits()
     {
         foreach (var grid in new[] { NpcGrid, ActionGrid, AttitudeGrid, PraiseGrid, EventGrid, RumorGrid })
