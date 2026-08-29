@@ -474,6 +474,234 @@ public class MainWindowTests
         });
     }
 
+    [Fact]
+    public void ResetEnginePreservingConfig_KeepsEventRowComboBoxValues()
+    {
+        // R6-A2: сброс движка не должен обнулять ComboBox строк сценария. До правки
+        // Npcs.Clear() обнулял SelectedItem ComboBox в CellTemplate, привязка SelectedValue
+        // пыталась записать null в int и ячейка оставалась пустой с красной рамкой.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+
+            window.Events.Add(new EventRow { PerceiverId = 2, AgentId = 1, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred });
+
+            var tabs = (System.Windows.Controls.TabControl)GetPrivateField(window, "MainTabControl");
+            tabs.SelectedIndex = 4; // «Сценарий»
+            var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "EventGrid");
+            grid.UpdateLayout();
+
+            InvokePrivate(window, "ResetEnginePreservingConfig");
+            grid.UpdateLayout();
+
+            var evt = window.Events[0];
+            Assert.Equal(2, evt.PerceiverId);
+            Assert.Equal(1, evt.AgentId);
+            Assert.Equal(1, evt.ActionId);
+            Assert.Equal(2, evt.PatientId);
+
+            var row = (System.Windows.Controls.DataGridRow?)grid.ItemContainerGenerator.ContainerFromIndex(0);
+            Assert.NotNull(row);
+            AssertCellComboShowsValue(grid, row!, "Кто воспринимает", 2);
+            AssertCellComboShowsValue(grid, row!, "Агент", 1);
+            AssertCellComboShowsValue(grid, row!, "Действие", 1);
+            AssertCellComboShowsValue(grid, row!, "Объект", 2);
+        });
+    }
+
+    [Fact]
+    public void ResetEnginePreservingConfig_KeepsRumorRowComboBoxValues()
+    {
+        // R6-A2: то же для таблицы слухов — ComboBox Источник/Получатель/Агент/Действие/Пациент.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+
+            window.Rumors.Add(new RumorRow { SourceId = 1, ListenerId = 2, AgentId = 1, ActionId = 1, PatientId = 2, Certainty = 1f });
+
+            var tabs = (System.Windows.Controls.TabControl)GetPrivateField(window, "MainTabControl");
+            tabs.SelectedIndex = 5; // «Слухи»
+            var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "RumorGrid");
+            grid.UpdateLayout();
+
+            InvokePrivate(window, "ResetEnginePreservingConfig");
+            grid.UpdateLayout();
+
+            var rumor = window.Rumors[0];
+            Assert.Equal(1, rumor.SourceId);
+            Assert.Equal(2, rumor.ListenerId);
+            Assert.Equal(1, rumor.AgentId);
+            Assert.Equal(1, rumor.ActionId);
+            Assert.Equal(2, rumor.PatientId);
+
+            var row = (System.Windows.Controls.DataGridRow?)grid.ItemContainerGenerator.ContainerFromIndex(0);
+            Assert.NotNull(row);
+            AssertCellComboShowsValue(grid, row!, "Источник", 1);
+            AssertCellComboShowsValue(grid, row!, "Получатель", 2);
+            AssertCellComboShowsValue(grid, row!, "Агент", 1);
+            AssertCellComboShowsValue(grid, row!, "Действие", 1);
+            AssertCellComboShowsValue(grid, row!, "Пациент", 2);
+        });
+    }
+
+    [Fact]
+    public void ResetEnginePreservingConfig_ReusesNpcRowInstances()
+    {
+        // R6-A2: строки с теми же EntityId сохраняются как экземпляры (обновление на месте).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            var before = window.Npcs.ToList();
+
+            InvokePrivate(window, "ResetEnginePreservingConfig");
+
+            Assert.Equal(before.Count, window.Npcs.Count);
+            for (int i = 0; i < before.Count; i++)
+            {
+                Assert.Same(before[i], window.Npcs[i]);
+            }
+        });
+    }
+
+    [Fact]
+    public void ResetEnginePreservingConfig_RemovesDeletedNpcRows()
+    {
+        // R6-A2: удалённый персонаж не воскресает при сбросе — коллекция содержит только живые id.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddNpc_Click"); // NPC 3
+            InvokePrivate(window, "DeleteNpc", new[] { typeof(int) }, new object?[] { 2 });
+
+            InvokePrivate(window, "ResetEnginePreservingConfig");
+
+            Assert.Equal(new[] { 1, 3 }, window.Npcs.Select(n => n.EntityId).ToArray());
+        });
+    }
+
+    [Fact]
+    public void ResetEnginePreservingConfig_RebindsRowsToNewEngine()
+    {
+        // R6-A2: сохранённая строка переподключается к состоянию НОВОГО движка (Rebind),
+        // а не продолжает читать состояние прежнего.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            var row = window.Npcs[0];
+            row.Extraversion = 0.5f;
+            var oldEngine = window.Session.Engine;
+
+            InvokePrivate(window, "ResetEnginePreservingConfig");
+
+            Assert.NotSame(oldEngine, window.Session.Engine);
+            Assert.Same(row, window.Npcs[0]);
+            Assert.Equal(0.5f, row.Extraversion, precision: 5); // значение пережило сброс
+
+            // Прямая запись в состояние нового движка видна через строку.
+            window.Session.Engine.GetState(row.EntityId).Personality = new Personality(-0.9f, 0.3f);
+            Assert.Equal(-0.9f, row.Extraversion, precision: 5);
+            Assert.Equal(0.3f, row.Neuroticism, precision: 5);
+        });
+    }
+
+    [Fact]
+    public void RunScenario_DoesNotProduceValidationErrors()
+    {
+        // R6-A2: после «Запустить сценарий» ни одна ячейка-ComboBox сценария не имеет
+        // ошибок валидации (красной рамки) — регрессия R5-A1 устранена.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            window.Actions[0].Effect = -1f;
+
+            var engine = window.Session.Engine;
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f });
+
+            var tabs = (System.Windows.Controls.TabControl)GetPrivateField(window, "MainTabControl");
+            tabs.SelectedIndex = 4; // «Сценарий»
+            var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "EventGrid");
+            // Материализуем ячейки ДО прогона: дефект R6-A2 проявляется, только когда
+            // ComboBox уже существуют в момент очистки Npcs (пользователь на вкладке «Сценарий»).
+            grid.UpdateLayout();
+            Assert.NotEmpty(EnumerateRowComboBoxes(grid));
+
+            InvokePrivate(window, "RunScenario_Click");
+
+            grid.UpdateLayout();
+            var combos = EnumerateRowComboBoxes(grid);
+            Assert.NotEmpty(combos); // иначе тест вырожден: строки не материализовались
+            foreach (var combo in combos)
+            {
+                Assert.False(System.Windows.Controls.Validation.GetHasError(combo),
+                    $"ComboBox со значением {combo.SelectedValue} имеет ошибку валидации.");
+                Assert.NotNull(combo.SelectedValue);
+            }
+
+            // Значения строки не обнулены.
+            var evt = window.Events[0];
+            Assert.Equal(1, evt.PerceiverId);
+            Assert.Equal(2, evt.AgentId);
+            Assert.Equal(1, evt.ActionId);
+            Assert.Equal(1, evt.PatientId);
+        });
+    }
+
+    private static List<System.Windows.Controls.ComboBox> EnumerateRowComboBoxes(System.Windows.Controls.DataGrid grid)
+    {
+        var result = new List<System.Windows.Controls.ComboBox>();
+        for (int i = 0; i < grid.Items.Count; i++)
+        {
+            if (grid.ItemContainerGenerator.ContainerFromIndex(i) is not System.Windows.Controls.DataGridRow row)
+            {
+                continue;
+            }
+
+            foreach (var column in grid.Columns)
+            {
+                var combo = FindVisualChild<System.Windows.Controls.ComboBox>(column.GetCellContent(row));
+                if (combo is not null)
+                {
+                    result.Add(combo);
+                }
+            }
+        }
+
+        return result;
+    }
+
     private static void AssertCellComboShowsValue(
         System.Windows.Controls.DataGrid grid, System.Windows.Controls.DataGridRow row, string header, int expected)
     {

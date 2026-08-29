@@ -12,7 +12,8 @@ namespace RelationshipSimulator;
 /// </summary>
 public sealed class PraiseRow : INotifyPropertyChanged
 {
-    private readonly SocialDynamicsEngine _engine;
+    // Не readonly: Rebind переподключает строку к новому движку после сброса (R6-A2).
+    private SocialDynamicsEngine _engine;
     private readonly Func<PraiseRow, int, int, bool>? _isDuplicate;
     private int _ownerId;
     private int _actionId;
@@ -23,6 +24,16 @@ public sealed class PraiseRow : INotifyPropertyChanged
         _ownerId = ownerId;
         _actionId = actionId;
         _isDuplicate = isDuplicate;
+    }
+
+    /// <summary>
+    /// Переподключает строку к новому движку (R6-A2): при сбросе движка строки обновляются
+    /// на месте, чтобы ComboBox в CellTemplate не теряли выделение.
+    /// </summary>
+    public void Rebind(SocialDynamicsEngine engine)
+    {
+        _engine = engine;
+        OnPropertyChanged(nameof(Praise));
     }
 
     public int OwnerId

@@ -11,7 +11,8 @@ namespace RelationshipSimulator;
 /// </summary>
 public sealed class InitialRelationRow : INotifyPropertyChanged
 {
-    private readonly SocialDynamicsEngine _engine;
+    // Не readonly: Rebind переподключает строку к новому движку после сброса (R6-A2).
+    private SocialDynamicsEngine _engine;
     private readonly Func<InitialRelationRow, int, int, bool>? _isDuplicate;
     private int _fromId;
     private int _toId;
@@ -105,6 +106,21 @@ public sealed class InitialRelationRow : INotifyPropertyChanged
             OnPropertyChanged();
             Apply();
         }
+    }
+
+    /// <summary>
+    /// Переподключает строку к новому движку и перечитывает значения ребра из него (R6-A2):
+    /// при сбросе движка строки обновляются на месте, чтобы ComboBox в CellTemplate не теряли
+    /// выделение.
+    /// </summary>
+    public void Rebind(SocialDynamicsEngine engine)
+    {
+        _engine = engine;
+        ReadCurrentRelation();
+        OnPropertyChanged(nameof(Liking));
+        OnPropertyChanged(nameof(Dominance));
+        OnPropertyChanged(nameof(Familiarity));
+        OnPropertyChanged(nameof(Solidarity));
     }
 
     private void ReadCurrentRelation()

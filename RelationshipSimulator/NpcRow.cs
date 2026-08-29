@@ -8,11 +8,23 @@ namespace RelationshipSimulator;
 /// <summary>Строка DataGrid для одного NPC — тонкая обёртка над NpcState, пишет изменения сразу в движок.</summary>
 public sealed class NpcRow : INotifyPropertyChanged
 {
-    private readonly NpcState _state;
+    // Не readonly: Rebind переподключает строку к состоянию нового движка после сброса (R6-A2).
+    private NpcState _state;
 
     public NpcRow(NpcState state)
     {
         _state = state;
+    }
+
+    /// <summary>
+    /// Переподключает строку к состоянию нового движка (R6-A2): при сбросе движка строки
+    /// обновляются на месте, чтобы ComboBox в CellTemplate не теряли выделение.
+    /// </summary>
+    public void Rebind(NpcState state)
+    {
+        _state = state;
+        OnPropertyChanged(nameof(Extraversion));
+        OnPropertyChanged(nameof(Neuroticism));
     }
 
     public int EntityId => _state.EntityId;

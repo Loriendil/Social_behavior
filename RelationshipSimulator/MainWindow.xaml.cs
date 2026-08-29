@@ -82,12 +82,54 @@ public partial class MainWindow : Window
     /// <summary>Перестраивает <see cref="AgentOptions"/> при изменении списка NPC.</summary>
     private void RebuildAgentOptions()
     {
-        AgentOptions.Clear();
-        AgentOptions.Add(new AgentOption(GameEvent.NoAgent, "Нет агента"));
-        AgentOptions.Add(new AgentOption(GameEvent.UnknownAgent, "Неизвестно"));
-        foreach (var npc in Npcs)
+        var options = new List<AgentOption>
         {
-            AgentOptions.Add(new AgentOption(npc.EntityId, npc.EntityId.ToString(CultureInfo.InvariantCulture)));
+            new(GameEvent.NoAgent, "Нет агента"),
+            new(GameEvent.UnknownAgent, "Неизвестно"),
+        };
+        options.AddRange(Npcs.Select(n => new AgentOption(n.EntityId, n.EntityId.ToString(CultureInfo.InvariantCulture))));
+
+        // R6-A2: обновление на месте — пересборка коллекции через Clear() обнуляла
+        // колонку «Агент» (ComboBox в CellTemplate терял SelectedItem).
+        SyncRows(AgentOptions, options, o => o.Id, o => o.Id, o => o, (_, _) => { });
+    }
+
+    /// <summary>
+    /// Обновляет коллекцию строк на месте, сохраняя существующие экземпляры по ключу.
+    /// Clear() + Add() недопустим: ComboBox в CellTemplate теряет SelectedItem при очистке
+    /// ItemsSource и записывает null в целочисленное свойство модели (регрессия R5-A1, R6-A2).
+    /// </summary>
+    private static void SyncRows<TRow, TConfig, TKey>(
+        ObservableCollection<TRow> rows,
+        IReadOnlyList<TConfig> configs,
+        Func<TRow, TKey> rowKey,
+        Func<TConfig, TKey> configKey,
+        Func<TConfig, TRow> create,
+        Action<TRow, TConfig> rebind)
+        where TKey : notnull
+    {
+        var configKeys = new HashSet<TKey>(configs.Select(configKey));
+        for (int i = rows.Count - 1; i >= 0; i--)
+        {
+            if (!configKeys.Contains(rowKey(rows[i])))
+            {
+                rows.RemoveAt(i);
+            }
+        }
+
+        // Очереди на случай дублей ключа в строках: каждый экземпляр сопоставляется
+        // не более одному конфигу, иначе дубль накапливал бы новые строки при каждом сбросе.
+        var unmatched = rows.GroupBy(rowKey).ToDictionary(g => g.Key, g => new Queue<TRow>(g));
+        foreach (var config in configs)
+        {
+            if (unmatched.TryGetValue(configKey(config), out var queue) && queue.Count > 0)
+            {
+                rebind(queue.Dequeue(), config);
+            }
+            else
+            {
+                rows.Add(create(config));
+            }
         }
     }
 
@@ -577,8 +619,9 @@ public partial class MainWindow : Window
     /// Пересоздаёт движок и граф с нуля (п. 5.2): сбрасывает эмоции, отношения, рёбра и принятые
     /// слухи, сохраняя конфигурацию из таблиц — NPC с личностью, словарь действий и субъективные
     /// оценки (attitude/praise), т.к. эти таблицы остаются на экране и обязаны соответствовать
-    /// состоянию движка. Строки пересоздаются: старые NpcRow/AttitudeRow/PraiseRow ссылались бы
-    /// на состояние прежнего движка и писали бы «в никуда».
+    /// состоянию движка. UI-строки обновляются на месте (R6-A2, SyncRows): старые экземпляры
+    /// с сохранившимся ключом переподключаются к новому движку через Rebind, а не пересоздаются —
+    /// иначе ComboBox в CellTemplate теряют выделение при очистке ItemsSource (регрессия R5-A1).
     /// </summary>
     private void ResetEnginePreservingConfig()
     {
@@ -596,51 +639,43 @@ public partial class MainWindow : Window
 
         var npcIds = new HashSet<int>(npcs.Select(n => n.EntityId));
 
-        // UI-строки пересоздаются: старые NpcRow/AttitudeRow/PraiseRow ссылались на состояние прежнего движка.
-        Npcs.Clear();
-        foreach (var npc in npcs)
-        {
-            Npcs.Add(new NpcRow(_engine.GetState(npc.EntityId)));
-        }
+        // Строки синхронизируются на месте: существующие экземпляры переподключаются
+        // к новому движку (Rebind), исчезнувшие удаляются, новые добавляются.
+        SyncRows(
+            Npcs, npcs,
+            row => row.EntityId, config => config.EntityId,
+            config => new NpcRow(_engine.GetState(config.EntityId)),
+            (row, _) => row.Rebind(_engine.GetState(row.EntityId)));
 
-        Actions.Clear();
-        foreach (var action in actions)
-        {
-            Actions.Add(new ActionRow(_actions, action.ActionId));
-        }
+        SyncRows(
+            Actions, actions,
+            row => row.ActionId, config => config.ActionId,
+            config => new ActionRow(_actions, config.ActionId),
+            (row, _) => row.Rebind(_actions));
 
-        Attitudes.Clear();
-        foreach (var attitude in attitudes)
-        {
-            if (!npcIds.Contains(attitude.OwnerId))
-            {
-                continue; // владелец оценки отсутствует в таблице персонажей — восстановить некуда
-            }
+        // Фильтрация по наличию владельца в таблице персонажей сохранена (как при пересоздании).
+        var validAttitudes = attitudes.Where(a => npcIds.Contains(a.OwnerId)).ToList();
+        SyncRows(
+            Attitudes, validAttitudes,
+            row => (row.OwnerId, row.TargetEntityId), config => (config.OwnerId, config.TargetEntityId),
+            config => new AttitudeRow(_engine, config.OwnerId, config.TargetEntityId, AttitudeWouldDuplicate),
+            (row, _) => row.Rebind(_engine));
 
-            Attitudes.Add(new AttitudeRow(_engine, attitude.OwnerId, attitude.TargetEntityId, AttitudeWouldDuplicate));
-        }
+        var validPraises = praises.Where(p => npcIds.Contains(p.OwnerId)).ToList();
+        SyncRows(
+            Praises, validPraises,
+            row => (row.OwnerId, row.ActionId), config => (config.OwnerId, config.ActionId),
+            config => new PraiseRow(_engine, config.OwnerId, config.ActionId, PraiseWouldDuplicate),
+            (row, _) => row.Rebind(_engine));
 
-        Praises.Clear();
-        foreach (var praise in praises)
-        {
-            if (!npcIds.Contains(praise.OwnerId))
-            {
-                continue;
-            }
-
-            Praises.Add(new PraiseRow(_engine, praise.OwnerId, praise.ActionId, PraiseWouldDuplicate));
-        }
-
-        InitialRelations.Clear();
-        foreach (var relation in initialRelations)
-        {
-            if (!npcIds.Contains(relation.FromId) || !npcIds.Contains(relation.ToId))
-            {
-                continue;
-            }
-
-            InitialRelations.Add(new InitialRelationRow(_engine, relation.FromId, relation.ToId, InitialRelationWouldDuplicate));
-        }
+        var validRelations = initialRelations
+            .Where(r => npcIds.Contains(r.FromId) && npcIds.Contains(r.ToId))
+            .ToList();
+        SyncRows(
+            InitialRelations, validRelations,
+            row => (row.FromId, row.ToId), config => (config.FromId, config.ToId),
+            config => new InitialRelationRow(_engine, config.FromId, config.ToId, InitialRelationWouldDuplicate),
+            (row, _) => row.Rebind(_engine));
 
         StoredRumors.Clear();
         RebuildAgentOptions();
