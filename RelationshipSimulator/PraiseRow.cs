@@ -32,7 +32,13 @@ public sealed class PraiseRow : INotifyPropertyChanged
         {
             if (_isDuplicate?.Invoke(this, value, _actionId) == true)
             {
-                OnPropertyChanged(); // откатить UI к прежнему значению
+                // Уведомление внутри сеттера привязка игнорирует (она сама — источник изменения),
+                // поэтому откат откладывается на следующий проход диспетчера (R5-B3).
+                // CurrentDispatcher, а не Application.Current?.Dispatcher: правки приходят
+                // с UI-потока, а в модульных тестах Application может отсутствовать или
+                // принадлежать уже завершённому STA-потоку.
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                    new Action(() => OnPropertyChanged(nameof(OwnerId))));
                 return;
             }
 
@@ -50,7 +56,13 @@ public sealed class PraiseRow : INotifyPropertyChanged
         {
             if (_isDuplicate?.Invoke(this, _ownerId, value) == true)
             {
-                OnPropertyChanged(); // откатить UI к прежнему значению
+                // Уведомление внутри сеттера привязка игнорирует (она сама — источник изменения),
+                // поэтому откат откладывается на следующий проход диспетчера (R5-B3).
+                // CurrentDispatcher, а не Application.Current?.Dispatcher: правки приходят
+                // с UI-потока, а в модульных тестах Application может отсутствовать или
+                // принадлежать уже завершённому STA-потоку.
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                    new Action(() => OnPropertyChanged(nameof(ActionId))));
                 return;
             }
 

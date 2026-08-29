@@ -548,6 +548,90 @@ public class MainWindowTests
         Assert.Contains(nameof(AttitudeRow.IsReadOnly), notified);
     }
 
+    [Fact]
+    public void AttitudeRow_DuplicatePair_RejectsAndRevertsDisplayedValue()
+    {
+        // R5-B3: при отклонении дублирующей пары модель сохраняет прежнее значение, а
+        // ComboBox возвращается к нему. Уведомление об откате откладывается на следующий
+        // проход диспетчера: синхронное PropertyChanged внутри сеттера привязка в общем
+        // случае игнорирует (она сама — источник изменения), поэтому тест фиксирует именно
+        // отложенный механизм, а не только итоговое состояние.
+        RunInSta(() =>
+        {
+            var engine = CreateEngineWithTwoNpcsAndRelation();
+            var rows = new List<AttitudeRow>();
+            bool IsDuplicate(AttitudeRow self, int ownerId, int targetId) =>
+                rows.Any(r => !ReferenceEquals(r, self) && r.OwnerId == ownerId && r.TargetEntityId == targetId);
+
+            rows.Add(new AttitudeRow(engine, 1, 1, IsDuplicate));
+            var second = new AttitudeRow(engine, 2, 1, IsDuplicate);
+            rows.Add(second);
+
+            var combo = CreateBoundComboBox(second, nameof(AttitudeRow.OwnerId), new[] { 1, 2 });
+            Assert.Equal(2, combo.SelectedValue); // исходное значение отображается
+
+            var notified = new List<string?>();
+            second.PropertyChanged += (_, args) => notified.Add(args.PropertyName);
+
+            combo.SelectedValue = 1; // пользователь выбрал дублирующего владельца (1, 1) уже есть
+
+            Assert.Equal(2, second.OwnerId); // модель отклонила
+            // Синхронного уведомления из сеттера быть не должно — оно отложено диспетчером.
+            Assert.DoesNotContain(notified, n => n == nameof(AttitudeRow.OwnerId));
+            PumpDispatcher();
+            Assert.Contains(notified, n => n == nameof(AttitudeRow.OwnerId)); // откат дошёл
+            Assert.Equal(2, combo.SelectedValue); // ComboBox вернулся к значению модели
+        });
+    }
+
+    [Fact]
+    public void PraiseRow_DuplicatePair_RejectsAndRevertsDisplayedValue()
+    {
+        // R5-B3: то же для PraiseRow — пара (OwnerId, ActionId).
+        RunInSta(() =>
+        {
+            var engine = CreateEngineWithTwoNpcsAndRelation();
+            var rows = new List<PraiseRow>();
+            bool IsDuplicate(PraiseRow self, int ownerId, int actionId) =>
+                rows.Any(r => !ReferenceEquals(r, self) && r.OwnerId == ownerId && r.ActionId == actionId);
+
+            rows.Add(new PraiseRow(engine, 2, 1, IsDuplicate));
+            var second = new PraiseRow(engine, 2, 2, IsDuplicate);
+            rows.Add(second);
+
+            var combo = CreateBoundComboBox(second, nameof(PraiseRow.ActionId), new[] { 1, 2 });
+            Assert.Equal(2, combo.SelectedValue);
+
+            var notified = new List<string?>();
+            second.PropertyChanged += (_, args) => notified.Add(args.PropertyName);
+
+            combo.SelectedValue = 1; // дублирующее действие: пара (2, 1) уже есть
+
+            Assert.Equal(2, second.ActionId); // модель отклонила
+            Assert.DoesNotContain(notified, n => n == nameof(PraiseRow.ActionId));
+            PumpDispatcher();
+            Assert.Contains(notified, n => n == nameof(PraiseRow.ActionId));
+            Assert.Equal(2, combo.SelectedValue);
+        });
+    }
+
+    private static System.Windows.Controls.ComboBox CreateBoundComboBox(object dataContext, string path, int[] items)
+    {
+        var combo = new System.Windows.Controls.ComboBox { ItemsSource = items, DataContext = dataContext };
+        combo.SetBinding(
+            System.Windows.Controls.ComboBox.SelectedValueProperty,
+            new System.Windows.Data.Binding(path)
+            {
+                Mode = System.Windows.Data.BindingMode.TwoWay,
+                UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged,
+            });
+        return combo;
+    }
+
+    private static void PumpDispatcher() =>
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+            System.Windows.Threading.DispatcherPriority.Background, new Action(() => { }));
+
     private static SocialDynamicsEngine CreateEngineWithTwoNpcsAndRelation()
     {
         var graph = new RelationshipCore.Graphs.DeepGraph();
