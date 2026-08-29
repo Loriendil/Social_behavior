@@ -602,6 +602,38 @@ public class SessionTests
         Assert.False(session.SeedKnowledge(99, item, 0f));
     }
 
+    [Fact]
+    public void RunScenario_ThenRelayFromWitness_Succeeds()
+    {
+        // R6-A1: персонаж, воспринявший событие в прогоне сценария, владеет знанием
+        // из первых рук и передаёт слух без предварительной закладки (правило владения
+        // ADR-006 не ослаблено — у очевидца знание появилось законно).
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[]
+            {
+                new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f),
+                new NpcConfig(3, 0f, 0f), new NpcConfig(4, 0f, 0f),
+            },
+            new[] { new ActionConfig(1, -0.8f) },
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
+
+        var result = session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 3, AgentId = 1, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 0f },
+        }, reset: true);
+        Assert.True(result.Success);
+
+        bool relayOk = session.Engine.RelayRumor(3, 4, 1, 2, typeof(ActionKnowledge), 1f);
+
+        Assert.True(relayOk);
+        var stored = Assert.Single(session.Engine.RumorsOf(4));
+        Assert.Equal(0.8f, stored.Certainty, precision: 5);
+        Assert.Equal(3, stored.SourceId);
+    }
+
     private static SimulationSession CreateSessionWithOneNpcAndAction()
     {
         var session = new SimulationSession();

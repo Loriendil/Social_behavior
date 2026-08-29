@@ -9,8 +9,8 @@ using RelationshipCore.Simulation;
 namespace RelationshipCore.Tests.Persistence;
 
 /// <summary>
-/// Версия 6 формата снапшота (этап A, 24 эмоции): round-trip и обратная совместимость
-/// с фикстурами версий 2 и 5. Фикстуры лежат файлами в Persistence/Fixtures и написаны
+/// Версии 6-7 формата снапшота (24 эмоции): round-trip и обратная совместимость
+/// с фикстурами версий 2, 5 и 6. Фикстуры лежат файлами в Persistence/Fixtures и написаны
 /// вручную — генерировать их текущим кодом нельзя, иначе тест перестанет что-либо проверять.
 /// </summary>
 public class SnapshotEmotionVectorTests
@@ -19,7 +19,7 @@ public class SnapshotEmotionVectorTests
         Path.Combine(AppContext.BaseDirectory, "Persistence", "Fixtures", name);
 
     [Fact]
-    public void RoundTrip_Version6_RestoresAll24EmotionValues()
+    public void RoundTrip_Version7_RestoresAll24EmotionValues()
     {
         var graph = new DeepGraph();
         var actions = new ActionDictionary();
@@ -38,7 +38,7 @@ public class SnapshotEmotionVectorTests
 
         var snapshot = SnapshotMapper.Capture(engine);
         Assert.Equal(SnapshotMapper.CurrentVersion, snapshot.Version);
-        Assert.Equal(6, snapshot.Version);
+        Assert.Equal(7, snapshot.Version);
         var npcSnapshot = Assert.Single(snapshot.Npcs);
         Assert.Equal(EmotionVector.Count, npcSnapshot.Emotions.Count);
 
@@ -111,11 +111,32 @@ public class SnapshotEmotionVectorTests
     }
 
     [Fact]
-    public void Version7_IsRejectedWithPreviousMessage()
+    public void Fixture_V6_StillReadable()
+    {
+        // R6-A1: формат версии 6 (24 эмоции, rumors — только принятые слухи) читается без изменений.
+        var restored = SnapshotMapper.Restore(SnapshotJson.DeserializeFromFile(FixturePath("snapshot_v6.json")));
+
+        var state = restored.Engine.GetState(1);
+        var emotions = state.Emotions;
+
+        // Все 24 компоненты восстановлены по позиции (7 -> SelfReproach, 9 -> Reproach).
+        Assert.Equal(0.1f, emotions[EmotionKind.Joy], precision: 5);
+        Assert.Equal(0.75f, emotions[EmotionKind.SelfReproach], precision: 5);
+        Assert.Equal(0.85f, emotions[EmotionKind.Reproach], precision: 5);
+        for (int i = 10; i < EmotionVector.Count; i++)
+        {
+            Assert.Equal(0.01f * (i + 1), emotions[(EmotionKind)i], precision: 5);
+        }
+
+        AssertRestOfStateIdentical(restored);
+    }
+
+    [Fact]
+    public void Version8_IsRejectedWithPreviousMessage()
     {
         const string json = """
         {
-          "version": 7,
+          "version": 8,
           "nodeIds": [],
           "edges": [],
           "npcs": [],
@@ -124,7 +145,7 @@ public class SnapshotEmotionVectorTests
         """;
 
         var ex = Assert.Throws<NotSupportedException>(() => SnapshotJson.Deserialize(json));
-        Assert.Equal("Версия снапшота 7 не поддерживается. Поддерживаемые версии: 1..6.", ex.Message);
+        Assert.Equal("Версия снапшота 8 не поддерживается. Поддерживаемые версии: 1..7.", ex.Message);
     }
 
     /// <summary>Проверяет, что состояние вне массива эмоций восстановлено идентично фикстуре.</summary>

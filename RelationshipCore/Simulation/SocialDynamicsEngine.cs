@@ -382,7 +382,10 @@ public sealed class SocialDynamicsEngine
             return null;
         }
 
-        float prevTrust = ComputeTrust(learnerId, prev.SourceId, trustFloor);
+        // Доверие к самому себе как к источнику — 1.0: знание из первых рук
+        // (очевидец или ручная закладка, sourceId == владельцу записи) не должно
+        // деградировать от чужого пересказа с меньшей уверенностью (R6-A1).
+        float prevTrust = prev.SourceId == learnerId ? 1f : ComputeTrust(learnerId, prev.SourceId, trustFloor);
         return RelationshipWeights.Default(prev.Relationship) * prevTrust * prev.Certainty;
     }
 
@@ -517,7 +520,10 @@ public sealed class SocialDynamicsEngine
             var evt = carrier.ToEvent(item.Certainty);
             if (evt.HasValue)
             {
-                Perceive(perceiverId, evt.Value, time);
+                // recordKnowledge: false — слух о действии не должен порождать вторую запись
+                // и тем более поднимать уверенность до 1.0: она уже установлена в ReceiveRumor
+                // (с деградацией за хоп), и «переживание» слуха не делает слушателя очевидцем.
+                Perceive(perceiverId, evt.Value, time, recordKnowledge: false);
             }
         }
 
@@ -535,8 +541,13 @@ public sealed class SocialDynamicsEngine
     /// (перceiver, причинивший вред пациенту, из-за своего distress понижал liking к пациенту).
     /// Эмоция при этом всё равно остаётся в EmotionVector perceiver — отбрасывается только её
     /// вклад в социальное отношение.
+    /// При опознанном агенте дополнительно записывает знание очевидца о действии
+    /// (уверенность 1.0, источник — сам воспринимающий) — см. RecordFirsthandKnowledge (R6-A1).
     /// </summary>
     public void Perceive(int perceiverId, GameEvent evt, float time)
+        => Perceive(perceiverId, evt, time, recordKnowledge: true);
+
+    private void Perceive(int perceiverId, GameEvent evt, float time, bool recordKnowledge)
     {
         var perceiver = GetState(perceiverId);
         DecayToTime(perceiver, time);
@@ -558,6 +569,61 @@ public sealed class SocialDynamicsEngine
         // но в этой ветке causeId == perceiverId, поэтому социальный апдейт пропущен.
         // Отсюда Pride/SelfReproach теоретически присутствуют в EmotionValence, но никогда не
         // достигают SocialRelationRules.FromOwnEmotion. См. E2-A6.
+
+        // Восприятие события из первых рук делает воспринимающего носителем знания о действии
+        // с уверенностью 1.0 (KnowledgeItem: «очевидец события имеет 1.0»). Без этого цепочка
+        // «событие → знание → слух» разорвана: знание могло появиться только ручной закладкой.
+        // Записывается только при опознанном агенте: ActionKnowledge адресуется парой агент-пациент,
+        // и для ∅/⊥ (GameEvent.NoAgent / UnknownAgent) такая пара не определена.
+        if (recordKnowledge && evt.HasIdentifiedAgent)
+        {
+            RecordFirsthandKnowledge(perceiverId, evt, time);
+        }
+    }
+
+    /// <summary>
+    /// Записывает знание очевидца о событии (R6-A1): <see cref="ActionKnowledge"/> с уверенностью
+    /// 1.0, источник — сам воспринимающий (он очевидец, а не пересказчик). Запись безусловна:
+    /// минует <see cref="ConnectionLearning.LearnWithTrust"/> и проверку доверия — доверие
+    /// относится к пересказу, у собственного наблюдения источника нет. Правило владения при
+    /// ретрансляции (ADR-006) не ослабляется: очевидец владеет знанием законно.
+    /// Запись о той же паре и типе замещается: наблюдение сильнее пересказа, поэтому знание
+    /// очевидца заменяет ранее принятый слух с уверенностью &lt; 1 (и наоборот не происходит —
+    /// см. <see cref="ReceiveRumor"/>, где существующая запись силой 1.0 отвергает более слабый слух).
+    /// Косвенное ребро добавляется так же, как в успешной ветке <see cref="ReceiveRumor"/>.
+    /// </summary>
+    private void RecordFirsthandKnowledge(int perceiverId, GameEvent evt, float time)
+    {
+        var knowledge = new ActionKnowledge(evt.AgentId, evt.Action.Value, evt.PatientId);
+        var item = new KnowledgeItem(evt.AgentId, evt.PatientId, knowledge, certainty: 1.0f, sourceId: perceiverId, time);
+
+        if (!_rumors.TryGetValue(perceiverId, out var list))
+        {
+            list = new List<KnowledgeItem>();
+            _rumors[perceiverId] = list;
+        }
+
+        int existingIndex = list.FindIndex(r =>
+            r.FromId == item.FromId &&
+            r.ToId == item.ToId &&
+            r.Relationship.GetType() == item.Relationship.GetType());
+        if (existingIndex >= 0)
+        {
+            list[existingIndex] = item;
+        }
+        else
+        {
+            list.Add(item);
+        }
+
+        EvictOldestRumorsIfNeeded(list);
+
+        // Неявная регистрация узлов (E4-K6), как в UpdateRelation: пациентом может быть
+        // не-NPC сущность (концепт, локация), которой ещё нет в графе.
+        var owner = Graph.GetNode(perceiverId) ?? CreateAndRegisterNode(perceiverId);
+        var from = Graph.GetNode(evt.AgentId) ?? CreateAndRegisterNode(evt.AgentId);
+        var to = Graph.GetNode(evt.PatientId) ?? CreateAndRegisterNode(evt.PatientId);
+        Graph.AddEdge(owner, new Edge(from, to, knowledge));
     }
 
     /// <summary>

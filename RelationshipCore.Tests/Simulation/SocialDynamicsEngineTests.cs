@@ -1282,9 +1282,9 @@ public class SocialDynamicsEngineTests
         perceiver.Appraisal.SetAttitude(1, 0.9f);
         perceiver.Appraisal.SetPraise(action, -0.7f);
 
-        // Событие (даёт distress/reproach/anger), наблюдение выражения, слух — полный набор каналов.
-        engine.Perceive(1, GameEvent.Occurred(agentId: 2, action, patientId: 1), time: 0f);
-        engine.ObserveExpression(1, 2, time: 1f);
+        // Слух, событие (даёт distress/reproach/anger), наблюдение выражения — полный набор каналов.
+        // Слух идёт ПЕРВЫМ: после R6-A1 прямое восприятие события записывает знание очевидца
+        // (certainty 1.0), и более слабый слух о той же паре был бы уже отвергнут.
         engine.SetInitialRelation(1, 4, new SocialRelation(liking: 0.8f, dominance: 0f, familiarity: 0f, solidarity: 0f));
         var rumor = new KnowledgeItem(
             fromId: 2,
@@ -1292,8 +1292,10 @@ public class SocialDynamicsEngineTests
             relationship: new ActionKnowledge(agentId: 2, actionId: action.Value, patientId: 1),
             certainty: 0.8f,
             sourceId: 4,
-            time: 2f);
-        Assert.True(engine.PerceiveRumor(1, rumor, 2f));
+            time: 0f);
+        Assert.True(engine.PerceiveRumor(1, rumor, 0f));
+        engine.Perceive(1, GameEvent.Occurred(agentId: 2, action, patientId: 1), time: 1f);
+        engine.ObserveExpression(1, 2, time: 2f);
 
         Assert.Equal(0f, perceiver.Emotions[inertKind]);
     }

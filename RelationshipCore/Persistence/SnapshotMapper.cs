@@ -13,8 +13,13 @@ namespace RelationshipCore.Persistence;
 /// </summary>
 public static class SnapshotMapper
 {
-    /// <summary>Текущая версия формата снапшота.</summary>
-    public const int CurrentVersion = 6;
+    /// <summary>
+    /// Текущая версия формата снапшота. Версия 7 (R6-A1): новых полей нет, но секция
+    /// <c>rumors</c> теперь содержит и знание из первых рук (записи очевидцев событий с
+    /// <c>sourceId == ownerId</c> и <c>certainty == 1</c>) наравне с принятыми слухами.
+    /// Чтение версий 1–6 не изменилось.
+    /// </summary>
+    public const int CurrentVersion = 7;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -285,7 +290,7 @@ public static class SnapshotMapper
 
     private static EmotionVector ToEmotionVector(IReadOnlyList<float> values)
     {
-        // Версии 1-5 хранили 10 эмоций, версия 6 — 24. Индексы 0..9 в обоих форматах означают
+        // Версии 1-5 хранили 10 эмоций, версии 6-7 — 24. Индексы 0..9 в обоих форматах означают
         // одно и то же (append-only порядок EmotionKind), поэтому миграция данных не нужна:
         // недостающие компоненты добираются нулями. В частности, индексы 7 и 9 в старых файлах —
         // это те же эмоции, что теперь называются SelfReproach и Reproach (позиции сохранены
