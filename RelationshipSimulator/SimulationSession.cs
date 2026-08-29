@@ -239,8 +239,11 @@ public sealed class SimulationSession
 
             _lastEvents.AddRange(events);
 
+            var diagnostics = new List<string>();
+            int stepNumber = 0;
             foreach (var row in events.OrderBy(r => r.Time))
             {
+                stepNumber++;
                 switch (row.Kind)
                 {
                     case StepKind.Event:
@@ -251,6 +254,7 @@ public sealed class SimulationSession
                             row.Status,
                             row.Certainty);
 
+                        AddZeroAppraisalDiagnostics(diagnostics, stepNumber, row);
                         Engine.Perceive(row.PerceiverId, evt, row.Time);
                         _emotionSamples.Add(new EmotionSample(row.PerceiverId, row.Time, Engine.GetState(row.PerceiverId).Emotions));
                         break;
@@ -271,13 +275,78 @@ public sealed class SimulationSession
             sb.AppendLine(reset
                 ? "[Запуск сценария: состояние сброшено перед прогоном]"
                 : "[Продолжить: состояние накоплено поверх текущего]");
-            return new RunResult(sb.ToString(), reset, null);
+            return new RunResult(sb.ToString(), reset, null, diagnostics);
         }
         catch (InvalidOperationException ex)
         {
             return new RunResult(string.Empty, reset,
                 $"{ex.Message}\n\n(проверьте, что все perceiverId/agentId/patientId — это EntityId уже добавленных персонажей)");
         }
+    }
+
+    /// <summary>
+    /// Диагностика нулевых оценок воспринимающего (R6-B1): эмоция возникает, только если
+    /// ненулевой attitude к пациенту (ветка желательности) или ненулевой praise действия
+    /// (ветка атрибуции). Оба нуля — корректный ответ модели, но без пояснения неотличим
+    /// от поломки, поэтому шаг попадает в диагностику как предупреждение; одна нулевая
+    /// величина — информационная строка (одна ветка вполне может молчать законно).
+    /// Оценки читаются ДО применения шага, чтобы диагностика отражала состояние на момент
+    /// события, а не после всего прогона (attitude к NPC-пациенту — это Liking ребра,
+    /// которое меняется по ходу сценария).
+    /// </summary>
+    private void AddZeroAppraisalDiagnostics(List<string> diagnostics, int stepNumber, EventRow row)
+    {
+        float attitude = GetAttitudeForDiagnostics(row.PerceiverId, row.PatientId);
+        float praise = Engine.GetState(row.PerceiverId).Appraisal.GetPraise(new ActionId(row.ActionId));
+        string time = row.Time.ToString(CultureInfo.InvariantCulture);
+
+        if (attitude == 0f && praise == 0f)
+        {
+            diagnostics.Add(
+                $"Шаг {stepNumber} (t={time}): персонаж {row.PerceiverId} не отреагировал — " +
+                $"attitude({row.PerceiverId}→{row.PatientId}) = 0 и praise({row.PerceiverId}, действие {row.ActionId}) = 0. " +
+                "Эмоция не возникает по обеим веткам оценки.");
+        }
+        else if (attitude == 0f)
+        {
+            diagnostics.Add(
+                $"Шаг {stepNumber} (t={time}): персонаж {row.PerceiverId} — attitude({row.PerceiverId}→{row.PatientId}) = 0 " +
+                "(информация: ветка желательности молчит; эмоция ещё может возникнуть по ветке атрибуции, praise ненулевой).");
+        }
+        else if (praise == 0f)
+        {
+            diagnostics.Add(
+                $"Шаг {stepNumber} (t={time}): персонаж {row.PerceiverId} — praise({row.PerceiverId}, действие {row.ActionId}) = 0 " +
+                "(информация: ветка атрибуции молчит; эмоция ещё может возникнуть по ветке желательности, attitude ненулевой).");
+        }
+    }
+
+    /// <summary>
+    /// Attitude воспринимающего к цели с той же семантикой, что у источника оценок движка:
+    /// к себе и к не-NPC сущностям — из Appraisal, к другому NPC — из Liking прямого ребра.
+    /// </summary>
+    private float GetAttitudeForDiagnostics(int perceiverId, int targetId)
+    {
+        var appraisal = Engine.GetState(perceiverId).Appraisal;
+        if (targetId == perceiverId)
+        {
+            return appraisal.GetAttitude(targetId);
+        }
+
+        if (Engine.TryGetState(targetId, out _))
+        {
+            var from = Graph.GetNode(perceiverId);
+            var to = Graph.GetNode(targetId);
+            if (from is not null && to is not null &&
+                Graph.GetEdge<SocialRelation>(from, to)?.Relationship is SocialRelation relation)
+            {
+                return relation.Liking;
+            }
+
+            return SocialRelation.Neutral.Liking;
+        }
+
+        return appraisal.GetAttitude(targetId);
     }
 
     /// <summary>Сбрасывает сессию к пустому состоянию (новая симуляция).</summary>

@@ -603,6 +603,81 @@ public class SessionTests
     }
 
     [Fact]
+    public void RunScenario_ZeroAttitudeAndPraise_ProducesDiagnostic()
+    {
+        // R6-B1: у воспринимающего attitude к пациенту и praise действия оба нулевые —
+        // прогон законно даёт нулевые эмоции, и диагностика обязана это объяснить.
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f), new NpcConfig(3, 0f, 0f) },
+            new[] { new ActionConfig(1, -0.8f) },
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
+
+        var result = session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 3, AgentId = 1, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 0f },
+        }, reset: true);
+
+        Assert.True(result.Success);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Contains("Шаг 1", diagnostic);
+        Assert.Contains("персонаж 3", diagnostic);
+        Assert.Contains("attitude(3→2) = 0", diagnostic);
+        Assert.Contains("praise(3, действие 1) = 0", diagnostic);
+        Assert.Contains("не отреагировал", diagnostic);
+    }
+
+    [Fact]
+    public void RunScenario_NonZeroPraise_ProducesNoWarning()
+    {
+        // R6-B1: нулевой только attitude — информационная строка, а не предупреждение:
+        // ветка атрибуции работает (praise ненулевой), эмоция возникает законно.
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f), new NpcConfig(3, 0f, 0f) },
+            new[] { new ActionConfig(1, -0.8f) },
+            Array.Empty<AttitudeConfig>(),
+            new[] { new PraiseConfig(3, 1, -0.5f) },
+            Array.Empty<InitialRelationConfig>());
+
+        var result = session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 3, AgentId = 1, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 0f },
+        }, reset: true);
+
+        Assert.True(result.Success);
+        Assert.True(session.Engine.GetState(3).Emotions[EmotionKind.Reproach] > 0f); // ветка атрибуции сработала
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Contains("attitude(3→2) = 0", diagnostic);
+        Assert.Contains("информация", diagnostic);
+        Assert.DoesNotContain("не отреагировал", diagnostic);
+    }
+
+    [Fact]
+    public void RunScenario_AllEmotionsNonZero_DiagnosticsEmpty()
+    {
+        // R6-B1: обе ветки оценки ненулевые — эмоции возникают, диагностика пуста.
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f), new NpcConfig(3, 0f, 0f) },
+            new[] { new ActionConfig(1, -0.8f) },
+            Array.Empty<AttitudeConfig>(),
+            new[] { new PraiseConfig(3, 1, -0.5f) },
+            new[] { new InitialRelationConfig(3, 2, 0.8f, 0f, 0f, 0f) });
+
+        var result = session.RunScenario(new[]
+        {
+            new EventRow { PerceiverId = 3, AgentId = 1, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 0f },
+        }, reset: true);
+
+        Assert.True(result.Success);
+        Assert.True(session.Engine.GetState(3).Emotions[EmotionKind.Distress] > 0f);
+        Assert.Empty(result.Diagnostics);
+    }
+
+    [Fact]
     public void RunScenario_ThenRelayFromWitness_Succeeds()
     {
         // R6-A1: персонаж, воспринявший событие в прогоне сценария, владеет знанием

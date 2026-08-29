@@ -407,6 +407,38 @@ public class MainWindowTests
     }
 
     [Fact]
+    public void RebuildChart_AllEmotionsZero_ShowsPlaceholderText()
+    {
+        // R6-B1: все эмоции нулевые (нулевые attitude/praise воспринимающего) — серии не
+        // строятся (E6-W9), и на месте графика выводится пояснение со ссылкой на диагностику.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            window.Actions[0].Effect = -1f;
+            // attitude и praise намеренно нулевые — эмоции законно не возникают.
+
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 0f });
+            InvokePrivate(window, "RunScenario_Click");
+
+            var plot = (OxyPlot.Wpf.PlotView)GetPrivateField(window, "EmotionPlot");
+            Assert.NotNull(plot.Model);
+            Assert.Empty(plot.Model!.Series);
+            Assert.Contains("Нет ненулевых эмоций", plot.Model.Subtitle);
+
+            // Блок «Результат» содержит раздел диагностики.
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.Contains("Диагностика (почему эмоции нулевые)", resultsText.Text);
+            Assert.Contains("персонаж 1 не отреагировал", resultsText.Text);
+        });
+    }
+
+    [Fact]
     public void AllComboBoxColumns_HaveItemsSourceInCellTemplate()
     {
         // R5-A1: DataGridComboBoxColumn держит ItemsSource только в EditingElementStyle,

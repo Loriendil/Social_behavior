@@ -840,7 +840,7 @@ public partial class MainWindow : Window
 
         var result = _session.RunScenario(Events, reset);
         ResultsText.Text = result.Success
-            ? result.Summary
+            ? FormatRunResult(result)
             : $"Ошибка: {result.Error}";
 
         if (ChartNpcSelector.SelectedItem is null && Npcs.Count > 0)
@@ -856,6 +856,28 @@ public partial class MainWindow : Window
     }
 
     private void ChartNpcSelector_SelectionChanged(object sender, SelectionChangedEventArgs e) => RebuildChart();
+
+    /// <summary>
+    /// Сводка прогона + раздел диагностики нулевых эмоций (R6-B1). Раздел не показывается,
+    /// если диагностика пуста.
+    /// </summary>
+    private static string FormatRunResult(RunResult result)
+    {
+        if (result.Diagnostics.Count == 0)
+        {
+            return result.Summary;
+        }
+
+        var sb = new StringBuilder(result.Summary);
+        sb.AppendLine();
+        sb.AppendLine("Диагностика (почему эмоции нулевые):");
+        foreach (var diagnostic in result.Diagnostics)
+        {
+            sb.AppendLine($"  {diagnostic}");
+        }
+
+        return sb.ToString();
+    }
 
     /// <summary>
     /// Строит график эмоций выбранного персонажа во времени (рис. 9 статьи Ochs).
@@ -979,6 +1001,13 @@ public partial class MainWindow : Window
             }
 
             model.Series.Add(series);
+        }
+
+        // R6-B1: все эмоции нулевые (например, нулевые attitude/praise воспринимающего) —
+        // серий нет, и без пояснения вкладка выглядит сломанной (E6-W9).
+        if (samples.Count > 0 && model.Series.Count == 0)
+        {
+            model.Subtitle = "Нет ненулевых эмоций для отображения — см. раздел «Диагностика (почему эмоции нулевые)» в блоке «Результат»";
         }
 
         EmotionPlot.Model = model;
