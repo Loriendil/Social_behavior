@@ -407,6 +407,85 @@ public class MainWindowTests
     }
 
     [Fact]
+    public void RumorPanelHeader_ReflectsSelectedNpc()
+    {
+        // R6-B2: заголовок панели знаний динамический — «Знания персонажа N:»,
+        // чтобы смена контекста после передачи слуха была видна.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+
+            var header = (System.Windows.Controls.TextBlock)GetPrivateField(window, "RumorPanelHeader");
+            var selector = (System.Windows.Controls.ComboBox)GetPrivateField(window, "RumorNpcSelector");
+
+            selector.SelectedItem = window.Npcs[0];
+            Assert.Equal("Знания персонажа 1:", header.Text);
+
+            selector.SelectedItem = window.Npcs[1];
+            Assert.Equal("Знания персонажа 2:", header.Text);
+        });
+    }
+
+    [Fact]
+    public void RelayRumor_Accepted_MessageMentionsPanelSwitch()
+    {
+        // R6-B2: при принятии слуха и автоматическом переключении панели знаний диалог
+        // результата явно называет переключение — иначе пользователь принимает деградированную
+        // уверенность получателя за падение уверенности источника.
+        string withSwitch = MainWindow.BuildRelayResultMessage(
+            relayOk: true, accepted: true, initialCertainty: 1f, resultingCertainty: 0.8f, panelSwitchedToId: 4);
+        Assert.Contains("Слух принят", withSwitch);
+        Assert.Contains("Панель знаний переключена на персонажа 4", withSwitch);
+
+        // Без переключения (панель уже показывала получателя) упоминания нет.
+        string withoutSwitch = MainWindow.BuildRelayResultMessage(
+            relayOk: true, accepted: true, initialCertainty: 1f, resultingCertainty: 0.8f, panelSwitchedToId: null);
+        Assert.DoesNotContain("переключена", withoutSwitch);
+    }
+
+    [Fact]
+    public void RumorPanel_ShowsFirsthandAndRelayedDistinctly()
+    {
+        // R6-B2 + R6-A1: у очевидца запись помечена «из первых рук», у получателя —
+        // «пересказ от N». Персонаж 3 воспринимает событие (знание из первых рук),
+        // затем передаёт слух персонажу 4 (деградированная уверенность 0.8).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            for (int i = 0; i < 4; i++)
+            {
+                InvokePrivate(window, "AddNpc_Click");
+            }
+
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+
+            var engine = window.Session.Engine;
+            engine.Perceive(3, GameEvent.Occurred(1, new ActionId(1), 2), time: 0f);
+            Assert.True(engine.RelayRumor(3, 4, 1, 2, typeof(ActionKnowledge), time: 1f));
+
+            var selector = (System.Windows.Controls.ComboBox)GetPrivateField(window, "RumorNpcSelector");
+
+            selector.SelectedItem = window.Npcs[2]; // персонаж 3 — очевидец
+            var firsthand = Assert.Single(window.StoredRumors);
+            Assert.Equal("из первых рук", firsthand.Kind);
+            Assert.Equal(1f, firsthand.Certainty, precision: 5);
+
+            selector.SelectedItem = window.Npcs[3]; // персонаж 4 — получатель пересказа
+            var relayed = Assert.Single(window.StoredRumors);
+            Assert.Equal("пересказ от 3", relayed.Kind);
+            Assert.Equal(0.8f, relayed.Certainty, precision: 5);
+        });
+    }
+
+    [Fact]
     public void RebuildChart_AllEmotionsZero_ShowsPlaceholderText()
     {
         // R6-B1: все эмоции нулевые (нулевые attitude/praise воспринимающего) — серии не

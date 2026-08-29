@@ -402,20 +402,23 @@ public partial class MainWindow : Window
             bool relayOk = _session.RelayRumor(
                 row.SourceId, row.ListenerId, item!, row.Time, out bool accepted, out float? resultingCertainty);
 
+            // R6-B2: панель знаний переключается на получателя — это видно в заголовке панели
+            // и явно называется в диалоге результата, иначе пользователь принимает деградированную
+            // уверенность получателя за падение уверенности источника.
+            var listenerRow = Npcs.FirstOrDefault(n => n.EntityId == row.ListenerId);
+            bool willSwitchPanel = accepted && listenerRow is not null
+                && !ReferenceEquals(RumorNpcSelector.SelectedItem, listenerRow);
+
             MessageBox.Show(
-                !relayOk
-                    ? "Слух не может быть передан: источник не владеет этим знанием. Нажмите «Заложить знание источнику», если источник знает об этом из первых рук."
-                    : accepted
-                        ? $"Слух принят. Исходная уверенность: {item.Certainty:F2}, итоговая: {resultingCertainty:F2}."
-                        : $"Слух отвергнут (недостаточное доверие к источнику / вес знания). Исходная уверенность: {item.Certainty:F2}.",
+                BuildRelayResultMessage(relayOk, accepted, item!.Certainty, resultingCertainty,
+                    willSwitchPanel ? row.ListenerId : null),
                 "Результат передачи", MessageBoxButton.OK, MessageBoxImage.Information);
 
             if (accepted)
             {
                 // Обновить панель принятых слухов: переключаем селектор на получателя,
                 // чтобы результат передачи был виден сразу (SelectionChanged вызовет RefreshStoredRumors).
-                var listenerRow = Npcs.FirstOrDefault(n => n.EntityId == row.ListenerId);
-                if (listenerRow is not null && !ReferenceEquals(RumorNpcSelector.SelectedItem, listenerRow))
+                if (willSwitchPanel)
                 {
                     RumorNpcSelector.SelectedItem = listenerRow;
                 }
@@ -429,6 +432,33 @@ public partial class MainWindow : Window
         {
             ShowError(ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Текст диалога результата передачи слуха (R6-B2): при принятии со сменой панели знаний
+    /// переключение упоминается явно (<paramref name="panelSwitchedToId"/>), иначе пользователь
+    /// мог принять уверенность получателя за деградацию уверенности источника.
+    /// </summary>
+    internal static string BuildRelayResultMessage(
+        bool relayOk, bool accepted, float initialCertainty, float? resultingCertainty, int? panelSwitchedToId)
+    {
+        if (!relayOk)
+        {
+            return "Слух не может быть передан: источник не владеет этим знанием. Нажмите «Заложить знание источнику», если источник знает об этом из первых рук.";
+        }
+
+        if (!accepted)
+        {
+            return $"Слух отвергнут (недостаточное доверие к источнику / вес знания). Исходная уверенность: {initialCertainty:F2}.";
+        }
+
+        string message = $"Слух принят. Исходная уверенность: {initialCertainty:F2}, итоговая: {resultingCertainty:F2}.";
+        if (panelSwitchedToId is int switchedTo)
+        {
+            message += $" Панель знаний переключена на персонажа {switchedTo}.";
+        }
+
+        return message;
     }
 
     private void RumorNpcSelector_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshStoredRumors();
@@ -483,6 +513,11 @@ public partial class MainWindow : Window
 
     private void RefreshStoredRumors()
     {
+        // R6-B2: заголовок панели динамический — смена контекста видна в самом заметном месте.
+        RumorPanelHeader.Text = RumorNpcSelector.SelectedItem is NpcRow selectedRow
+            ? $"Знания персонажа {selectedRow.EntityId}:"
+            : "Знания персонажа (не выбран):";
+
         StoredRumors.Clear();
         if (RumorNpcSelector.SelectedItem is not NpcRow selected)
         {
@@ -491,10 +526,16 @@ public partial class MainWindow : Window
 
         foreach (var item in _engine.RumorsOf(selected.EntityId))
         {
+            // R6-A1: после появления знания очевидца в панели оба вида записей — различаем их:
+            // «из первых рук» (источник — сам владелец), иначе «пересказ от N».
+            string kind = item.SourceId == selected.EntityId
+                ? "из первых рук"
+                : $"пересказ от {item.SourceId}";
             StoredRumors.Add(new StoredRumorItem(
                 item.SourceId,
                 item.Certainty,
                 item.Time,
+                kind,
                 RumorRow.FormatStoredKnowledge(item)));
         }
     }

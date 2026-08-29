@@ -573,7 +573,7 @@
                     </DataGrid>
 
                     <DockPanel Grid.Row="2" Margin="8,8,8,0">
-                        <TextBlock DockPanel.Dock="Left" Text="Слухи, принятые выбранным NPC:" FontWeight="Bold" VerticalAlignment="Center" />
+                        <TextBlock x:Name="RumorPanelHeader" DockPanel.Dock="Left" Text="Знания персонажа (не выбран):" FontWeight="Bold" VerticalAlignment="Center" />
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                             <TextBlock Text="NPC:" VerticalAlignment="Center" Margin="0,0,8,0" />
                             <ComboBox x:Name="RumorNpcSelector" Width="120" ItemsSource="{Binding Npcs}"
@@ -584,6 +584,7 @@
                     <DataGrid x:Name="StoredRumorGrid" Grid.Row="3" Margin="8" AutoGenerateColumns="False" IsReadOnly="True"
                               ItemsSource="{Binding StoredRumors}" CanUserAddRows="False">
                         <DataGrid.Columns>
+                            <DataGridTextColumn Header="Тип" Binding="{Binding Kind}" Width="130" />
                             <DataGridTextColumn Header="От кого (SourceId)" Binding="{Binding SourceId}" Width="120" />
                             <DataGridTextColumn Header="Уверенность" Binding="{Binding Certainty, StringFormat=F2}" Width="100" />
                             <DataGridTextColumn Header="Время" Binding="{Binding Time, StringFormat=F2}" Width="80" />
