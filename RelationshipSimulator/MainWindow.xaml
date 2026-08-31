@@ -251,35 +251,20 @@
             </TabItem>
             <TabItem Header="Начальные отношения">
                 <DockPanel>
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
-                        <Button Content="Добавить отношение" Padding="8,4" Click="AddInitialRelation_Click" />
-                        <Button Content="Удалить выделенную строку" Padding="8,4" Margin="8,0,0,0" Click="DeleteInitialRelation_Click" />
-                    </StackPanel>
                     <TextBlock DockPanel.Dock="Bottom" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
-                               Text="Начальные SocialRelation между NPC (From → To). Attitude к NPC в таблице «Субъективные оценки» выводится из Liking этого ребра и недоступно для редактирования." />
-                    <DataGrid x:Name="InitialRelationGrid" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
+                               Text="Строки создаются автоматически для всех пар персонажей. Снятый флажок — персонажи не знакомы и друг о друге не слышали. Поставленный флажок с нулями — знакомы, относятся нейтрально. Attitude к NPC в таблице «Субъективные оценки» выводится из Liking этого ребра и недоступно для редактирования." />
+                    <DataGrid x:Name="InitialRelationGrid" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="True"
                               ItemsSource="{Binding InitialRelations}" CanUserAddRows="False">
                         <DataGrid.Columns>
-                            <DataGridTemplateColumn Header="От кого (FromId)" Width="120">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
-                                                  SelectedValue="{Binding FromId, UpdateSourceTrigger=PropertyChanged}"
-                                                  VerticalAlignment="Center" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="Кому (ToId)" Width="120">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
-                                                  SelectedValue="{Binding ToId, UpdateSourceTrigger=PropertyChanged}"
-                                                  VerticalAlignment="Center" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
+                            <DataGridCheckBoxColumn Header="Есть отношение" Width="110">
+                                <DataGridCheckBoxColumn.Binding>
+                                    <Binding Path="Exists" Mode="TwoWay" UpdateSourceTrigger="PropertyChanged" />
+                                </DataGridCheckBoxColumn.Binding>
+                            </DataGridCheckBoxColumn>
+                            <DataGridTextColumn Header="От кого (FromId)" Width="120" IsReadOnly="True"
+                                                Binding="{Binding FromId}" />
+                            <DataGridTextColumn Header="Кому (ToId)" Width="120" IsReadOnly="True"
+                                                Binding="{Binding ToId}" />
                             <DataGridTextColumn Header="Liking [-1..1]" Width="110" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
                                     <Binding Path="Liking" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">

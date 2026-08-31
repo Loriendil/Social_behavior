@@ -53,6 +53,9 @@ public sealed class PraiseRow : INotifyPropertyChanged
                 return;
             }
 
+            // Утечка (дефект 8): запись praise по старому владельцу принадлежит этой
+            // строке — удаляем её до смены ключа, иначе она останется записью-призраком.
+            RemoveOwnedPraise();
             _ownerId = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Praise));
@@ -77,10 +80,22 @@ public sealed class PraiseRow : INotifyPropertyChanged
                 return;
             }
 
+            // Утечка (дефект 8): запись praise по старому действию принадлежит этой
+            // строке — удаляем её до смены ключа (см. RemoveOwnedPraise).
+            RemoveOwnedPraise();
             _actionId = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Praise));
             OnPropertyChanged(nameof(IsUnbound));
+        }
+    }
+
+    /// <summary>Удаляет запись praise по текущему ключу (владелец, действие) из Appraisal владельца.</summary>
+    private void RemoveOwnedPraise()
+    {
+        if (TryGetOwner(out var owner))
+        {
+            owner.Appraisal.RemovePraise(new ActionId(_actionId));
         }
     }
 

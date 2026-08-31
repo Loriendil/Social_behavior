@@ -38,6 +38,22 @@ public partial class MainWindow : Window
     private bool _graphViewerBound;
 
     /// <summary>
+    /// Признак устаревания результата прогона (TASK_initial_relations_ui.md, шаг 5): выставляется
+    /// при любом изменении входных данных (состав персонажей, действия, субъективные оценки,
+    /// начальные отношения, события, слухи), снимается после успешного пересчёта. Вкладки
+    /// «Граф отношений» и «Графики эмоций» перед отрисовкой пересчитывают сценарий, если флаг
+    /// выставлен: процессорное время не тратится на то, чего никто не смотрит, но показанное
+    /// всегда посчитано из введённого (двенадцать правок подряд дадут один пересчёт при переходе
+    /// на вкладку графа, а если на неё не переходить — ни одного). Это верно, пока прогон дёшев:
+    /// при сценариях в тысячи событий правильным решением станет явная кнопка пересчёта
+    /// с видимой пометкой устаревания.
+    /// </summary>
+    private bool _resultsStale = true;
+
+    /// <summary>Помечает результат прогона устаревшим (см. <see cref="_resultsStale"/>).</summary>
+    private void MarkResultsStale() => _resultsStale = true;
+
+    /// <summary>
     /// Доступ к модельной сессии для тестов (E5-W1): вместо рефлексии по приватным _engine/_graph/
     /// _actions тесты читают window.Session.Engine/Graph/Actions напрямую.
     /// </summary>
@@ -77,7 +93,27 @@ public partial class MainWindow : Window
 
         RebuildAgentOptions();
         UpdateFileIndicator();
+
+        // Устаревание результата (шаг 5): структурные изменения входных таблиц ловим по
+        // CollectionChanged, правки ячеек — по CellEditEnding гридов. Пороги эмоций в UI
+        // не редактируются, поэтому отдельного источника для них нет.
+        Npcs.CollectionChanged += (_, _) => MarkResultsStale();
+        Actions.CollectionChanged += (_, _) => MarkResultsStale();
+        Events.CollectionChanged += (_, _) => MarkResultsStale();
+        Attitudes.CollectionChanged += (_, _) => MarkResultsStale();
+        Praises.CollectionChanged += (_, _) => MarkResultsStale();
+        InitialRelations.CollectionChanged += (_, _) => MarkResultsStale();
+        Rumors.CollectionChanged += (_, _) => MarkResultsStale();
+
+        foreach (var grid in AllEditableGrids())
+        {
+            grid.CellEditEnding += (_, _) => MarkResultsStale();
+        }
     }
+
+    /// <summary>Все редактируемые гриды окна — единый список для CommitAllGridEdits и подписки на правки.</summary>
+    private IEnumerable<DataGrid> AllEditableGrids() =>
+        new[] { NpcGrid, ActionGrid, AttitudeGrid, PraiseGrid, InitialRelationGrid, EventGrid, RumorGrid };
 
     /// <summary>Перестраивает <see cref="AgentOptions"/> при изменении списка NPC.</summary>
     private void RebuildAgentOptions()
@@ -138,6 +174,32 @@ public partial class MainWindow : Window
         int entityId = _session.AddNpc();
         Npcs.Add(new NpcRow(_engine.GetState(entityId)));
         RebuildAgentOptions();
+        RebuildInitialRelationRows();
+    }
+
+    /// <summary>
+    /// Полностью пересобирает список строк начальных отношений из состава персонажей: все
+    /// упорядоченные пары (from ≠ to), отсортированные по FromId, затем по ToId. Данные при этом
+    /// не теряются: строки — представление над рёбрами графа, а рёбра не трогаются. Вызывается
+    /// при любом изменении состава персонажей и при загрузке снапшота.
+    /// </summary>
+    private void RebuildInitialRelationRows()
+    {
+        var ids = Npcs.Select(n => n.EntityId).OrderBy(id => id).ToList();
+
+        InitialRelations.Clear();
+        foreach (int fromId in ids)
+        {
+            foreach (int toId in ids)
+            {
+                if (fromId == toId)
+                {
+                    continue; // пар «сам к себе» в таблице нет по построению
+                }
+
+                InitialRelations.Add(new InitialRelationRow(_engine, fromId, toId));
+            }
+        }
     }
 
     private void DeleteNpc_Click(object sender, RoutedEventArgs e)
@@ -172,6 +234,18 @@ public partial class MainWindow : Window
     /// </summary>
     private void DeleteNpc(int entityId)
     {
+        // Перед удалением убираем рёбра с участием удаляемого персонажа в обе стороны (шаг 2):
+        // повторное появление того же EntityId позже старых значений не воскресит —
+        // рёбра удалены вместе с персонажем.
+        foreach (var other in Npcs)
+        {
+            if (other.EntityId != entityId)
+            {
+                _engine.RemoveRelation(entityId, other.EntityId);
+                _engine.RemoveRelation(other.EntityId, entityId);
+            }
+        }
+
         _session.RemoveNpc(entityId);
 
         var row = Npcs.FirstOrDefault(r => r.EntityId == entityId);
@@ -197,15 +271,6 @@ public partial class MainWindow : Window
             }
         }
 
-        for (int i = InitialRelations.Count - 1; i >= 0; i--)
-        {
-            var relation = InitialRelations[i];
-            if (relation.FromId == entityId || relation.ToId == entityId)
-            {
-                InitialRelations.RemoveAt(i);
-            }
-        }
-
         for (int i = Events.Count - 1; i >= 0; i--)
         {
             var evt = Events[i];
@@ -226,6 +291,7 @@ public partial class MainWindow : Window
 
         RefreshStoredRumors();
         RebuildAgentOptions();
+        RebuildInitialRelationRows();
         RebuildChart();
         RefreshGraph();
     }
@@ -330,25 +396,6 @@ public partial class MainWindow : Window
             Praises.Remove(row);
         }
     }
-
-    private void AddInitialRelation_Click(object sender, RoutedEventArgs e)
-    {
-        int fromId = Npcs.Count > 0 ? Npcs[0].EntityId : 0;
-        int toId = Npcs.Count > 1 ? Npcs[1].EntityId : fromId;
-        InitialRelations.Add(new InitialRelationRow(_engine, fromId, toId, InitialRelationWouldDuplicate));
-    }
-
-    private void DeleteInitialRelation_Click(object sender, RoutedEventArgs e)
-    {
-        if (InitialRelationGrid.SelectedItem is InitialRelationRow row)
-        {
-            InitialRelations.Remove(row);
-        }
-    }
-
-    private bool InitialRelationWouldDuplicate(InitialRelationRow row, int fromId, int toId) =>
-        fromId != 0 && toId != 0 && fromId != toId &&
-        InitialRelations.Any(r => !ReferenceEquals(r, row) && r.FromId == fromId && r.ToId == toId);
 
     private void AddRumor_Click(object sender, RoutedEventArgs e)
     {
@@ -642,11 +689,11 @@ public partial class MainWindow : Window
         Events.Clear();
         Attitudes.Clear();
         Praises.Clear();
-        InitialRelations.Clear();
         Rumors.Clear();
         StoredRumors.Clear();
 
         _session.NewSimulation();
+        RebuildInitialRelationRows(); // состав пуст — таблица отношений очищается
 
         ResultsText.Text = string.Empty;
         ChartNpcSelector.SelectedItem = null;
@@ -671,8 +718,10 @@ public partial class MainWindow : Window
         var actions = Actions.Select(a => new ActionConfig(a.ActionId, a.Effect)).ToList();
         var attitudes = Attitudes.Select(a => new AttitudeConfig(a.OwnerId, a.TargetEntityId, a.Attitude)).ToList();
         var praises = Praises.Select(p => new PraiseConfig(p.OwnerId, p.ActionId, p.Praise)).ToList();
+        // В конфиг попадают только отмеченные флажком отношения: таблица генерируется по всем
+        // парам персонажей, а снятый флажок означает отсутствие ребра (TASK_initial_relations_ui.md).
         var initialRelations = InitialRelations
-            .Where(r => r.FromId != 0 && r.ToId != 0 && r.FromId != r.ToId)
+            .Where(r => r.Exists)
             .Select(r => new InitialRelationConfig(r.FromId, r.ToId, r.Liking, r.Dominance, r.Familiarity, r.Solidarity))
             .ToList();
 
@@ -709,14 +758,9 @@ public partial class MainWindow : Window
             config => new PraiseRow(_engine, config.OwnerId, config.ActionId, PraiseWouldDuplicate),
             (row, _) => row.Rebind(_engine));
 
-        var validRelations = initialRelations
-            .Where(r => npcIds.Contains(r.FromId) && npcIds.Contains(r.ToId))
-            .ToList();
-        SyncRows(
-            InitialRelations, validRelations,
-            row => (row.FromId, row.ToId), config => (config.FromId, config.ToId),
-            config => new InitialRelationRow(_engine, config.FromId, config.ToId, InitialRelationWouldDuplicate),
-            (row, _) => row.Rebind(_engine));
+        // Строки отношений не переподключаются, а пересоздаются: они — чистое представление
+        // над рёбрами графа (движок уже пересоздан с конфигом), кэша значений в них нет.
+        RebuildInitialRelationRows();
 
         StoredRumors.Clear();
         RebuildAgentOptions();
@@ -759,42 +803,12 @@ public partial class MainWindow : Window
             }
         }
 
-        // Начальные отношения между NPC восстанавливаются из прямых рёбер графа.
-        var npcIdSet = new HashSet<int>(snapshot.Npcs.Select(n => n.EntityId));
-        foreach (var fromNpc in snapshot.Npcs)
-        {
-            var fromNode = _graph.GetNode(fromNpc.EntityId);
-            if (fromNode is null)
-            {
-                continue;
-            }
-
-            foreach (var toNpc in snapshot.Npcs)
-            {
-                if (fromNpc.EntityId == toNpc.EntityId)
-                {
-                    continue;
-                }
-
-                var toNode = _graph.GetNode(toNpc.EntityId);
-                if (toNode is null)
-                {
-                    continue;
-                }
-
-                if (_graph.GetEdge<SocialRelation>(fromNode, toNode)?.Relationship is SocialRelation relation)
-                {
-                    InitialRelations.Add(new InitialRelationRow(
-                        _engine, fromNpc.EntityId, toNpc.EntityId, InitialRelationWouldDuplicate)
-                    {
-                        Liking = relation.Liking,
-                        Dominance = relation.Dominance,
-                        Familiarity = relation.Familiarity,
-                        Solidarity = relation.Solidarity,
-                    });
-                }
-            }
-        }
+        // Начальные отношения НЕ заполняются из рёбер вручную: таблица генерируется по составу
+        // персонажей, а геттеры строк читают начальные значения через GetInitialRelation
+        // (шаг 4 — раньше здесь текущие значения рёбер присваивались сеттерам строк и тем самым
+        // переписывали настоящие начальные). Старые файлы с рёбрами-призраками загружаются как
+        // есть: призрачное ребро честно отображается отмеченной строкой, миграции нет.
+        RebuildInitialRelationRows();
 
         // События сценария сохраняются в снапшоте (опционально, с версии 2).
         foreach (var evt in snapshot.Events ?? Array.Empty<EventSnapshot>())
@@ -833,7 +847,22 @@ public partial class MainWindow : Window
     {
         CommitAllGridEdits();
 
-        if (MainTabControl.SelectedItem is TabItem tab && tab.Header?.ToString() == "Граф отношений")
+        if (MainTabControl.SelectedItem is not TabItem tab)
+        {
+            return;
+        }
+
+        string? header = tab.Header?.ToString();
+        bool showsResults = header is "Граф отношений" or "Графики эмоций";
+
+        // Шаг 5: показанное обязано быть посчитано из введённого. Пересчёт — только в момент
+        // показа вкладки результата; переход на вкладки ввода пересчёта не выполняет.
+        if (showsResults && _resultsStale && Npcs.Count > 0)
+        {
+            RunScenario(reset: true); // при успехе сам снимает _resultsStale
+        }
+
+        if (header == "Граф отношений")
         {
             RefreshGraph();
         }
@@ -841,7 +870,7 @@ public partial class MainWindow : Window
 
     private void CommitAllGridEdits()
     {
-        foreach (var grid in new[] { NpcGrid, ActionGrid, AttitudeGrid, PraiseGrid, EventGrid, RumorGrid })
+        foreach (var grid in AllEditableGrids())
         {
             grid.CommitEdit(DataGridEditingUnit.Cell, true);
             grid.CommitEdit(DataGridEditingUnit.Row, true);
@@ -879,10 +908,22 @@ public partial class MainWindow : Window
             ResetEnginePreservingConfig();
         }
 
-        var result = _session.RunScenario(Events, reset);
+        // Б1: движок пересоздаётся ровно один раз — в ResetEnginePreservingConfig выше, и строки
+        // таблиц привязаны именно к нему. Поэтому сессии ВСЕГДА передаётся reset: false:
+        // reset: true здесь создавал бы внутри Session.RunScenario второй движок с тем же
+        // конфигом, а строки остались бы привязанными к первому (мёртвому) экземпляру —
+        // правки таблиц после прогона уходили в объект, которого никто не видит.
+        var result = _session.RunScenario(Events, reset: false);
         ResultsText.Text = result.Success
-            ? FormatRunResult(result)
+            ? FormatRunResult(result, reset)
             : $"Ошибка: {result.Error}";
+
+        if (result.Success)
+        {
+            // Результат посчитан из текущих входных данных — флаг устаревания снимается.
+            // При ошибке флаг остаётся: показанное не соответствует введённому.
+            _resultsStale = false;
+        }
 
         if (ChartNpcSelector.SelectedItem is null && Npcs.Count > 0)
         {
@@ -899,17 +940,23 @@ public partial class MainWindow : Window
     private void ChartNpcSelector_SelectionChanged(object sender, SelectionChangedEventArgs e) => RebuildChart();
 
     /// <summary>
-    /// Сводка прогона + раздел диагностики нулевых эмоций (R6-B1). Раздел не показывается,
-    /// если диагностика пуста.
+    /// Сводка прогона + строка режима запуска + раздел диагностики нулевых эмоций (R6-B1).
+    /// Раздел диагностики не показывается, если диагностика пуста. Строка режима формируется
+    /// здесь, а не в Session: с Б1 сессия всегда получает reset: false (сброс делает окно),
+    /// и только окно знает, какую кнопку нажал пользователь.
     /// </summary>
-    private static string FormatRunResult(RunResult result)
+    private static string FormatRunResult(RunResult result, bool reset)
     {
+        var sb = new StringBuilder(result.Summary);
+        sb.AppendLine(reset
+            ? "[Запуск сценария: состояние сброшено перед прогоном]"
+            : "[Продолжить: состояние накоплено поверх текущего]");
+
         if (result.Diagnostics.Count == 0)
         {
-            return result.Summary;
+            return sb.ToString();
         }
 
-        var sb = new StringBuilder(result.Summary);
         sb.AppendLine();
         sb.AppendLine("Диагностика (почему эмоции нулевые):");
         foreach (var diagnostic in result.Diagnostics)

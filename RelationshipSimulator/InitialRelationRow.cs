@@ -6,155 +6,120 @@ using RelationshipCore.Simulation;
 namespace RelationshipSimulator;
 
 /// <summary>
-/// Строка DataGrid для начального отношения между двумя NPC (прямое ребро SocialRelation).
-/// Изменения сразу пишутся в движок через <see cref="SocialDynamicsEngine.SetInitialRelation"/>.
+/// Строка таблицы начальных отношений. Пара (FromId, ToId) задаётся при создании и не меняется:
+/// строки генерируются по составу персонажей, а не вводятся пользователем. Значения НЕ кэшируются
+/// в полях — геттеры читают модель напрямую. Благодаря этому пересоздание строк при изменении
+/// состава персонажей ничего не теряет: данные живут в графе, строка — только представление.
+/// Так же устроены AttitudeRow и PraiseRow.
 /// </summary>
 public sealed class InitialRelationRow : INotifyPropertyChanged
 {
-    // Не readonly: Rebind переподключает строку к новому движку после сброса (R6-A2).
-    private SocialDynamicsEngine _engine;
-    private readonly Func<InitialRelationRow, int, int, bool>? _isDuplicate;
-    private int _fromId;
-    private int _toId;
-    private float _liking;
-    private float _dominance;
-    private float _familiarity;
-    private float _solidarity;
+    private readonly SocialDynamicsEngine _engine;
 
-    public InitialRelationRow(SocialDynamicsEngine engine, int fromId, int toId, Func<InitialRelationRow, int, int, bool>? isDuplicate = null)
+    public InitialRelationRow(SocialDynamicsEngine engine, int fromId, int toId)
     {
         _engine = engine;
-        _fromId = fromId;
-        _toId = toId;
-        _isDuplicate = isDuplicate;
-        ReadCurrentRelation();
+        FromId = fromId;
+        ToId = toId;
     }
 
-    public int FromId
+    public int FromId { get; }
+
+    public int ToId { get; }
+
+    /// <summary>
+    /// Есть ли отношение FromId → ToId. Снятый флажок означает, что персонажи не знакомы
+    /// и друг о друге не слышали (ребра в графе нет). Поставленный — что отношение существует,
+    /// в том числе с нулевыми значениями: это «знакомы, отношусь нейтрально».
+    /// Различие содержательно, см. ADR-012.
+    /// </summary>
+    public bool Exists
     {
-        get => _fromId;
+        get => _engine.GetInitialRelation(FromId, ToId) is not null;
         set
         {
-            if (_isDuplicate?.Invoke(this, value, _toId) == true)
+            if (value)
             {
-                OnPropertyChanged();
-                return;
+                // Ребро создаётся с нулевыми значениями, только если его не было:
+                // повторная постановка флажка не должна обнулять введённые значения.
+                if (_engine.GetInitialRelation(FromId, ToId) is null)
+                {
+                    _engine.SetInitialRelation(FromId, ToId, SocialRelation.Neutral);
+                }
+            }
+            else
+            {
+                // Значения при снятии флажка теряются намеренно и безвозвратно: строка покажет
+                // нули, потому что читает отсутствующее ребро. Хранить снятые значения «на
+                // потом» — значит ввести состояние вне графа, ради устранения которого и
+                // затеян этот раунд.
+                _engine.RemoveRelation(FromId, ToId);
             }
 
-            _fromId = value;
-            OnPropertyChanged();
-            Apply();
-        }
-    }
-
-    public int ToId
-    {
-        get => _toId;
-        set
-        {
-            if (_isDuplicate?.Invoke(this, _fromId, value) == true)
-            {
-                OnPropertyChanged();
-                return;
-            }
-
-            _toId = value;
-            OnPropertyChanged();
-            Apply();
+            NotifyAll();
         }
     }
 
     public float Liking
     {
-        get => _liking;
-        set
-        {
-            _liking = value;
-            OnPropertyChanged();
-            Apply();
-        }
+        get => Relation?.Liking ?? 0f;
+        set => SetValue(rel => new SocialRelation(value, rel.Dominance, rel.Familiarity, rel.Solidarity));
     }
 
     public float Dominance
     {
-        get => _dominance;
-        set
-        {
-            _dominance = value;
-            OnPropertyChanged();
-            Apply();
-        }
+        get => Relation?.Dominance ?? 0f;
+        set => SetValue(rel => new SocialRelation(rel.Liking, value, rel.Familiarity, rel.Solidarity));
     }
 
     public float Familiarity
     {
-        get => _familiarity;
-        set
-        {
-            _familiarity = value;
-            OnPropertyChanged();
-            Apply();
-        }
+        get => Relation?.Familiarity ?? 0f;
+        set => SetValue(rel => new SocialRelation(rel.Liking, rel.Dominance, value, rel.Solidarity));
     }
 
     public float Solidarity
     {
-        get => _solidarity;
-        set
+        get => Relation?.Solidarity ?? 0f;
+        set => SetValue(rel => new SocialRelation(rel.Liking, rel.Dominance, rel.Familiarity, value));
+    }
+
+    /// <summary>Пересобрать уведомления после внешнего изменения модели.</summary>
+    public void Refresh() => NotifyAll();
+
+    private SocialRelation? Relation => _engine.GetInitialRelation(FromId, ToId);
+
+    /// <summary>
+    /// Пишет изменённую компоненту в модель. При снятом флажке (ребра нет) ничего не делает —
+    /// ввод значения не должен молча создавать отношение.
+    /// </summary>
+    private void SetValue(Func<SocialRelation, SocialRelation> change)
+    {
+        var current = Relation;
+        if (current is null)
         {
-            _solidarity = value;
-            OnPropertyChanged();
-            Apply();
+            // Попытка откатить отображение к фактическому (нулевому) значению.
+            NotifyAll();
+            return;
         }
+
+        // SetInitialRelation сбрасывает историю ребра к одной записи — это и есть правка
+        // НАЧАЛЬНОГО значения: результаты прошлого прогона становятся устаревшими.
+        _engine.SetInitialRelation(FromId, ToId, change(current));
+        NotifyAll();
     }
 
     /// <summary>
-    /// Переподключает строку к новому движку и перечитывает значения ребра из него (R6-A2):
-    /// при сбросе движка строки обновляются на месте, чтобы ComboBox в CellTemplate не теряли
-    /// выделение.
+    /// Уведомляем обо всех свойствах: SetInitialRelation сбрасывает историю ребра,
+    /// и это может затронуть отображение любой компоненты.
     /// </summary>
-    public void Rebind(SocialDynamicsEngine engine)
+    private void NotifyAll()
     {
-        _engine = engine;
-        ReadCurrentRelation();
+        OnPropertyChanged(nameof(Exists));
         OnPropertyChanged(nameof(Liking));
         OnPropertyChanged(nameof(Dominance));
         OnPropertyChanged(nameof(Familiarity));
         OnPropertyChanged(nameof(Solidarity));
-    }
-
-    private void ReadCurrentRelation()
-    {
-        var from = _engine.Graph.GetNode(_fromId);
-        var to = _engine.Graph.GetNode(_toId);
-        if (from is not null && to is not null &&
-            _engine.Graph.GetEdge<SocialRelation>(from, to)?.Relationship is SocialRelation relation)
-        {
-            _liking = relation.Liking;
-            _dominance = relation.Dominance;
-            _familiarity = relation.Familiarity;
-            _solidarity = relation.Solidarity;
-        }
-        else
-        {
-            _liking = 0f;
-            _dominance = 0f;
-            _familiarity = 0f;
-            _solidarity = 0f;
-        }
-    }
-
-    private void Apply()
-    {
-        if (_fromId == 0 || _toId == 0 || _fromId == _toId)
-        {
-            return;
-        }
-
-        _engine.SetInitialRelation(
-            _fromId,
-            _toId,
-            new SocialRelation(_liking, _dominance, _familiarity, _solidarity));
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

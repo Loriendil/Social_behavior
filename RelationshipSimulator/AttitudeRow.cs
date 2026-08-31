@@ -59,6 +59,10 @@ public sealed class AttitudeRow : INotifyPropertyChanged
                 return;
             }
 
+            // Утечка (дефект 7): запись по старой паре (владелец, цель) принадлежит этой
+            // строке — удаляем её до смены ключа, иначе она останется в Appraisal
+            // прежнего владельца записью-призраком.
+            RemoveOwnedAttitude();
             _ownerId = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Attitude));
@@ -84,11 +88,28 @@ public sealed class AttitudeRow : INotifyPropertyChanged
                 return;
             }
 
+            // Утечка (дефект 7): запись по старой цели принадлежит этой строке —
+            // удаляем её до смены ключа (см. RemoveOwnedAttitude).
+            RemoveOwnedAttitude();
             _targetEntityId = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Attitude));
             OnPropertyChanged(nameof(IsUnbound));
             OnPropertyChanged(nameof(IsReadOnly)); // триггер колонки Attitude (R5-B2)
+        }
+    }
+
+    /// <summary>
+    /// Удаляет запись attitude по текущему ключу (владелец, цель) из Appraisal владельца,
+    /// если такая запись вообще принадлежит строке: attitude к ДРУГОМУ NPC живёт в Liking
+    /// ребра графа, а не в Appraisal, и удалять там нечего.
+    /// </summary>
+    private void RemoveOwnedAttitude()
+    {
+        if ((_targetEntityId == _ownerId || !_engine.TryGetState(_targetEntityId, out _)) &&
+            TryGetOwner(out var owner))
+        {
+            owner.Appraisal.RemoveAttitude(_targetEntityId);
         }
     }
 

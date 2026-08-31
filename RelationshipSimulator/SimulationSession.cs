@@ -271,10 +271,9 @@ public sealed class SimulationSession
             }
 
             var sb = new StringBuilder(BuildResultsSummary(RegisteredNpcIds));
-            sb.AppendLine();
-            sb.AppendLine(reset
-                ? "[Запуск сценария: состояние сброшено перед прогоном]"
-                : "[Продолжить: состояние накоплено поверх текущего]");
+            // Строка режима запуска («сброшено»/«накоплено») дописывается окном: с устранением
+            // двойного сброса (Б1) сессия от окна всегда получает reset: false и не знает,
+            // какую кнопку нажал пользователь.
             return new RunResult(sb.ToString(), reset, null, diagnostics);
         }
         catch (InvalidOperationException ex)
@@ -407,6 +406,9 @@ public sealed class SimulationSession
             Engine = restored.Engine;
             CurrentFilePath = path;
             _emotionSamples.Clear();
+            // Б2: _lastEvents — несущий список для пересчёта (SampleEmotions реплеит его);
+            // события предыдущей сессии в нём после загрузки недопустимы.
+            _lastEvents.Clear();
             // E6-W3: следующий EntityId считается по ВСЕМ узлам графа (NodeIds), а не только по NPC —
             // в графе могут быть не-NPC узлы (локации, предметы), и коллизия id приводила к молчаливому
             // наследованию чужого узла. AddNodeOrThrow в AddNpc теперь бросит исключение при коллизии.
@@ -438,6 +440,7 @@ public sealed class SimulationSession
         Engine = restored.Engine;
         CurrentFilePath = path;
         _emotionSamples.Clear();
+        _lastEvents.Clear(); // Б2: см. LoadFromAsync — реплей предыдущей сессии недопустим
         // E6-W3: по всем узлам графа, не только по NPC (см. LoadFrom).
         _nextEntityId = snapshot.NodeIds.Count > 0 ? snapshot.NodeIds.Max() + 1 : 1;
         _nextActionId = snapshot.Actions.Count > 0 ? snapshot.Actions.Max(a => a.ActionId) + 1 : 1;

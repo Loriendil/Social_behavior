@@ -17,12 +17,26 @@ public sealed class Appraisal : IAttitudeSource
     public void SetAttitude(int targetEntityId, float value) =>
         _attitudes[targetEntityId] = Math.Clamp(value, -1f, 1f);
 
+    /// <summary>
+    /// Удаляет запись attitude к сущности. Возвращает false, если записи не было.
+    /// Нужно редактору UI: при смене ключа строки (цели или владельца) запись по старому
+    /// ключу удаляется, иначе в словаре остаётся запись-призрак, не отображённая ни в одной
+    /// строке (TASK_initial_relations_ui.md, шаг 9).
+    /// </summary>
+    public bool RemoveAttitude(int targetEntityId) => _attitudes.Remove(targetEntityId);
+
     /// <summary>Оценка действия ∈ [-1,1]; 0 (безразлично), если не задано.</summary>
     public float GetPraise(ActionId action) =>
         _praises.TryGetValue(action.Value, out var value) ? value : 0f;
 
     public void SetPraise(ActionId action, float value) =>
         _praises[action.Value] = Math.Clamp(value, -1f, 1f);
+
+    /// <summary>
+    /// Удаляет запись praise к действию. Возвращает false, если записи не было.
+    /// Причина введения — та же, что у <see cref="RemoveAttitude"/>.
+    /// </summary>
+    public bool RemovePraise(ActionId action) => _praises.Remove(action.Value);
 
     /// <summary>Копия словаря attitude (targetEntityId → value) только для чтения — для сериализации снапшота.</summary>
     public IReadOnlyDictionary<int, float> ToAttitudesSnapshot() => new Dictionary<int, float>(_attitudes);

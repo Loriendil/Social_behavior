@@ -1053,6 +1053,749 @@ public class MainWindowTests
         return count;
     }
 
+    // ====================================================================
+    // TASK_initial_relations_ui.md: генерируемая таблица начальных отношений
+    // (флажок наличия, вычисляемые свойства), устаревание результата,
+    // утечки ключей в AttitudeRow/PraiseRow, дефекты Б1/Б2/Б3.
+    // ====================================================================
+
+    /// <summary>Находит строку начальных отношений по паре (FromId, ToId).</summary>
+    private static InitialRelationRow RelationRow(MainWindow window, int fromId, int toId) =>
+        window.InitialRelations.Single(r => r.FromId == fromId && r.ToId == toId);
+
+    private static bool ResultsStale(MainWindow window) => (bool)GetPrivateField(window, "_resultsStale");
+
+    /// <summary>
+    /// Прогоняет очередь диспетчера до завершения рендер-фазы: тестовый STA-поток не крутит
+    /// цикл сообщений, поэтому без этого визуальные контейнеры виртуализованных строк
+    /// не материализуются.
+    /// </summary>
+    private static void PumpRender(System.Windows.Threading.DispatcherObject element)
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        element.Dispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.Render,
+            new Action(() => frame.Continue = false));
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+
+    private static void SelectTab(MainWindow window, string header)
+    {
+        var tabs = (System.Windows.Controls.TabControl)GetPrivateField(window, "MainTabControl");
+        tabs.SelectedItem = tabs.Items.Cast<System.Windows.Controls.TabItem>()
+            .Single(t => (string)t.Header == header);
+    }
+
+    [Fact]
+    public void InitialRelations_ThreeNpcs_GenerateSixRowsWithoutSelfPairs()
+    {
+        // §4.1: три персонажа дают ровно шесть строк; ни одной с FromId == ToId.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+
+            Assert.Equal(6, window.InitialRelations.Count);
+            Assert.DoesNotContain(window.InitialRelations, r => r.FromId == r.ToId);
+        });
+    }
+
+    [Fact]
+    public void InitialRelations_AddFourthNpc_TwelveRowsAndValuesPreserved()
+    {
+        // §4.2: добавление четвёртого персонажа даёт двенадцать строк; значения ранее
+        // заполненных пар не изменились.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+
+            var row12 = RelationRow(window, 1, 2);
+            row12.Exists = true;
+            row12.Liking = 0.5f;
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 4
+
+            Assert.Equal(12, window.InitialRelations.Count);
+            var reread = RelationRow(window, 1, 2);
+            Assert.True(reread.Exists);
+            Assert.Equal(0.5f, reread.Liking, precision: 5);
+        });
+    }
+
+    [Fact]
+    public void InitialRelations_DeleteNpc_RemovesRowsAndEdgesInBothDirections()
+    {
+        // §4.3: удаление персонажа убирает строки с его участием и рёбра в обе стороны;
+        // остальные значения не изменились.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+
+            RelationRow(window, 1, 2).Exists = true;
+            RelationRow(window, 1, 2).Liking = 0.5f;
+            RelationRow(window, 2, 1).Exists = true;
+            RelationRow(window, 2, 1).Liking = -0.3f;
+            RelationRow(window, 1, 3).Exists = true;
+            RelationRow(window, 1, 3).Liking = 0.7f;
+
+            var engine = window.Session.Engine;
+            InvokePrivate(window, "DeleteNpc", new[] { typeof(int) }, new object?[] { 2 });
+
+            Assert.Equal(2, window.InitialRelations.Count); // остались пары 1→3 и 3→1
+            Assert.Null(engine.GetInitialRelation(1, 2));
+            Assert.Null(engine.GetInitialRelation(2, 1));
+            Assert.Null(engine.GetInitialRelation(2, 3));
+            Assert.Null(engine.GetInitialRelation(3, 2));
+
+            var row13 = RelationRow(window, 1, 3);
+            Assert.True(row13.Exists);
+            Assert.Equal(0.7f, row13.Liking, precision: 5);
+        });
+    }
+
+    [Fact]
+    public void InitialRelations_RowOrder_DependsOnlyOnPairNotInsertionHistory()
+    {
+        // §4.4: порядок строк — по паре (FromId, ToId), а не по истории добавления персонажей.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+
+            Assert.Equal(
+                new[] { (1, 2), (1, 3), (2, 1), (2, 3), (3, 1), (3, 2) },
+                window.InitialRelations.Select(r => (r.FromId, r.ToId)).ToArray());
+
+            // Удаление и повторное добавление (новый id 4) не меняют сортировку по паре.
+            InvokePrivate(window, "DeleteNpc", new[] { typeof(int) }, new object?[] { 2 });
+            InvokePrivate(window, "AddNpc_Click"); // NPC 4
+
+            Assert.Equal(
+                new[] { (1, 3), (1, 4), (3, 1), (3, 4), (4, 1), (4, 3) },
+                window.InitialRelations.Select(r => (r.FromId, r.ToId)).ToArray());
+        });
+    }
+
+    [Fact]
+    public void InitialRelations_NewRows_UncheckedByDefaultAndNoEdges()
+    {
+        // §4.5: снятый флажок у новой строки — по умолчанию; ребра в графе нет.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+
+            Assert.All(window.InitialRelations, r => Assert.False(r.Exists));
+            Assert.Null(window.Session.Engine.GetInitialRelation(1, 2));
+            Assert.Null(window.Session.Engine.GetInitialRelation(2, 1));
+        });
+    }
+
+    [Fact]
+    public void InitialRelations_CheckCreatesZeroEdge_UncheckRemovesIt()
+    {
+        // §4.6: постановка флажка создаёт ребро с нулевыми значениями; снятие — удаляет ребро.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+
+            var row = RelationRow(window, 1, 2);
+            row.Exists = true;
+
+            var relation = window.Session.Engine.GetInitialRelation(1, 2);
+            Assert.NotNull(relation);
+            Assert.Equal(0f, relation!.Liking, precision: 5);
+            Assert.Equal(0f, relation.Dominance, precision: 5);
+            Assert.Equal(0f, relation.Familiarity, precision: 5);
+            Assert.Equal(0f, relation.Solidarity, precision: 5);
+
+            row.Exists = false;
+            Assert.Null(window.Session.Engine.GetInitialRelation(1, 2));
+            Assert.False(row.Exists);
+        });
+    }
+
+    [Fact]
+    public void InitialRelations_ValueInputWithUncheckedFlag_CreatesNoEdge()
+    {
+        // §4.7: ввод значения при снятом флажке ребра не создаёт.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+
+            var row = RelationRow(window, 1, 2);
+            row.Liking = 0.7f;
+
+            Assert.Null(window.Session.Engine.GetInitialRelation(1, 2));
+            Assert.Equal(0f, row.Liking, precision: 5); // геттер читает отсутствующее ребро
+        });
+    }
+
+    [Fact]
+    public void InitialRelations_ZeroEdgeAndMissingEdge_AreDistinguishable()
+    {
+        // §4.8: ребро с нулевыми значениями и отсутствие ребра различимы через Exists.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+
+            RelationRow(window, 1, 2).Exists = true; // ребро с нулями
+
+            Assert.True(RelationRow(window, 1, 2).Exists);
+            Assert.False(RelationRow(window, 2, 1).Exists);
+            Assert.NotNull(window.Session.Engine.GetInitialRelation(1, 2));
+            Assert.Null(window.Session.Engine.GetInitialRelation(2, 1));
+        });
+    }
+
+    [Fact]
+    public void InitialRelations_DirectModelChange_ReflectedAfterRefresh()
+    {
+        // §4.9: изменение отношения в графе напрямую и последующий Refresh() отражаются в строке.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+
+            var row = RelationRow(window, 1, 2);
+            row.Exists = true;
+
+            window.Session.Engine.SetInitialRelation(1, 2, new SocialRelation(0.4f, -0.2f, 0.1f, 0.9f));
+            row.Refresh();
+
+            Assert.Equal(0.4f, row.Liking, precision: 5);
+            Assert.Equal(-0.2f, row.Dominance, precision: 5);
+            Assert.Equal(0.1f, row.Familiarity, precision: 5);
+            Assert.Equal(0.9f, row.Solidarity, precision: 5);
+        });
+    }
+
+    [Fact]
+    public void InitialRelations_Rebuild_DoesNotChangeGraph()
+    {
+        // §4.10: пересоздание строк (RebuildInitialRelationRows) не меняет ни одного значения в графе.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+
+            RelationRow(window, 1, 2).Exists = true;
+            RelationRow(window, 1, 2).Liking = 0.5f;
+            RelationRow(window, 2, 1).Exists = true;
+            RelationRow(window, 2, 1).Dominance = -0.4f;
+
+            var engine = window.Session.Engine;
+            InvokePrivate(window, "RebuildInitialRelationRows");
+
+            Assert.Equal(2, window.InitialRelations.Count);
+            Assert.Equal(0.5f, engine.GetInitialRelation(1, 2)!.Liking, precision: 5);
+            Assert.Equal(-0.4f, engine.GetInitialRelation(2, 1)!.Dominance, precision: 5);
+            Assert.True(RelationRow(window, 1, 2).Exists);
+            Assert.True(RelationRow(window, 2, 1).Exists);
+        });
+    }
+
+    /// <summary>
+    /// Общий стенд тестов 11/12: два NPC, действие с effect=-1, отношение 1→2 с Liking=0.5,
+    /// attitude персонажа 1 к себе 0.8; событие «2 вредит 1» меняет отношение 1→2 по ходу прогона.
+    /// </summary>
+    private static MainWindow BuildRunChangingRelation(out WindowHost host)
+    {
+        host = new WindowHost();
+        var window = host.Window;
+        window.Show();
+
+        InvokePrivate(window, "AddNpc_Click"); // NPC 1
+        InvokePrivate(window, "AddNpc_Click"); // NPC 2
+        InvokePrivate(window, "AddAction_Click"); // действие 1
+        window.Actions[0].Effect = -1f;
+
+        var row12 = RelationRow(window, 1, 2);
+        row12.Exists = true;
+        row12.Liking = 0.5f;
+
+        // Ветка желательности: attitude воспринимающего к пациенту (себе) ненулевой.
+        window.Attitudes.Add(new AttitudeRow(window.Session.Engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
+        window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred });
+
+        InvokePrivate(window, "RunScenario_Click");
+        return window;
+    }
+
+    [Fact]
+    public void InitialRelations_AfterRun_RowShowsInitialValue_NotCurrent()
+    {
+        // §4.11: после прогона, изменившего отношение, строка показывает НАЧАЛЬНОЕ значение,
+        // а вкладка графа — текущее (она читает текущие рёбра, здесь — через GetCurrentRelation).
+        RunInSta(() =>
+        {
+            var window = BuildRunChangingRelation(out var host);
+            using (host)
+            {
+                var engine = window.Session.Engine;
+                var current = engine.GetCurrentRelation(1, 2);
+                Assert.NotNull(current);
+                Assert.NotEqual(0.5f, current!.Liking, precision: 5); // прогон изменил отношение
+
+                Assert.Equal(0.5f, RelationRow(window, 1, 2).Liking, precision: 5); // строка — начальное
+                Assert.Equal(0.5f, engine.GetInitialRelation(1, 2)!.Liking, precision: 5);
+            }
+        });
+    }
+
+    [Fact]
+    public void InitialRelations_EditAfterRun_ResetsHistoryToSingleEntry()
+    {
+        // §4.12: правка значения в строке после прогона сбрасывает историю ребра к одной записи —
+        // начальное и текущее значения совпадают с введённым.
+        RunInSta(() =>
+        {
+            var window = BuildRunChangingRelation(out var host);
+            using (host)
+            {
+                RelationRow(window, 1, 2).Liking = 0.1f;
+
+                var engine = window.Session.Engine;
+                Assert.Equal(0.1f, engine.GetInitialRelation(1, 2)!.Liking, precision: 5);
+                Assert.Equal(0.1f, engine.GetCurrentRelation(1, 2)!.Liking, precision: 5);
+            }
+        });
+    }
+
+    [Fact]
+    public void ResultsStale_SetOnAnyInputChange_ClearedByRun()
+    {
+        // §4.13: изменение любого входного набора выставляет флаг устаревания;
+        // успешный прогон его снимает.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1 });
+            Assert.True(ResultsStale(window)); // события
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            window.Attitudes.Add(new AttitudeRow(window.Session.Engine, 1, 1, (_, _, _) => false));
+            Assert.True(ResultsStale(window)); // субъективные оценки
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            window.Praises.Add(new PraiseRow(window.Session.Engine, 1, 1));
+            Assert.True(ResultsStale(window)); // praises
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            window.Rumors.Add(new RumorRow { SourceId = 1, ListenerId = 2, AgentId = 1, ActionId = 1, PatientId = 2 });
+            Assert.True(ResultsStale(window)); // слухи
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            InvokePrivate(window, "AddAction_Click"); // действия
+            Assert.True(ResultsStale(window));
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            InvokePrivate(window, "AddNpc_Click"); // состав персонажей (перегенерирует и отношения)
+            Assert.True(ResultsStale(window));
+        });
+    }
+
+    [Fact]
+    public void ResultsStale_SwitchToGraphTab_RerunsAndClearsFlag()
+    {
+        // §4.14: переход на вкладку графа при выставленном флаге выполняет пересчёт и снимает флаг.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddAction_Click");
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            resultsText.Text = string.Empty; // маркер: пересчёт заполнит блок заново
+
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1 });
+            Assert.True(ResultsStale(window));
+
+            SelectTab(window, "Граф отношений");
+
+            Assert.False(ResultsStale(window));
+            Assert.Contains("[Запуск сценария", resultsText.Text);
+        });
+    }
+
+    [Fact]
+    public void ResultsStale_SwitchToNonResultTab_DoesNotRerun()
+    {
+        // §4.15: переход на вкладку, не показывающую результат, пересчёта не выполняет.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            Assert.True(ResultsStale(window));
+
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            SelectTab(window, "Слухи");
+
+            Assert.True(ResultsStale(window));
+            Assert.Empty(resultsText.Text);
+        });
+    }
+
+    [Fact]
+    public void SaveLoad_RoundTrip_PreservesAllThreeTables()
+    {
+        // §4.16: сохранение и загрузка — набор строк, флажки и значения совпадают с исходными
+        // для всех трёх таблиц (отношения, attitudes, praises).
+        RunInSta(() =>
+        {
+            using var hostA = new WindowHost();
+            var windowA = hostA.Window;
+            windowA.Show();
+
+            InvokePrivate(windowA, "AddNpc_Click"); // NPC 1
+            InvokePrivate(windowA, "AddNpc_Click"); // NPC 2
+            InvokePrivate(windowA, "AddAction_Click"); // действие 1
+
+            var engineA = windowA.Session.Engine;
+            var row12 = RelationRow(windowA, 1, 2);
+            row12.Exists = true;
+            row12.Liking = 0.5f;
+            row12.Dominance = -0.2f;
+            row12.Familiarity = 0.1f;
+            row12.Solidarity = 0.3f;
+            // Цель 5 — не-NPC сущность: attitude хранится в Appraisal, а не на ребре.
+            windowA.Attitudes.Add(new AttitudeRow(engineA, 1, 5, (_, _, _) => false) { Attitude = 0.7f });
+            windowA.Praises.Add(new PraiseRow(engineA, 1, 1) { Praise = 0.6f });
+
+            using var tempFile = new TempFile();
+            windowA.Session.SaveToAsync(tempFile.Path, windowA.Events).GetAwaiter().GetResult();
+
+            using var hostB = new WindowHost();
+            var windowB = hostB.Window;
+            windowB.Show();
+
+            var result = windowB.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            windowB.RestoreCollectionsFromSnapshot(result.Snapshot!);
+
+            Assert.Equal(2, windowB.InitialRelations.Count);
+            var loadedRow = RelationRow(windowB, 1, 2);
+            Assert.True(loadedRow.Exists);
+            Assert.Equal(0.5f, loadedRow.Liking, precision: 5);
+            Assert.Equal(-0.2f, loadedRow.Dominance, precision: 5);
+            Assert.Equal(0.1f, loadedRow.Familiarity, precision: 5);
+            Assert.Equal(0.3f, loadedRow.Solidarity, precision: 5);
+            Assert.False(RelationRow(windowB, 2, 1).Exists);
+
+            var attitude = Assert.Single(windowB.Attitudes);
+            Assert.Equal(1, attitude.OwnerId);
+            Assert.Equal(5, attitude.TargetEntityId);
+            Assert.Equal(0.7f, attitude.Attitude, precision: 5);
+
+            var praise = Assert.Single(windowB.Praises);
+            Assert.Equal(1, praise.OwnerId);
+            Assert.Equal(1, praise.ActionId);
+            Assert.Equal(0.6f, praise.Praise, precision: 5);
+        });
+    }
+
+    [Fact]
+    public void LoadFromAsync_LegacyV5Snapshot_BuildsCorrectRelationsTable()
+    {
+        // §4.17: фикстура версии 5 (десять эмоций, isHistory: false) — легаси-ветка чтения
+        // снапшота обязана иметь покрытие со стороны интерфейса. Два NPC, ребро только 1→2.
+        const string json = """
+        {
+          "version": 5,
+          "nodeIds": [1, 2],
+          "edges": [
+            {
+              "ownerId": 1,
+              "fromId": 1,
+              "toId": 2,
+              "isHistory": false,
+              "relationships": [
+                { "type": "SocialRelation", "liking": 0.5, "dominance": -0.2, "familiarity": 0.1, "solidarity": 0.3 }
+              ]
+            }
+          ],
+          "npcs": [
+            {
+              "entityId": 1,
+              "extraversion": 0.2,
+              "neuroticism": 0.7,
+              "emotions": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.85],
+              "lastUpdateTime": 1.5,
+              "attitudes": [ { "targetEntityId": 2, "value": 0.5 } ],
+              "praises": [ { "actionId": 1, "value": -0.4 } ]
+            },
+            {
+              "entityId": 2,
+              "extraversion": 0.1,
+              "neuroticism": 0.3,
+              "emotions": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+              "lastUpdateTime": 0,
+              "attitudes": [],
+              "praises": []
+            }
+          ],
+          "actions": [ { "actionId": 1, "effect": -0.8 } ],
+          "rumors": [],
+          "events": [],
+          "thresholds": { "Activation": 0.25, "Saturation": 0.75 }
+        }
+        """;
+
+        RunInSta(() =>
+        {
+            using var tempFile = new TempFile();
+            File.WriteAllText(tempFile.Path, json);
+
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            var result = window.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            window.RestoreCollectionsFromSnapshot(result.Snapshot!);
+
+            Assert.Equal(2, window.InitialRelations.Count); // пары 1→2 и 2→1
+            var row12 = RelationRow(window, 1, 2);
+            Assert.True(row12.Exists); // легаси-ребро (isHistory: false) читается как начальное
+            Assert.Equal(0.5f, row12.Liking, precision: 5);
+            Assert.Equal(-0.2f, row12.Dominance, precision: 5);
+            Assert.Equal(0.1f, row12.Familiarity, precision: 5);
+            Assert.Equal(0.3f, row12.Solidarity, precision: 5);
+            Assert.False(RelationRow(window, 2, 1).Exists);
+        });
+    }
+
+    [Fact]
+    public void AttitudeRow_KeyChange_RemovesEntryAtOldKey()
+    {
+        // §4.18: смена цели (и владельца) не оставляет записи по старому ключу (дефект 7).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+
+            var engine = window.Session.Engine;
+            // Цель 5 — не-NPC сущность: запись живёт в Appraisal владельца.
+            var row = new AttitudeRow(engine, 1, 5, (_, _, _) => false) { Attitude = 0.7f };
+            Assert.True(engine.GetState(1).Appraisal.ToAttitudesSnapshot().ContainsKey(5));
+
+            row.TargetEntityId = 6;
+            Assert.False(engine.GetState(1).Appraisal.ToAttitudesSnapshot().ContainsKey(5));
+            // Значение на новый ключ не переносится: строка показывает хранимое (0).
+            Assert.Equal(0f, row.Attitude, precision: 5);
+
+            // То же при смене владельца.
+            row.Attitude = 0.4f; // пишет по ключу (1, 6)
+            row.OwnerId = 2;
+            Assert.False(engine.GetState(1).Appraisal.ToAttitudesSnapshot().ContainsKey(6));
+            Assert.Empty(engine.GetState(2).Appraisal.ToAttitudesSnapshot());
+        });
+    }
+
+    [Fact]
+    public void PraiseRow_KeyChange_RemovesEntryAtOldKey()
+    {
+        // §4.19: смена действия (и владельца) не оставляет записи по старому ключу (дефект 8).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            InvokePrivate(window, "AddAction_Click"); // действие 2
+
+            var engine = window.Session.Engine;
+            var row = new PraiseRow(engine, 1, 1) { Praise = 0.7f };
+            Assert.True(engine.GetState(1).Appraisal.ToPraisesSnapshot().ContainsKey(1));
+
+            row.ActionId = 2;
+            Assert.False(engine.GetState(1).Appraisal.ToPraisesSnapshot().ContainsKey(1));
+            Assert.Equal(0f, row.Praise, precision: 5);
+
+            // То же при смене владельца.
+            row.Praise = 0.3f; // пишет по ключу (1, 2)
+            row.OwnerId = 2;
+            Assert.False(engine.GetState(1).Appraisal.ToPraisesSnapshot().ContainsKey(2));
+            Assert.Empty(engine.GetState(2).Appraisal.ToPraisesSnapshot());
+        });
+    }
+
+    [Fact]
+    public void InitialRelationGrid_CellEdit_CommittedWithoutLeavingCell()
+    {
+        // §4.20 (Б3): значение, введённое в грид отношений, сохраняется без выхода из ячейки —
+        // CommitAllGridEdits охватывает InitialRelationGrid.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+
+            var row = RelationRow(window, 1, 2);
+            row.Exists = true;
+
+            var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "InitialRelationGrid");
+            var likingColumn = grid.Columns[3]; // 0 — флажок, 1 — FromId, 2 — ToId, 3 — Liking
+
+            // Грид живёт на вкладке «Начальные отношения»: пока она не показана, визуальное
+            // дерево не создано и ячейки не существуют. Плюс при включённой виртуализации строк
+            // ячейку надо материализовать; тестовый STA-поток не крутит цикл сообщений,
+            // поэтому рендер-фазу проталкиваем вручную через DispatcherFrame.
+            SelectTab(window, "Начальные отношения");
+            grid.ScrollIntoView(row);
+            PumpRender(grid);
+
+            grid.Focus();
+            grid.CurrentCell = new System.Windows.Controls.DataGridCellInfo(row, likingColumn);
+            grid.BeginEdit();
+
+            var textBox = Assert.IsType<System.Windows.Controls.TextBox>(likingColumn.GetCellContent(row));
+            textBox.Text = "1";
+
+            InvokePrivate(window, "CommitAllGridEdits");
+
+            Assert.Equal(1f, row.Liking, precision: 5);
+            Assert.Equal(1f, window.Session.Engine.GetInitialRelation(1, 2)!.Liking, precision: 5);
+        });
+    }
+
+    [Fact]
+    public void RunScenario_SingleEngine_RowsStayBoundToLiveEngine()
+    {
+        // §4.21 (Б1): прогон создаёт ровно один движок — правки таблиц после прогона уходят
+        // в действующий Session.Engine, а не в мёртвый первый экземпляр двойного сброса.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            RelationRow(window, 1, 2).Exists = true;
+
+            InvokePrivate(window, "RunScenario_Click");
+
+            var liveEngine = window.Session.Engine;
+            RelationRow(window, 1, 2).Liking = 0.3f;
+            Assert.Equal(0.3f, liveEngine.GetInitialRelation(1, 2)!.Liking, precision: 5);
+            Assert.Equal(0.3f, liveEngine.GetCurrentRelation(1, 2)!.Liking, precision: 5);
+        });
+    }
+
+    [Fact]
+    public void LoadFromAsync_ClearsLastEvents_NoReplayOfPreviousSession()
+    {
+        // §4.22 (Б2): загрузка снапшота очищает _lastEvents — графики не строятся по событиям
+        // предыдущей сессии (SampleEmotions реплеит именно этот список).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            window.Actions[0].Effect = -1f;
+            window.Attitudes.Add(new AttitudeRow(window.Session.Engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 1, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred });
+
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.NotEmpty(window.Session.SampleEmotions(5)); // реплей по событиям прогона
+
+            using var tempFile = new TempFile();
+            window.Session.SaveToAsync(tempFile.Path, window.Events).GetAwaiter().GetResult();
+
+            var result = window.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            window.RestoreCollectionsFromSnapshot(result.Snapshot!);
+
+            Assert.Empty(window.Session.SampleEmotions(5));
+        });
+    }
+
     /// <summary>
     /// Ручной smoke-сценарий из критериев приёмки задания «Задание_слухи_действия_UI(26.07.26).md»:
     /// 5 персонажей, attitude(5→2)=0.85, действие 1 с effect=-1; слух «1 совершил действие 1 над 2"
