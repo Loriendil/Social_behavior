@@ -97,9 +97,12 @@ public sealed class SocialDynamicsEngine
     }
 
     /// <summary>
-    /// Задаёт стартовое отношение <paramref name="fromId"/> → <paramref name="toId"/>
-    /// как прямое ребро графа. Используется для инициализации отношений между NPC;
-    /// дальнейшее изменение этого ребра идёт через динамику эмоций.
+    /// Задаёт стартовое отношение <paramref name="fromId"/> → <paramref name="toId"/>.
+    /// История ребра СБРАСЫВАЕТСЯ: после вызова она содержит ровно одну запись — переданное
+    /// значение. Это и означает «начальное»: нулевая позиция истории обязана соответствовать
+    /// тому, из чего выросло всё остальное. Изменение начального отношения после прогона делает
+    /// результаты прогона недействительными — это ответственность вызывающей стороны.
+    /// Дальнейшее изменение этого ребра идёт через динамику эмоций.
     /// </summary>
     public void SetInitialRelation(int fromId, int toId, SocialRelation relation)
     {
@@ -107,7 +110,66 @@ public sealed class SocialDynamicsEngine
         var from = Graph.GetNode(fromId) ?? CreateAndRegisterNode(fromId);
         var to = Graph.GetNode(toId) ?? CreateAndRegisterNode(toId);
 
-        Graph.AddDirectEdge(new Edge(from, to, relation));
+        // Сброс истории: удаляем существующее ребро SocialRelation и создаём новое с одной
+        // записью. Удаление строго типизированное — параллельные Relationship других типов
+        // на этой паре (слой O'Connor, WideEdge) не затрагиваются.
+        Graph.RemoveEdge(from, from, to, typeof(SocialRelation));
+        WriteRelation(from, to, relation);
+    }
+
+    /// <summary>
+    /// Начальное (самое старое) значение отношения <paramref name="fromId"/> → <paramref name="toId"/>,
+    /// либо null, если ребра нет. Для ребра без истории возвращает текущее значение — оно же
+    /// и единственное.
+    /// </summary>
+    public SocialRelation? GetInitialRelation(int fromId, int toId)
+    {
+        var edge = FindSocialRelationEdge(fromId, toId);
+        if (edge is null)
+        {
+            return null;
+        }
+
+        return edge is HistoryEdge historyEdge
+            ? historyEdge.History[0] as SocialRelation
+            : edge.Relationship as SocialRelation;
+    }
+
+    /// <summary>Текущее (последнее) значение отношения <paramref name="fromId"/> → <paramref name="toId"/>, либо null, если ребра нет.</summary>
+    public SocialRelation? GetCurrentRelation(int fromId, int toId)
+        => FindSocialRelationEdge(fromId, toId)?.Relationship as SocialRelation;
+
+    /// <summary>
+    /// Удаляет прямое ребро SocialRelation <paramref name="fromId"/> → <paramref name="toId"/>
+    /// вместе с его историей. Возвращает false, если ребра не было. Параллельные Relationship
+    /// других типов на этой паре не затрагиваются.
+    /// </summary>
+    public bool RemoveRelation(int fromId, int toId)
+    {
+        var from = Graph.GetNode(fromId);
+        var to = Graph.GetNode(toId);
+        if (from is null || to is null)
+        {
+            return false;
+        }
+
+        return Graph.RemoveEdge(from, from, to, typeof(SocialRelation));
+    }
+
+    /// <summary>
+    /// Прямое ребро SocialRelation from → to, либо null, если узлов или ребра нет.
+    /// Отсутствие ребра — отдельное состояние («не знакомы»), а не нейтральное ребро (ADR-011).
+    /// </summary>
+    private IEdge? FindSocialRelationEdge(int fromId, int toId)
+    {
+        var from = Graph.GetNode(fromId);
+        var to = Graph.GetNode(toId);
+        if (from is null || to is null)
+        {
+            return null;
+        }
+
+        return Graph.GetEdge<SocialRelation>(from, to);
     }
 
     /// <summary>
@@ -136,7 +198,7 @@ public sealed class SocialDynamicsEngine
 
         var current = Graph.GetEdge<SocialRelation>(from, to)?.Relationship as SocialRelation ?? SocialRelation.Neutral;
         var updated = SocialRelationRules.FamiliarityFromInformationTransfer(current, confidentiality);
-        Graph.AddDirectEdge(new Edge(from, to, updated));
+        WriteRelation(from, to, updated);
     }
 
     private const float MaxDisclosureLikingCoefficient = 0.3f;
@@ -682,8 +744,32 @@ public sealed class SocialDynamicsEngine
         var current = Graph.GetEdge<SocialRelation>(from, to)?.Relationship as SocialRelation ?? SocialRelation.Neutral;
         var updated = SocialRelationRules.Apply(current, delta);
 
-        Graph.AddDirectEdge(new Edge(from, to, updated));
+        WriteRelation(from, to, updated);
         return true;
+    }
+
+    /// <summary>
+    /// Создаёт или обновляет прямое ребро SocialRelation from → to. Все рёбра социальных отношений
+    /// ведут историю (дисс. О'Коннора, раздел 4.2.4): при отсутствии ребра создаётся HistoryEdge,
+    /// при наличии — обновление уходит в сеттер Relationship уже существующего ребра и потому
+    /// дописывается в историю. Единственная точка создания: раньше их было две (SetInitialRelation
+    /// и UpdateRelation), обе конструировали обычное Edge, из-за чего история не велась нигде.
+    /// </summary>
+    private void WriteRelation(INode from, INode to, SocialRelation relation)
+    {
+        var existing = Graph.GetEdge<SocialRelation>(from, to);
+        if (existing is null)
+        {
+            Graph.AddDirectEdge(new HistoryEdge(from, to, relation));
+        }
+        else
+        {
+            // DeepGraph.AddEdge при найденном существующем ребре присваивает
+            // existing.Relationship = edge.Relationship и выбрасывает переданный объект, поэтому
+            // передавать HistoryEdge бессмысленно: само присваивание уже является записью
+            // в историю, если существующее ребро историю ведёт.
+            Graph.AddDirectEdge(new Edge(from, to, relation));
+        }
     }
 
     /// <summary>

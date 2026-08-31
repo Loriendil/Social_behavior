@@ -7,9 +7,11 @@ namespace RelationshipCore.Tests.Dynamics;
 
 /// <summary>
 /// Бюджеты аллокаций горячего пути движка (E4-P2). Замер через
-/// GC.GetAllocatedBytesForCurrentThread: прогрев 100 итераций (JIT + первичные словари),
-/// замер на 1000 вызовах. Бюджеты зафиксированы с запасом ~2x от замера, чтобы не флапать
-/// в CI, но ловить грубую регрессию аллокаций. Категория Performance — как у перф-тестов графа.
+/// GC.GetAllocatedBytesForCurrentThread: прогрев <see cref="WarmupIterations"/> итераций
+/// (JIT + первичные словари + насыщение кольцевых буферов истории рёбер, см. ниже),
+/// замер на <see cref="MeasureIterations"/> вызовах. Бюджеты зафиксированы с запасом ~2x
+/// от замера, чтобы не флапать в CI, но ловить грубую регрессию аллокаций.
+/// Категория Performance — как у перф-тестов графа.
 /// </summary>
 [Trait("Category", "Performance")]
 public class AllocationTests
@@ -19,7 +21,10 @@ public class AllocationTests
 
     private static readonly ActionId Help = new(1);
 
-    // Замерено локально ~720 байт/вызов (этап A, 24 эмоции). Состав: EngineAttitudeSource
+    // Замерено локально ~720 байт/вызов (этап A, 24 эмоции); ~1008 после R6-A1 (запись знания
+    // очевидца на каждый Perceive) и включения истории (замер в установившемся режиме: буфер
+    // истории насыщен на прогреве и не растёт, удерживаются ссылки на уже созданные
+    // SocialRelation — меняется удержание, не аллокация). Состав: EngineAttitudeSource
     // (~48 Б), Builder стимула в ComputeStimulus (~24 Б объекта + 120 Б буфера float[24]),
     // буфер модуляции личностью в PersonalityRules.Modulate (120 Б), Builder составных в
     // EmotionRules.AddCompounds (~24 Б + 120 Б), буфер слияния в DecayRules.Merge (120 Б),
@@ -28,12 +33,25 @@ public class AllocationTests
     // новый Builder из AddCompounds.
     private const long PerceiveBudgetBytes = 1440;
 
-    // Замерено локально ~272 байт/вызов (этап A, 24 эмоции). Состав: буфер выраженных эмоций
+    // Замерено локально ~272 байт/вызов (этап A, 24 эмоции); ~312 после включения истории
+    // (установившийся режим). Состав: буфер выраженных эмоций
     // в ExpressedEmotions (120 Б вместо 64 Б), новый Edge при записи отношения (~40 Б) и мелочь.
     private const long ObserveExpressionBudgetBytes = 544;
 
-    private const int WarmupIterations = 100;
+    // Прогрев до установившегося режима: кольцевой буфер истории ребра Alice -> Bob
+    // (MaxHistory = 1024, рост удвоением от 4) должен перестать расти ДО замера, иначе конкретный
+    // вызов с удвоением буфера вылетел бы за бюджет не из-за регрессии, а из-за амортизированного
+    // роста истории. 1100 > 1024 гарантирует насыщение буфера на прогреве.
+    private const int WarmupIterations = 1100;
     private const int MeasureIterations = 1000;
+
+    // Суммарный бюджет на прогон из 128 восприятий «с нуля» (все удвоения буфера истории
+    // попадают в замер). Защита от неамортизированного роста истории: помимо per-call бюджета
+    // в установившемся режиме ограничиваем и совокупную аллокацию разогрева.
+    // Замерено ~133 КБ (≈1042 Б/вызов с учётом роста буфера и записи знания очевидца R6-A1),
+    // бюджет с запасом ~2x.
+    private const int TotalRunPerceives = 128;
+    private const long TotalRunBudgetBytes = 280_000;
 
     [Fact]
     public void Perceive_AllocatesWithinBudget()
@@ -80,6 +98,26 @@ public class AllocationTests
         Assert.True(
             perCall < ObserveExpressionBudgetBytes,
             $"ObserveExpression аллоцирует {perCall} байт на вызов, что больше бюджета {ObserveExpressionBudgetBytes}.");
+    }
+
+    [Fact]
+    public void Perceive_TotalRun_AllocatesWithinBudget()
+    {
+        var engine = CreateEngine();
+        var evt = new GameEvent(Bob, Help, Alice, dc: 0.8f);
+
+        // Прогон «с нуля» без прогрева: все удвоения кольцевого буфера истории
+        // (4 -> 8 -> ... -> 256 за 128 записей) попадают в замер целиком.
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < TotalRunPerceives; i++)
+        {
+            engine.Perceive(Alice, evt, time: 0f);
+        }
+
+        long total = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(
+            total < TotalRunBudgetBytes,
+            $"128 вызовов Perceive аллоцируют {total} байт суммарно, что больше бюджета {TotalRunBudgetBytes}.");
     }
 
     // Минимальный движок: два NPC с узлами графа, действие с положительным эффектом,

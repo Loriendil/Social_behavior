@@ -1,33 +1,51 @@
+using System.Collections;
+
 namespace RelationshipCore.Edges;
 
 /// <summary>
 /// Ребро, хранящее полную историю значений Relationship, а не только текущее (дисс. О'Коннора,
 /// разделы 3.2.1 и 4.2.4 — "HistoryEdge"/"DeepEdge"). Каждое присваивание Relationship ДОПИСЫВАЕТ
-/// значение в список вместо замены — старые значения не теряются.
+/// значение в историю вместо замены — старые значения не теряются.
+///
+/// История хранится в кольцевом буфере: вытеснение самой старой записи при насыщении — O(1),
+/// без сдвига массива; буфер растёт удвоением от <see cref="InitialCapacity"/> до
+/// <see cref="MaxHistory"/>, поэтому короткоживущее ребро не платит за верхнюю границу.
 ///
 /// Совместимо с DeepGraph.AddEdge без каких-либо изменений вызывающего кода: AddEdge вызывает
 /// Relationship-сеттер УЖЕ НАЙДЕННОГО существующего ребра (см. DeepGraph), поэтому если это ребро —
 /// HistoryEdge, а не обычный Edge, то апдейт через throwaway `new Edge(from, to, updated)` (как это
-/// уже делает SocialDynamicsEngine.UpdateRelation) автоматически становится записью в историю.
-/// Чтобы включить историю для конкретной пары узлов, достаточно один раз создать ребро как
-/// HistoryEdge вместо Edge — остальной код (SocialDynamicsEngine, SocialRoleTable) не меняется.
+/// уже делает SocialDynamicsEngine.WriteRelation) автоматически становится записью в историю.
+/// SocialDynamicsEngine создаёт HistoryEdge для всех рёбер SocialRelation (см. ADR-011).
 /// </summary>
 public sealed class HistoryEdge : IEdge
 {
     /// <summary>
     /// Верхняя граница длины истории (E4-K7). Диссертация О'Коннора (раздел 5.2) предупреждает про
     /// рост памяти в E × R: длинная симуляция с HistoryEdge гарантированно переполнила бы кучу.
-    /// При превышении вытесняются САМЫЕ СТАРЫЕ записи (начало списка). По умолчанию 1024.
+    /// При превышении вытесняются САМЫЕ СТАРЫЕ записи. По умолчанию 1024.
     /// Задаётся через init при создании ребра; снапшот сохраняет фактическое содержимое.
     /// </summary>
     public int MaxHistory { get; init; } = 1024;
 
-    private readonly List<IRelationship> _history = new();
+    /// <summary>[К] Минимальная ёмкость, с которой начинается рост кольцевого буфера.</summary>
+    private const int InitialCapacity = 4;
+
+    // Кольцевой буфер: записи лежат в логических позициях (_start + i) % Capacity, i in [0, _count),
+    // от самой старой (i = 0) к текущей (i = _count - 1). Модуль — именно Capacity, а не
+    // _buffer.Length: при вырожденном MaxHistory < InitialCapacity буфер длиннее окна, и лишние
+    // слоты никогда не используются.
+    private IRelationship[] _buffer = new IRelationship[InitialCapacity];
+    private int _start;   // индекс самой старой записи
+    private int _count;   // сколько записей заполнено
+
+    // Единственный экземпляр вида истории: обращение к History не выделяет память.
+    private readonly HistoryView _historyView;
 
     public HistoryEdge(INode from, INode to, IRelationship relationship)
     {
         From = from;
         To = to;
+        _historyView = new HistoryView(this);
         Relationship = relationship;
     }
 
@@ -35,28 +53,68 @@ public sealed class HistoryEdge : IEdge
 
     public INode To { get; }
 
+    /// <summary>
+    /// Эффективная ёмкость кольца: длина буфера, ограниченная MaxHistory (буфер никогда не растёт
+    /// выше MaxHistory, но при MaxHistory &lt; InitialCapacity стартовый буфер длиннее границы).
+    /// </summary>
+    private int Capacity => Math.Min(_buffer.Length, MaxHistory);
+
     /// <summary>Текущее (последнее записанное) значение. Присваивание ДОПИСЫВАЕТ в историю, не заменяет.</summary>
     public IRelationship Relationship
     {
         // Защита от пустой истории (E4-K13): до первой записи геттер возвращает null.
-        get => _history.Count > 0 ? _history[^1] : null!;
+        get => _count > 0 ? _buffer[(_start + _count - 1) % Capacity] : null!;
         set
         {
-            _history.Add(value);
-            // Вытеснение самых старых при превышении MaxHistory (E4-K7).
-            int overflow = _history.Count - MaxHistory;
-            if (overflow > 0)
+            if (MaxHistory <= 0)
             {
-                _history.RemoveRange(0, overflow);
+                // Вырожденная граница: история не ведётся вообще (старое поведение на List
+                // давало тот же результат — запись тут же вытеснялась).
+                return;
+            }
+
+            int capacity = Capacity;
+            if (_count < capacity)
+            {
+                _buffer[(_start + _count) % capacity] = value;
+                _count++;
+            }
+            else if (_buffer.Length < MaxHistory)
+            {
+                // Рост удвоением, но не выше MaxHistory; содержимое переносится
+                // в порядке от старого к новому, кольцо «выпрямляется» (_start = 0).
+                // Здесь capacity == _buffer.Length, поэтому старый модуль — длина старого буфера.
+                int newLength = Math.Min(_buffer.Length * 2, MaxHistory);
+                var grown = new IRelationship[newLength];
+                for (int i = 0; i < _count; i++)
+                {
+                    grown[i] = _buffer[(_start + i) % _buffer.Length];
+                }
+
+                _buffer = grown;
+                _start = 0;
+                _buffer[_count] = value;
+                _count++;
+            }
+            else
+            {
+                // Буфер насыщен (capacity == MaxHistory): запись встаёт на место самой старой,
+                // окно сдвигается по кругу — вытеснение за O(1), без копирования (E4-K7).
+                _buffer[_start] = value;
+                _start = (_start + 1) % capacity;
             }
         }
     }
 
-    /// <summary>Полная история значений от самого старого к текущему; последний элемент == Relationship.</summary>
-    public IReadOnlyList<IRelationship> History => _history;
+    /// <summary>
+    /// Полная история значений от самой старой к текущей; последний элемент == Relationship.
+    /// Обращение к свойству не выделяет память (возвращается один и тот же вид поверх буфера);
+    /// материализация через ToList() — на стороне вызывающего.
+    /// </summary>
+    public IReadOnlyList<IRelationship> History => _historyView;
 
     /// <summary>Сколько раз было установлено значение Relationship (включая текущее).</summary>
-    public int Count => _history.Count;
+    public int Count => _count;
 
     /// <summary>
     /// Значение Relationship stepsBack шагов назад от текущего (1 — предыдущее значение, 2 — то,
@@ -65,7 +123,41 @@ public sealed class HistoryEdge : IEdge
     /// </summary>
     public IRelationship? PreviousRelationship(int stepsBack = 1)
     {
-        int index = _history.Count - 1 - stepsBack;
-        return index >= 0 ? _history[index] : null;
+        int index = _count - 1 - stepsBack;
+        return index >= 0 ? _buffer[(_start + index) % Capacity] : null;
+    }
+
+    /// <summary>
+    /// Вид поверх кольцевого буфера: отображает индекс i в _buffer[(_start + i) % Capacity]
+    /// без выделения памяти и без копирования.
+    /// </summary>
+    private sealed class HistoryView : IReadOnlyList<IRelationship>
+    {
+        private readonly HistoryEdge _edge;
+
+        public HistoryView(HistoryEdge edge) => _edge = edge;
+
+        public int Count => _edge._count;
+
+        public IRelationship this[int index]
+        {
+            get
+            {
+                ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)_edge._count);
+                int capacity = _edge.Capacity;
+                return _edge._buffer[(_edge._start + index) % capacity];
+            }
+        }
+
+        public IEnumerator<IRelationship> GetEnumerator()
+        {
+            int capacity = _edge.Capacity;
+            for (int i = 0; i < _edge._count; i++)
+            {
+                yield return _edge._buffer[(_edge._start + i) % capacity];
+            }
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }
