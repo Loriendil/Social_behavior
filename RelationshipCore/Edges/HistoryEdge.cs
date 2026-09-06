@@ -24,8 +24,26 @@ public sealed class HistoryEdge : IEdge
     /// рост памяти в E × R: длинная симуляция с HistoryEdge гарантированно переполнила бы кучу.
     /// При превышении вытесняются САМЫЕ СТАРЫЕ записи. По умолчанию 1024.
     /// Задаётся через init при создании ребра; снапшот сохраняет фактическое содержимое.
+    /// [П] Значение обязано быть положительным: при MaxHistory ≤ 0 эффективная ёмкость
+    /// кольца обращается в ноль, а первая запись уже сделана конструктором под умолчанием,
+    /// поэтому чтение Relationship ушло бы в деление по модулю нуля (Г3).
     /// </summary>
-    public int MaxHistory { get; init; } = 1024;
+    public int MaxHistory
+    {
+        get => _maxHistory;
+        init
+        {
+            if (value <= 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(value), value, "MaxHistory должен быть строго положительным.");
+            }
+
+            _maxHistory = value;
+        }
+    }
+
+    private readonly int _maxHistory = 1024;
 
     /// <summary>[К] Минимальная ёмкость, с которой начинается рост кольцевого буфера.</summary>
     private const int InitialCapacity = 4;
@@ -66,13 +84,8 @@ public sealed class HistoryEdge : IEdge
         get => _count > 0 ? _buffer[(_start + _count - 1) % Capacity] : null!;
         set
         {
-            if (MaxHistory <= 0)
-            {
-                // Вырожденная граница: история не ведётся вообще (старое поведение на List
-                // давало тот же результат — запись тут же вытеснялась).
-                return;
-            }
-
+            // Инвариант MaxHistory > 0 обеспечивается при конструировании (init-аксессор, Г3),
+            // поэтому отдельной ветки «история не ведётся» здесь нет.
             int capacity = Capacity;
             if (_count < capacity)
             {

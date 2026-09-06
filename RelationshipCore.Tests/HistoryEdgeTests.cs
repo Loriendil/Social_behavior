@@ -138,6 +138,21 @@ public class HistoryEdgeTests
         Assert.Null(edge.PreviousRelationship(2));                 // Friend вытеснен
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void HistoryEdge_NonPositiveMaxHistory_Throws(int maxHistory)
+    {
+        // Г3: при MaxHistory ≤ 0 ёмкость кольца обращается в ноль, а первая запись уже сделана
+        // конструктором под умолчанием — чтение Relationship делило бы по модулю нуля.
+        // Инвариант отсекается при конструировании.
+        var alice = new Node(1);
+        var bob = new Node(2);
+
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new HistoryEdge(alice, bob, Friend) { MaxHistory = maxHistory });
+    }
+
     [Fact]
     public void HistoryEdge_DefaultMaxHistory_Is1024()
     {
