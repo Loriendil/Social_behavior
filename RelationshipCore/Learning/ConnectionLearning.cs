@@ -108,7 +108,10 @@ public static class ConnectionLearning
         return true;
     }
 
-    private static float ComputeTrust(
+    // internal, а не private: SocialDynamicsEngine.ComputeTrust делегирует сюда после поиска
+    // узлов, чтобы правило «доверие из ребра learner → source с клампом в [trustFloor, 1]»
+    // существовало в одном экземпляре (Г5).
+    internal static float ComputeTrust(
         DeepGraph graph, INode learner, INode source, Func<IRelationship, float> trustOf, float trustFloor)
     {
         var relationEdge = graph.GetEdge<SocialRelation>(learner, source);

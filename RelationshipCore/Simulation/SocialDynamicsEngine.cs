@@ -460,9 +460,8 @@ public sealed class SocialDynamicsEngine
             return trustFloor;
         }
 
-        var edge = Graph.GetEdge<SocialRelation>(learner, source);
-        float rawTrust = edge is not null ? RelationshipWeights.Trust(edge.Relationship) : 0f;
-        return Math.Clamp(rawTrust, trustFloor, 1f);
+        return ConnectionLearning.ComputeTrust(
+            Graph, learner, source, RelationshipWeights.Trust, trustFloor);
     }
 
     /// <summary>Список слухов, которые узел <paramref name="entityId"/> принял и может пересказать.</summary>
