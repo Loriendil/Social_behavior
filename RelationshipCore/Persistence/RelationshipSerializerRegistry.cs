@@ -38,13 +38,18 @@ public sealed class RelationshipSerializerRegistry
     /// — документированная рекомендация; создание нового на каждый Serialize/Deserialize — антипаттерн.
     /// Кэшируется по флагу WriteIndented (Serialize использует indent, Deserialize — нет).
     /// Кэш строится ленивым и НЕ инвалидируется при <see cref="Register{T}"/> после первого
-    /// использования: заполняйте реестр до первой сериализации (как делает конструктор).
+    /// использования: регистрация после первой сборки опций отвергается исключением (Г6).
     /// </summary>
     private JsonSerializerOptions? _optionsIndented;
     private JsonSerializerOptions? _optionsFlat;
 
+    private bool _frozen;
+
     internal JsonSerializerOptions BuildJsonOptions(bool writeIndented)
     {
+        // Безусловно в начале, а не только при фактическом построении, чтобы второй вызов
+        // не снимал заморозку (Г6).
+        _frozen = true;
         ref var slot = ref (writeIndented ? ref _optionsIndented : ref _optionsFlat);
         if (slot is null)
         {
@@ -61,8 +66,16 @@ public sealed class RelationshipSerializerRegistry
     /// Регистрирует сериализатор для типа <typeparamref name="T"/> под дискриминатором <paramref name="discriminator"/>.
     /// </summary>
     /// <exception cref="ArgumentException">Если дискриминатор или тип уже зарегистрированы.</exception>
+    /// <exception cref="InvalidOperationException">Если реестр уже использован для сериализации (Г6).</exception>
     public void Register<T>(string discriminator, IRelationshipSerializer<T> serializer) where T : IRelationship
     {
+        if (_frozen)
+        {
+            throw new InvalidOperationException(
+                "Реестр уже использован для сериализации: кэш JsonSerializerOptions построен " +
+                "и не инвалидируется. Регистрируйте типы до первого вызова сериализации.");
+        }
+
         ArgumentNullException.ThrowIfNull(discriminator);
         ArgumentNullException.ThrowIfNull(serializer);
 

@@ -49,6 +49,35 @@ public class RelationshipSerializationTests
     }
 
     [Fact]
+    public void Register_AfterBuildJsonOptions_Throws()
+    {
+        // Г6: кэш JsonSerializerOptions строится лениво и не инвалидируется, поэтому
+        // регистрация после первой сборки опций отвергается исключением.
+        // Собственный экземпляр, а не Default: заморозка статического синглтона
+        // повлияла бы на другие тесты при параллельном выполнении.
+        var registry = new RelationshipSerializerRegistry();
+        registry.BuildJsonOptions(writeIndented: false);
+
+        Assert.Throws<InvalidOperationException>(
+            () => registry.Register("ActionCarrying", new ActionCarryingRelationship.Serializer()));
+    }
+
+    [Fact]
+    public void Register_BeforeFirstBuild_WorksAndSerializes()
+    {
+        // Г6: регистрация до первой сборки опций по-прежнему работает,
+        // зарегистрированный тип сериализуется.
+        var registry = new RelationshipSerializerRegistry();
+        registry.Register("ActionCarrying", new ActionCarryingRelationship.Serializer());
+
+        var relationship = new ActionCarryingRelationship(1, new ActionId(7), 2);
+        bool ok = RelationshipSerialization.TryWrite(relationship, registry, out string? json, out string error);
+
+        Assert.True(ok, error);
+        Assert.Contains("\"type\":\"ActionCarrying\"", json);
+    }
+
+    [Fact]
     public void DefaultRegistry_IsSingleton()
     {
         // E4-P5: реестр по умолчанию — статический синглтон, чтобы кэш конвертеров
