@@ -115,6 +115,40 @@ public class EmotionVectorTests
     }
 
     [Fact]
+    public void Builder_SetAfterBuild_Throws()
+    {
+        // Г2: Builder одноразовый — Build отдаёт вектору сам буфер, поэтому Set после Build
+        // менял бы уже построенный immutable-вектор задним числом.
+        var builder = new EmotionVector.Builder();
+        builder.Set(EmotionKind.Joy, 0.5f).Build();
+
+        Assert.Throws<InvalidOperationException>(() => builder.Set(EmotionKind.Fear, 0.5f));
+    }
+
+    [Fact]
+    public void Builder_SecondBuild_Throws()
+    {
+        // Г2: повторный Build тоже запрещён — второй вектор разделял бы буфер с первым.
+        var builder = new EmotionVector.Builder();
+        builder.Build();
+
+        Assert.Throws<InvalidOperationException>(() => builder.Build());
+    }
+
+    [Fact]
+    public void Builder_FailedSetAfterBuild_DoesNotMutateBuiltVector()
+    {
+        // Г2: проверка от aliasing'а — перехватываем исключение и убеждаемся, что
+        // построенный до этого вектор сохранил свои значения.
+        var builder = new EmotionVector.Builder();
+        var vector = builder.Set(EmotionKind.Joy, 0.7f).Build();
+
+        Assert.Throws<InvalidOperationException>(() => builder.Set(EmotionKind.Joy, 0.1f));
+
+        Assert.Equal(0.7f, vector[EmotionKind.Joy], precision: 5);
+    }
+
+    [Fact]
     public void Zero_EqualsExplicitlyBuiltZeroVector()
     {
         // E4-K1: Zero (default, _values == null) должен равняться вектору из десяти нулей,

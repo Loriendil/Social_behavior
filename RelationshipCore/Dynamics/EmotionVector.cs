@@ -146,20 +146,40 @@ public readonly struct EmotionVector : IEquatable<EmotionVector>
     /// Пакетный построитель вектора: накапливает значения в один буфер и строит
     /// <see cref="EmotionVector"/> за одну аллокацию (вместо цепочки <see cref="With"/>).
     /// Используется там, где несколько компонент задаются сразу (EmotionRules.ComputeStimulus,
-    /// SnapshotMapper.ToEmotionVector). По умолчанию буфер заполнен нулями.
+    /// EmotionRules.AddCompounds). По умолчанию буфер заполнен нулями.
+    /// [П] Builder одноразовый: Build отдаёт вектору сам буфер, а не копию, поэтому
+    /// любое последующее Set меняло бы уже построенный (immutable) вектор (Г2).
     /// </summary>
     public sealed class Builder
     {
         private readonly float[] _values = new float[Count];
 
+        private bool _built;
+
         /// <summary>Задаёт интенсивность одной эмоции с клампом в [0,1].</summary>
         public Builder Set(EmotionKind kind, float intensity)
         {
+            ThrowIfBuilt();
             _values[(int)kind] = Clamp(intensity);
             return this;
         }
 
         /// <summary>Строит immutable-вектор, передавая буфер во владение.</summary>
-        public EmotionVector Build() => FromBuffer(_values);
+        public EmotionVector Build()
+        {
+            ThrowIfBuilt();
+            _built = true;
+            return FromBuffer(_values);
+        }
+
+        private void ThrowIfBuilt()
+        {
+            if (_built)
+            {
+                throw new InvalidOperationException(
+                    "EmotionVector.Builder одноразовый: после Build() буфер принадлежит " +
+                    "построенному вектору. Создайте новый Builder.");
+            }
+        }
     }
 }
