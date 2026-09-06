@@ -449,6 +449,23 @@ public class MainWindowTests
     }
 
     [Fact]
+    public void RelayRumor_Accepted_ResultingCertaintyUnavailable_MessageSaysSo()
+    {
+        // Г4 (группа А): итоговая уверенность null (принятая запись уже вытеснена из
+        // хранилища получателя лимитом слухов) — сообщение обязано явно сказать о
+        // недоступности значения, а не показать пустое число «итоговая: .».
+        string message = MainWindow.BuildRelayResultMessage(
+            relayOk: true, accepted: true, initialCertainty: 1f, resultingCertainty: null, panelSwitchedToId: null);
+        Assert.DoesNotContain("итоговая: .", message);
+        Assert.Contains("недоступна", message);
+
+        // Суффикс про переключение панели добавляется и в этом случае.
+        string withSwitch = MainWindow.BuildRelayResultMessage(
+            relayOk: true, accepted: true, initialCertainty: 1f, resultingCertainty: null, panelSwitchedToId: 4);
+        Assert.Contains("Панель знаний переключена на персонажа 4", withSwitch);
+    }
+
+    [Fact]
     public void RumorPanel_ShowsFirsthandAndRelayedDistinctly()
     {
         // R6-B2 + R6-A1: у очевидца запись помечена «из первых рук», у получателя —

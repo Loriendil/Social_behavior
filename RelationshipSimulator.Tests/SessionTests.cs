@@ -593,6 +593,37 @@ public class SessionTests
     }
 
     [Fact]
+    public void RelayRumor_AcceptedButImmediatelyEvicted_ResultingCertaintyIsNull()
+    {
+        // Г4 (группа Б): достижимость комбинации accepted == true при resultingCertainty == null
+        // через реальный путь. Лимит — 1 слух на NPC; у слушателя уже есть запись о паре Y
+        // со временем 10. Передаваемый слух X получает время 0, принимается (знания о паре X
+        // у слушателя нет — принятие безусловно), список становится длиной 2, и
+        // EvictOldestRumorsIfNeeded вытесняет запись с наименьшим временем — то есть X.
+        var session = new SimulationSession();
+        session.AddNpc(); // 1 — рассказчик и источник отношения X
+        session.AddNpc(); // 2 — слушатель и цель отношения X
+        session.AddNpc(); // 3 — источник отношения Y
+        session.AddNpc(); // 4 — цель отношения Y
+        session.Engine.MaxRumorsPerNpc = 1;
+
+        // У слушателя уже есть запись о паре Y (3→4) со временем 10.
+        var itemY = new KnowledgeItem(3, 4, new SocialRelation(0.5f, 0f, 0f, 0f), 1f, sourceId: 2, time: 10f);
+        Assert.True(session.Engine.ReceiveRumor(2, itemY, 10f));
+
+        // Рассказчик владеет знанием о паре X (1→2).
+        var itemX = new KnowledgeItem(1, 2, new SocialRelation(0.7f, 0f, 0f, 0f), 1f, sourceId: 1, time: 5f);
+        Assert.True(session.SeedKnowledge(1, itemX, 5f));
+
+        // Передача X слушателю со временем 0: принимается и тут же вытесняется.
+        bool relayOk = session.RelayRumor(1, 2, itemX, 0f, out bool accepted, out float? resultingCertainty);
+
+        Assert.True(relayOk);
+        Assert.True(accepted);
+        Assert.Null(resultingCertainty);
+    }
+
+    [Fact]
     public void SeedKnowledge_UnknownOwner_ReturnsFalseWithoutException()
     {
         // R5-A2: незарегистрированный владелец — false, а не исключение из ReceiveRumor.
