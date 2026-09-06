@@ -59,9 +59,9 @@ public sealed class AttitudeRow : INotifyPropertyChanged
                 return;
             }
 
-            // Утечка (дефект 7): запись по старой паре (владелец, цель) принадлежит этой
-            // строке — удаляем её до смены ключа, иначе она останется в Appraisal
-            // прежнего владельца записью-призраком.
+            // Утечка (дефект 7): запись по старой паре (владелец, цель) удаляем до смены
+            // ключа, иначе она останется в Appraisal прежнего владельца записью-призраком
+            // (см. RemoveOwnedAttitude).
             RemoveOwnedAttitude();
             _ownerId = value;
             OnPropertyChanged();
@@ -88,8 +88,8 @@ public sealed class AttitudeRow : INotifyPropertyChanged
                 return;
             }
 
-            // Утечка (дефект 7): запись по старой цели принадлежит этой строке —
-            // удаляем её до смены ключа (см. RemoveOwnedAttitude).
+            // Утечка (дефект 7): запись по старой цели удаляем до смены ключа
+            // (см. RemoveOwnedAttitude).
             RemoveOwnedAttitude();
             _targetEntityId = value;
             OnPropertyChanged();
@@ -106,6 +106,21 @@ public sealed class AttitudeRow : INotifyPropertyChanged
     /// </summary>
     private void RemoveOwnedAttitude()
     {
+        // По ключу непривязанной строки (цель 0) записей быть не должно: сеттер Attitude
+        // их не создаёт. AttitudeWouldDuplicate такой ключ не покрывает (при цели 0
+        // возвращает false), поэтому удаление по нему запрещаем явно.
+        if (_targetEntityId == 0)
+        {
+            return;
+        }
+
+        // Ключ могут показывать несколько строк: удалять запись можно, только когда её
+        // больше никто не показывает, иначе строка сотрёт чужие данные.
+        if (_isDuplicate?.Invoke(this, _ownerId, _targetEntityId) == true)
+        {
+            return;
+        }
+
         if ((_targetEntityId == _ownerId || !_engine.TryGetState(_targetEntityId, out _)) &&
             TryGetOwner(out var owner))
         {
@@ -152,7 +167,10 @@ public sealed class AttitudeRow : INotifyPropertyChanged
         set
         {
             // Attitude к другому NPC живёт в SocialRelation на ребре графа и не редактируется здесь.
-            if ((_targetEntityId == _ownerId || !_engine.TryGetState(_targetEntityId, out _)) && TryGetOwner(out var owner))
+            // По ключу непривязанной строки (цель 0) в Appraisal не пишем: запись легла бы
+            // по ключу 0 и делилась бы всеми непривязанными строками одного владельца.
+            if (!IsUnbound &&
+                (_targetEntityId == _ownerId || !_engine.TryGetState(_targetEntityId, out _)) && TryGetOwner(out var owner))
             {
                 owner.Appraisal.SetAttitude(_targetEntityId, value);
             }

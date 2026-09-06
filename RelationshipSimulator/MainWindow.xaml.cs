@@ -384,9 +384,34 @@ public partial class MainWindow : Window
 
     private void AddPraise_Click(object sender, RoutedEventArgs e)
     {
-        int ownerId = Npcs.Count > 0 ? Npcs[0].EntityId : 0;
-        int actionId = Actions.Count > 0 ? Actions[0].ActionId : 0;
-        Praises.Add(new PraiseRow(_engine, ownerId, actionId, PraiseWouldDuplicate));
+        if (!TryAddFreePraiseRow())
+        {
+            ShowError("Свободных пар (владелец, действие) не осталось: строка praise не добавлена.");
+        }
+    }
+
+    /// <summary>
+    /// Добавляет строку praise на первую свободную пару (владелец, действие) в порядке
+    /// перебора владельцев, затем действий. Строка, пришедшая на занятый ключ, читала бы
+    /// чужую запись через геттер Praise и могла стереть её при смене ключа, поэтому
+    /// ключ по умолчанию обязан быть свободным. Возвращает false, если свободных пар нет
+    /// (в том числе при пустом списке персонажей или действий — пар тогда просто нет).
+    /// </summary>
+    private bool TryAddFreePraiseRow()
+    {
+        foreach (var npc in Npcs)
+        {
+            foreach (var action in Actions)
+            {
+                if (!Praises.Any(r => r.OwnerId == npc.EntityId && r.ActionId == action.ActionId))
+                {
+                    Praises.Add(new PraiseRow(_engine, npc.EntityId, action.ActionId, PraiseWouldDuplicate));
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private void DeletePraise_Click(object sender, RoutedEventArgs e)

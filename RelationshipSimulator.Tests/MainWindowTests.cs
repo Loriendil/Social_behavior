@@ -1902,4 +1902,233 @@ public class MainWindowTests
 
         return (engine, window.Session.Graph);
     }
+
+    // ====================================================================
+    // TASK_praise_attitude_dataloss_rev2.md: потеря введённых praise и attitude —
+    // страховка от удаления чужой записи, свободный ключ новой строке praise,
+    // запрет записи по ключу непривязанной строки.
+    // ====================================================================
+
+    /// <summary>Вызывает приватный TryAddFreePraiseRow — ту же логику, что у кнопки «Добавить praise».</summary>
+    private static bool TryAddFreePraiseRow(MainWindow window)
+    {
+        var method = typeof(MainWindow).GetMethod(
+            "TryAddFreePraiseRow",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.True(method is not null, "Метод TryAddFreePraiseRow не найден.");
+        return (bool)method!.Invoke(window, null)!;
+    }
+
+    [Fact]
+    public void PraiseRow_SharedKey_OwnerChangeOnOtherRow_PreservesEntry()
+    {
+        // §6.1: две строки на одном ключе (1, 1); значение введено в первую; смена
+        // владельца у второй не должна удалять запись, которую показывает первая.
+        RunInSta(() =>
+        {
+            var engine = CreateEngineWithTwoNpcsAndRelation();
+            var rows = new List<PraiseRow>();
+            bool IsDuplicate(PraiseRow self, int ownerId, int actionId) =>
+                rows.Any(r => !ReferenceEquals(r, self) && r.OwnerId == ownerId && r.ActionId == actionId);
+
+            var first = new PraiseRow(engine, 1, 1, IsDuplicate);
+            rows.Add(first);
+            var second = new PraiseRow(engine, 1, 1, IsDuplicate); // коллизия ключей, как в §1 дефекта
+            rows.Add(second);
+
+            first.Praise = 1f;
+            second.OwnerId = 2;
+
+            Assert.Equal(1f, engine.GetState(1).Appraisal.ToPraisesSnapshot()[1], precision: 5);
+            Assert.Equal(1f, first.Praise, precision: 5); // первая строка по-прежнему показывает своё значение
+            Assert.Empty(engine.GetState(2).Appraisal.ToPraisesSnapshot());
+        });
+    }
+
+    [Fact]
+    public void AddPraise_NewRow_GetsFreeKeyAndShowsZero()
+    {
+        // §6.3 и §6.5: при занятой паре (1, 1) новая строка получает следующую свободную
+        // пару в порядке перебора владельцев, затем действий — и показывает 0, а не
+        // значение чужой записи.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+
+            InvokePrivate(window, "AddPraise_Click");
+            var first = window.Praises[0];
+            Assert.Equal((1, 1), (first.OwnerId, first.ActionId));
+            first.Praise = 0.9f;
+
+            InvokePrivate(window, "AddPraise_Click");
+            var second = window.Praises[1];
+            Assert.Equal((2, 1), (second.OwnerId, second.ActionId)); // (1, 1) занята
+            Assert.Equal(0f, second.Praise, precision: 5);
+
+            // Запись первой строки на месте.
+            Assert.Equal(0.9f, window.Session.Engine.GetState(1).Appraisal.ToPraisesSnapshot()[1], precision: 5);
+        });
+    }
+
+    [Fact]
+    public void AddPraise_NoFreePairs_RowNotAdded()
+    {
+        // §6.4: все пары заняты — строка не добавляется, коллекция не растёт. Ветка
+        // ShowError (модальный MessageBox) в тесте не вызывается: проверяется
+        // TryAddFreePraiseRow, которым пользуется обработчик кнопки.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+
+            InvokePrivate(window, "AddPraise_Click");
+            Assert.Single(window.Praises); // единственная пара (1, 1) занята
+
+            Assert.False(TryAddFreePraiseRow(window));
+            Assert.Single(window.Praises);
+        });
+    }
+
+    [Fact]
+    public void PraiseRow_Unbound_DoesNotWriteToAppraisal()
+    {
+        // §6.6: значение, введённое в непривязанную строку praise (ActionId == 0),
+        // записи не создаёт.
+        RunInSta(() =>
+        {
+            var engine = CreateEngineWithTwoNpcsAndRelation();
+            var row = new PraiseRow(engine, 1, 0) { Praise = 0.5f };
+
+            Assert.True(row.IsUnbound);
+            Assert.Empty(engine.GetState(1).Appraisal.ToPraisesSnapshot());
+        });
+    }
+
+    [Fact]
+    public void AttitudeRow_UnboundRows_TargetChangeOnOtherRow_PreservesEntryAtZeroKey()
+    {
+        // §6.7: две непривязанные строки attitude одного владельца делят ключ (1, 0).
+        // После правки ввод значения в такую строку записи не создаёт (§6.8), поэтому
+        // запись по ключу 0 подсажена напрямую — как данные, оставшиеся от версии
+        // до правки или загруженные из файла. Выбор цели у второй строки не должен
+        // её удалить.
+        RunInSta(() =>
+        {
+            var engine = CreateEngineWithTwoNpcsAndRelation();
+            engine.GetState(1).Appraisal.SetAttitude(0, 0.8f);
+
+            var rows = new List<AttitudeRow>();
+            bool IsDuplicate(AttitudeRow self, int ownerId, int targetId) =>
+                targetId != 0 &&
+                rows.Any(r => !ReferenceEquals(r, self) && r.OwnerId == ownerId && r.TargetEntityId == targetId);
+
+            rows.Add(new AttitudeRow(engine, 1, 0, IsDuplicate));
+            var second = new AttitudeRow(engine, 1, 0, IsDuplicate);
+            rows.Add(second);
+
+            second.TargetEntityId = 2;
+
+            Assert.Equal(0.8f, engine.GetState(1).Appraisal.GetAttitude(0), precision: 5);
+        });
+    }
+
+    [Fact]
+    public void AttitudeRow_Unbound_DoesNotWriteToAppraisal()
+    {
+        // §6.8: значение, введённое в непривязанную строку attitude (цель 0),
+        // не создаёт записи по ключу 0.
+        RunInSta(() =>
+        {
+            var engine = CreateEngineWithTwoNpcsAndRelation();
+            var row = new AttitudeRow(engine, 1, 0, (_, _, _) => false) { Attitude = 0.5f };
+
+            Assert.True(row.IsUnbound);
+            Assert.Empty(engine.GetState(1).Appraisal.ToAttitudesSnapshot());
+        });
+    }
+
+    [Fact]
+    public void AttitudeRow_TargetIsOtherNpc_KeyChangeLeavesAppraisalUntouched()
+    {
+        // §6.9: цель — другой зарегистрированный NPC; attitude к нему живёт в Liking
+        // ребра, поэтому ни ввод значения, ни смена цели не трогают Appraisal владельца
+        // (существующее условие принадлежности в RemoveOwnedAttitude сохранено).
+        RunInSta(() =>
+        {
+            var engine = CreateEngineWithTwoNpcsAndRelation(); // NPC 1 и 2, ребро 1→2 с Liking 0.6
+            engine.GetState(1).Appraisal.SetAttitude(1, 0.4f); // attitude к себе
+            engine.GetState(1).Appraisal.SetAttitude(5, 0.3f); // attitude к не-NPC сущности
+
+            var row = new AttitudeRow(engine, 1, 2, (_, _, _) => false) { Attitude = 0.9f };
+            Assert.Equal(0.6f, row.Attitude, precision: 5); // читается из Liking ребра, в Appraisal не пишется
+
+            row.TargetEntityId = 1; // уходим на attitude к себе
+
+            var snapshot = engine.GetState(1).Appraisal.ToAttitudesSnapshot();
+            Assert.Equal(0.4f, snapshot[1], precision: 5);
+            Assert.Equal(0.3f, snapshot[5], precision: 5);
+            Assert.False(snapshot.ContainsKey(2));
+        });
+    }
+
+    [Fact]
+    public void PraiseDataloss_ReproSequence_SaveLoad_PreservesEntry()
+    {
+        // §6.10: цепочка из §1 до файла — ввести praise владельцу 1, добавить вторую
+        // строку на том же ключе (коллизия, как в исходном дефекте), сменить ей владельца
+        // на 2, сохранить и загрузить: запись персонажа 1 на месте.
+        RunInSta(() =>
+        {
+            using var hostA = new WindowHost();
+            var windowA = hostA.Window;
+            windowA.Show();
+
+            InvokePrivate(windowA, "AddNpc_Click"); // NPC 1
+            InvokePrivate(windowA, "AddNpc_Click"); // NPC 2
+            InvokePrivate(windowA, "AddAction_Click"); // действие 1
+
+            var engineA = windowA.Session.Engine;
+            bool IsDuplicate(PraiseRow self, int ownerId, int actionId) =>
+                windowA.Praises.Any(r => !ReferenceEquals(r, self) && r.OwnerId == ownerId && r.ActionId == actionId);
+
+            InvokePrivate(windowA, "AddPraise_Click"); // строка на свободном ключе (1, 1)
+            var first = windowA.Praises[0];
+            first.Praise = 1f;
+
+            // Вторая строка на ТОМ ЖЕ ключе — состояние из §1 (так AddPraise_Click
+            // работал до правки).
+            var second = new PraiseRow(engineA, 1, 1, IsDuplicate);
+            windowA.Praises.Add(second);
+            second.OwnerId = 2; // до правки это удаляло запись первой строки
+
+            Assert.Equal(1f, engineA.GetState(1).Appraisal.ToPraisesSnapshot()[1], precision: 5);
+            Assert.Equal(0f, second.Praise, precision: 5); // новый ключ (2, 1) — чужого значения нет
+
+            using var tempFile = new TempFile();
+            windowA.Session.SaveToAsync(tempFile.Path, windowA.Events).GetAwaiter().GetResult();
+
+            using var hostB = new WindowHost();
+            var windowB = hostB.Window;
+            windowB.Show();
+
+            var result = windowB.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            windowB.RestoreCollectionsFromSnapshot(result.Snapshot!);
+
+            var loaded = Assert.Single(windowB.Praises);
+            Assert.Equal(1, loaded.OwnerId);
+            Assert.Equal(1, loaded.ActionId);
+            Assert.Equal(1f, loaded.Praise, precision: 5);
+        });
+    }
 }

@@ -53,8 +53,8 @@ public sealed class PraiseRow : INotifyPropertyChanged
                 return;
             }
 
-            // Утечка (дефект 8): запись praise по старому владельцу принадлежит этой
-            // строке — удаляем её до смены ключа, иначе она останется записью-призраком.
+            // Утечка (дефект 8): запись praise по старому владельцу удаляем до смены
+            // ключа, иначе она останется записью-призраком (см. RemoveOwnedPraise).
             RemoveOwnedPraise();
             _ownerId = value;
             OnPropertyChanged();
@@ -80,8 +80,8 @@ public sealed class PraiseRow : INotifyPropertyChanged
                 return;
             }
 
-            // Утечка (дефект 8): запись praise по старому действию принадлежит этой
-            // строке — удаляем её до смены ключа (см. RemoveOwnedPraise).
+            // Утечка (дефект 8): запись praise по старому действию удаляем до смены
+            // ключа (см. RemoveOwnedPraise).
             RemoveOwnedPraise();
             _actionId = value;
             OnPropertyChanged();
@@ -93,6 +93,14 @@ public sealed class PraiseRow : INotifyPropertyChanged
     /// <summary>Удаляет запись praise по текущему ключу (владелец, действие) из Appraisal владельца.</summary>
     private void RemoveOwnedPraise()
     {
+        // Ключ может принадлежать нескольким строкам сразу (исторически новая строка
+        // создавалась с ключом по умолчанию без проверки дублей). Удалять запись можно,
+        // только когда её больше никто не показывает, иначе строка сотрёт чужие данные.
+        if (_isDuplicate?.Invoke(this, _ownerId, _actionId) == true)
+        {
+            return;
+        }
+
         if (TryGetOwner(out var owner))
         {
             owner.Appraisal.RemovePraise(new ActionId(_actionId));
@@ -109,7 +117,10 @@ public sealed class PraiseRow : INotifyPropertyChanged
         get => TryGetOwner(out var owner) ? owner.Appraisal.GetPraise(new ActionId(_actionId)) : 0f;
         set
         {
-            if (TryGetOwner(out var owner))
+            // По ключу непривязанной строки (OwnerId == 0 или ActionId == 0) в Appraisal
+            // не пишем: запись легла бы по нулевому ключу и делилась бы всеми
+            // непривязанными строками.
+            if (!IsUnbound && TryGetOwner(out var owner))
             {
                 owner.Appraisal.SetPraise(new ActionId(_actionId), value);
             }
