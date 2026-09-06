@@ -1481,6 +1481,10 @@ public class MainWindowTests
             Assert.True(ResultsStale(window));
 
             SelectTab(window, "Граф отношений");
+            // Пересчёт отложен (DispatcherPriority.Background): до прокачки очереди флаг
+            // ещё взведён, после — снят (TASK_ui_diagnostics_reentrancy_rev4.md, §5.1).
+            Assert.True(ResultsStale(window));
+            PumpDispatcher();
 
             Assert.False(ResultsStale(window));
             Assert.Contains("[Запуск сценария", resultsText.Text);
@@ -1502,9 +1506,230 @@ public class MainWindowTests
 
             var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
             SelectTab(window, "Слухи");
+            PumpDispatcher();
 
             Assert.True(ResultsStale(window));
+            Assert.False((bool)GetPrivateField(window, "_recalcScheduled"));
             Assert.Empty(resultsText.Text);
+        });
+    }
+
+    // ====================================================================
+    // TASK_ui_diagnostics_reentrancy_rev4.md, §5: отложенный пересчёт вкладок
+    // результата (Dispatcher.BeginInvoke + флаг «пересчёт запланирован»).
+    // ====================================================================
+
+    [Fact]
+    public void ResultsStale_TwoResultTabSwitches_ScheduleSingleRerun()
+    {
+        // §5.2: двукратное переключение на вкладки результата при взведённом флаге ставит
+        // в очередь ровно один пересчёт — второй подавляется флагом «запланирован».
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddAction_Click");
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            // Счётчик прогонов: каждый пересчёт пересобирает InitialRelations через Clear(),
+            // что даёт Reset в CollectionChanged.
+            int resetCount = 0;
+            window.InitialRelations.CollectionChanged += (_, e) =>
+            {
+                if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+                {
+                    resetCount++;
+                }
+            };
+
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            resultsText.Text = string.Empty; // маркер: пересчёт заполнит блок заново
+
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1 });
+            Assert.True(ResultsStale(window));
+
+            SelectTab(window, "Графики эмоций");
+            // Прогон отложен: синхронно ничего не выполнилось, пересчёт стоит в очереди.
+            Assert.True(ResultsStale(window));
+            Assert.True((bool)GetPrivateField(window, "_recalcScheduled"));
+            Assert.Empty(resultsText.Text);
+
+            SelectTab(window, "Граф отношений"); // повторная постановка подавлена флагом
+            Assert.True((bool)GetPrivateField(window, "_recalcScheduled"));
+
+            PumpDispatcher();
+
+            Assert.False(ResultsStale(window));
+            Assert.False((bool)GetPrivateField(window, "_recalcScheduled"));
+            Assert.Equal(1, resetCount);
+            Assert.Contains("[Запуск сценария", resultsText.Text);
+        });
+    }
+
+    [Fact]
+    public void ResultsStale_FailedDeferredRun_KeepsStaleFlag()
+    {
+        // §5.4: неуспешный отложенный прогон флаг устаревания не снимает — показанное
+        // не соответствует введённому. Флаг «запланирован» при этом снимается выполнением.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddAction_Click");
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            // Непривязанная строка оценок (цель 0) взводит флаг и роняет прогон ошибкой
+            // до пересоздания движка — безопасный путь неуспеха.
+            window.Attitudes.Add(new AttitudeRow(window.Session.Engine, 1, 0, (_, _, _) => false));
+            Assert.True(ResultsStale(window));
+
+            SelectTab(window, "Графики эмоций");
+            PumpDispatcher();
+
+            Assert.True(ResultsStale(window));
+            Assert.False((bool)GetPrivateField(window, "_recalcScheduled"));
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.Contains("не привязаны", resultsText.Text);
+        });
+    }
+
+    [Fact]
+    public void ResultsStale_EmptyRoster_NotScheduled_ThenRerunsAfterNpcAdded()
+    {
+        // §5.5: при пустом составе пересчёт в очередь не ставится (иначе флаг «запланирован»
+        // повис бы взведённым); после добавления персонажа переход на вкладку результата
+        // отрабатывает нормально.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            Assert.True(ResultsStale(window)); // флаг взведён с самого начала
+            Assert.Empty(window.Npcs);
+
+            SelectTab(window, "Графики эмоций");
+            Assert.False((bool)GetPrivateField(window, "_recalcScheduled"));
+            PumpDispatcher();
+            Assert.True(ResultsStale(window)); // пересчёта не было — флаг на месте
+            Assert.False((bool)GetPrivateField(window, "_recalcScheduled"));
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddAction_Click");
+
+            SelectTab(window, "Сценарий"); // вкладка ввода: пересчёт не планируется
+            Assert.False((bool)GetPrivateField(window, "_recalcScheduled"));
+
+            SelectTab(window, "Графики эмоций");
+            Assert.True((bool)GetPrivateField(window, "_recalcScheduled"));
+            PumpDispatcher();
+
+            Assert.False(ResultsStale(window));
+            Assert.False((bool)GetPrivateField(window, "_recalcScheduled"));
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.Contains("[Запуск сценария", resultsText.Text);
+        });
+    }
+
+    [Fact]
+    public void ResultsStale_RumorRelayDoesNotSetFlag_InputEditDoes()
+    {
+        // §4 шага 4 (вариант 4): передача слуха (RelayRumor) флаг устаревания НЕ взводит —
+        // отложенный пересчёт запускает последующая правка входных данных.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            for (int i = 0; i < 4; i++)
+            {
+                InvokePrivate(window, "AddNpc_Click");
+            }
+
+            InvokePrivate(window, "AddAction_Click");
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            var engine = window.Session.Engine;
+            engine.Perceive(3, GameEvent.Occurred(1, new ActionId(1), 2), time: 0f);
+            Assert.True(engine.RelayRumor(3, 4, 1, 2, typeof(ActionKnowledge), time: 1f));
+            Assert.False(ResultsStale(window)); // передача слуха флаг не взводит
+
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1 });
+            Assert.True(ResultsStale(window)); // правка входных данных — взводит
+
+            SelectTab(window, "Граф отношений");
+            PumpDispatcher();
+
+            Assert.False(ResultsStale(window));
+            Assert.False((bool)GetPrivateField(window, "_recalcScheduled"));
+        });
+    }
+
+    [Fact]
+    public void InitialRelationGrid_CellEditEnding_MarksResultsStale()
+    {
+        // §5.6: правка ячейки грида отношений взводит флаг устаревания через CellEditEnding —
+        // и текстовая ячейка (Liking), и флажок наличия отношения (Exists).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            var row = RelationRow(window, 1, 2);
+            var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "InitialRelationGrid");
+
+            // Грид живёт на вкладке «Начальные отношения»: материализуем визуальное дерево.
+            SelectTab(window, "Начальные отношения");
+            grid.ScrollIntoView(row);
+            PumpRender(grid);
+
+            // Флажок «Есть отношение» (колонка 0): BeginEdit → переключение → CommitEdit.
+            grid.Focus();
+            grid.CurrentCell = new System.Windows.Controls.DataGridCellInfo(row, grid.Columns[0]);
+            grid.BeginEdit();
+            var checkBox = Assert.IsType<System.Windows.Controls.CheckBox>(grid.Columns[0].GetCellContent(row));
+            checkBox.IsChecked = true;
+            InvokePrivate(window, "CommitAllGridEdits");
+
+            Assert.True(row.Exists);
+            Assert.True(ResultsStale(window)); // флажок взвёл флаг через CellEditEnding
+
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            // Прогон пересобрал InitialRelations (Clear()+Add) — ссылка на строку устарела.
+            row = RelationRow(window, 1, 2);
+
+            // Текстовая ячейка Liking (колонка 3).
+            grid.ScrollIntoView(row);
+            PumpRender(grid);
+            grid.Focus();
+            grid.CurrentCell = new System.Windows.Controls.DataGridCellInfo(row, grid.Columns[3]);
+            grid.BeginEdit();
+            var textBox = Assert.IsType<System.Windows.Controls.TextBox>(grid.Columns[3].GetCellContent(row));
+            textBox.Text = "1";
+            InvokePrivate(window, "CommitAllGridEdits");
+
+            Assert.Equal(1f, row.Liking, precision: 5);
+            Assert.True(ResultsStale(window)); // текстовая правка взвела флаг через CellEditEnding
         });
     }
 

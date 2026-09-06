@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using Microsoft.Msagl.WpfGraphControl;
 using Microsoft.Win32;
 using OxyPlot;
@@ -49,6 +50,14 @@ public partial class MainWindow : Window
     /// с видимой пометкой устаревания.
     /// </summary>
     private bool _resultsStale = true;
+
+    /// <summary>
+    /// Признак того, что отложенный пересчёт уже поставлен в очередь диспетчера, но ещё не
+    /// выполнен (см. <see cref="MainTabControl_SelectionChanged"/>). Не даёт повторным
+    /// переключениям вкладок поставить несколько прогонов подряд; снимается при выполнении
+    /// отложенного вызова.
+    /// </summary>
+    private bool _recalcScheduled;
 
     /// <summary>Помечает результат прогона устаревшим (см. <see cref="_resultsStale"/>).</summary>
     private void MarkResultsStale() => _resultsStale = true;
@@ -882,9 +891,21 @@ public partial class MainWindow : Window
 
         // Шаг 5: показанное обязано быть посчитано из введённого. Пересчёт — только в момент
         // показа вкладки результата; переход на вкладки ввода пересчёта не выполняет.
-        if (showsResults && _resultsStale && Npcs.Count > 0)
+        if (showsResults && _resultsStale && Npcs.Count > 0 && !_recalcScheduled)
         {
-            RunScenario(reset: true); // при успехе сам снимает _resultsStale
+            // SelectionChanged — всплывающее событие: этот обработчик ловит его и от
+            // InitialRelationGrid, который теряет выделение при Clear() в
+            // RebuildInitialRelationRows. Синхронный вызов пересчёта поэтому реентерабельно
+            // возвращается сюда изнутри рассылки CollectionChanged, и повторный Clear()
+            // ObservableCollection запрещает. Откладываем до опустошения стека;
+            // флаг не даёт поставить в очередь несколько прогонов подряд. При пустом
+            // составе в очередь не ставим (условие выше) — иначе флаг повис бы взведённым.
+            _recalcScheduled = true;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _recalcScheduled = false;
+                RunScenario(reset: true); // при успехе сам снимает _resultsStale
+            }), DispatcherPriority.Background);
         }
 
         if (header == "Граф отношений")
