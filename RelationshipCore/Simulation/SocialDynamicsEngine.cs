@@ -198,7 +198,7 @@ public sealed class SocialDynamicsEngine
 
         var current = Graph.GetEdge<SocialRelation>(from, to)?.Relationship as SocialRelation ?? SocialRelation.Neutral;
         var updated = SocialRelationRules.FamiliarityFromInformationTransfer(current, confidentiality);
-        WriteRelation(from, to, updated);
+        WriteDerivedRelation(from, to, updated);
     }
 
     private const float MaxDisclosureLikingCoefficient = 0.3f;
@@ -744,8 +744,38 @@ public sealed class SocialDynamicsEngine
         var current = Graph.GetEdge<SocialRelation>(from, to)?.Relationship as SocialRelation ?? SocialRelation.Neutral;
         var updated = SocialRelationRules.Apply(current, delta);
 
-        WriteRelation(from, to, updated);
+        WriteDerivedRelation(from, to, updated);
         return true;
+    }
+
+    /// <summary>
+    /// Производная запись отношения: результат вычисления, а не авторское задание.
+    /// Отличается от WriteRelation двумя вещами, обе — когда ребра ещё нет.
+    /// Первая: если вычисление дало ровно «ничего» (нейтральное отношение), ребро не создаётся.
+    /// Отсутствие ребра означает «не знакомы и друг о друге не слышали» (ADR-011), и пустой
+    /// результат такого утверждения не опровергает. Знание о событии хранится отдельно —
+    /// рёбрами ActionKnowledge, они создаются независимо от этой ветки.
+    /// Вторая: если отношение возникло, нулевой позицией его истории кладётся нейтральное
+    /// состояние — то, от которого вычисление и стартовало. Иначе у ребра, родившегося
+    /// в прогоне, начального состояния нет вовсе, GetInitialRelation вернёт уже изменённое
+    /// значение, и оно попадёт в конфигурацию при следующем сбросе движка.
+    /// SetInitialRelation сюда НЕ ходит: там значение и есть начальное, подставлять перед ним
+    /// нейтраль незачем, а нейтральное ребро означает поставленный флажок «отношение есть,
+    /// отношусь нейтрально» (ADR-012) и создаваться обязано.
+    /// </summary>
+    private void WriteDerivedRelation(INode from, INode to, SocialRelation updated)
+    {
+        if (Graph.GetEdge<SocialRelation>(from, to) is null)
+        {
+            if (updated.Equals(SocialRelation.Neutral))
+            {
+                return;
+            }
+
+            WriteRelation(from, to, SocialRelation.Neutral);
+        }
+
+        WriteRelation(from, to, updated);
     }
 
     /// <summary>

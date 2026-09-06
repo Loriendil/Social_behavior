@@ -90,9 +90,90 @@ public class SnapshotHistoryTests
         Assert.NotNull(edge);
         Assert.Equal(0.5f, ((SocialRelation)edge!.Relationship).Liking);
 
-        // Ребро без истории: единственное значение — одновременно начальное и текущее.
+        // Ограничение ADR-011 снято (TASK_edge_lifecycle_core_rev4.md): isHistory: false —
+        // признак файла, сохранённого до включения истории; ребро SocialRelation всё равно
+        // восстанавливается как HistoryEdge, значение из файла — нулевая позиция истории.
+        var historyEdge = Assert.IsType<HistoryEdge>(edge);
+        Assert.Equal(1, historyEdge.Count);
         Assert.Equal(0.5f, restored.Engine.GetInitialRelation(Alice, Bob)!.Liking);
         Assert.Equal(0.5f, restored.Engine.GetCurrentRelation(Alice, Bob)!.Liking);
+    }
+
+    [Fact]
+    public void LegacySnapshot_RestoredEdge_AccumulatesHistoryFromFileValue()
+    {
+        // Главная проверка Д2 (TASK_edge_lifecycle_core_rev4.md): до правки восстановленное
+        // из isHistory: false ребро историю не накапливало вовсе — обновление уходило
+        // в сеттер обычного Edge, а GetInitialRelation возвращал текущее значение.
+        const string json = """
+        {
+          "version": 1,
+          "nodeIds": [1, 2],
+          "edges": [
+            {
+              "ownerId": 1,
+              "fromId": 1,
+              "toId": 2,
+              "isHistory": false,
+              "relationships": [
+                { "type": "SocialRelation", "liking": 0.5, "dominance": 0, "familiarity": 0, "solidarity": 0 }
+              ]
+            }
+          ],
+          "npcs": [],
+          "actions": []
+        }
+        """;
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(json));
+        restored.Engine.RegisterNpc(Alice);
+        restored.Engine.RegisterNpc(Bob);
+
+        // Обновление отношения 1 -> 2 передачей информации (listener=1, speaker=2).
+        restored.Engine.TransferInformation(speakerId: Bob, listenerId: Alice, confidentiality: 0.5f, time: 0f);
+
+        var edge = Assert.IsType<HistoryEdge>(restored.Graph.GetEdge<SocialRelation>(
+            restored.Graph.GetNode(Alice)!, restored.Graph.GetNode(Bob)!));
+        Assert.Equal(2, edge.Count);
+
+        var initial = restored.Engine.GetInitialRelation(Alice, Bob);
+        var current = restored.Engine.GetCurrentRelation(Alice, Bob);
+        Assert.Equal(0.5f, initial!.Liking); // начальное — значение из файла
+        Assert.Equal(0f, initial.Familiarity);
+        Assert.Equal(0.5f, current!.Liking);
+        Assert.True(current.Familiarity > 0f); // текущее — после обновления
+    }
+
+    [Fact]
+    public void LegacySnapshot_KnowledgeEdge_StaysPlainEdge()
+    {
+        // История предусмотрена только для SocialRelation (ADR-011); рёбра знания
+        // восстанавливаются обычными Edge независимо от снятого ограничения.
+        const string json = """
+        {
+          "version": 1,
+          "nodeIds": [1, 2],
+          "edges": [
+            {
+              "ownerId": 1,
+              "fromId": 1,
+              "toId": 2,
+              "isHistory": false,
+              "relationships": [
+                { "type": "ActionKnowledge", "agentId": 1, "actionId": 1, "patientId": 2 }
+              ]
+            }
+          ],
+          "npcs": [],
+          "actions": []
+        }
+        """;
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(json));
+
+        var edge = restored.Graph.GetNodeEdge<ActionKnowledge>(
+            restored.Graph.GetNode(Alice)!, restored.Graph.GetNode(Alice)!, restored.Graph.GetNode(Bob)!);
+        Assert.IsType<Edge>(edge); // именно Edge, не HistoryEdge
     }
 
     [Fact]

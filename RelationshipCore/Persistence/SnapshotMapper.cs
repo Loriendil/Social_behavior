@@ -136,7 +136,15 @@ public static class SnapshotMapper
                         $"Edge ({edgeSnapshot.OwnerId}: {edgeSnapshot.FromId} -> {edgeSnapshot.ToId}) должен содержать ровно один Relationship.");
                 }
 
-                edge = new Edge(from, to, edgeSnapshot.Relationships[0]);
+                // Все рёбра SocialRelation ведут историю (ADR-011). Файлы, сохранённые до включения
+                // истории, содержат isHistory: false и одно значение; оно становится нулевой позицией
+                // истории восстановленного ребра. Флаг в файле после этого только информационный:
+                // на форму восстановленного графа он не влияет. Рёбра знания (ActionKnowledge и прочие)
+                // истории не ведут и восстанавливаются обычным Edge.
+                var relationship = edgeSnapshot.Relationships[0];
+                edge = relationship is SocialRelation
+                    ? new HistoryEdge(from, to, relationship)
+                    : new Edge(from, to, relationship);
             }
 
             graph.AddEdge(owner, edge);

@@ -59,7 +59,10 @@ public class SnapshotTests
         engine.RegisterNpc(3);
 
         // Прямое SocialRelation + MemberRelationship между одной парой (WideEdge).
-        graph.AddDirectEdge(new Edge(alice, bob, new SocialRelation(0.5f, -0.2f, 0.1f, 0.3f)));
+        // SocialRelation-рёбра — HistoryEdge: после снятия ограничения ADR-011
+        // (TASK_edge_lifecycle_core_rev4.md) Restore нормализует все SocialRelation
+        // к HistoryEdge, и round-trip JSON стабилен только для нормализованной формы.
+        graph.AddDirectEdge(new HistoryEdge(alice, bob, new SocialRelation(0.5f, -0.2f, 0.1f, 0.3f)));
         graph.AddDirectEdge(new Edge(alice, bob, MemberRelationship.Instance));
 
         // Прямое ребро к группе (членство).
@@ -67,10 +70,10 @@ public class SnapshotTests
         graph.AddDirectEdge(new Edge(bob, group, MemberRelationship.Instance));
 
         // Групповое отношение к Carol — для проверки наследования.
-        graph.AddDirectEdge(new Edge(group, carol, new SocialRelation(-0.6f, 0f, 0f, 0f)));
+        graph.AddDirectEdge(new HistoryEdge(group, carol, new SocialRelation(-0.6f, 0f, 0f, 0f)));
 
         // Косвенное ребро: Carol думает, что Alice -> Bob враги.
-        graph.AddEdge(carol, new Edge(alice, bob, new SocialRelation(-0.9f, 0f, 0f, 0f)));
+        graph.AddEdge(carol, new HistoryEdge(alice, bob, new SocialRelation(-0.9f, 0f, 0f, 0f)));
 
         // HistoryEdge: Bob -> Carol с историей.
         graph.AddDirectEdge(new HistoryEdge(bob, carol, new SocialRelation(0f, 0f, 0f, 0f)));

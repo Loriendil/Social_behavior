@@ -954,6 +954,9 @@ public class SocialDynamicsEngineTests
         engine.RegisterNpc(1);
         graph.AddNode(new Node(1));
         // Узел causeId (2) НЕ добавляем намеренно.
+        // Attitude к себе, чтобы событие породило эмоцию: с нулевым результатом вычисления
+        // производное ребро больше не создаётся (TASK_edge_lifecycle_core_rev4.md, Д1а).
+        engine.GetState(1).Appraisal.SetAttitude(1, 0.9f);
         engine.GetState(1).Appraisal.SetAttitude(2, 0.9f);
 
         engine.Perceive(1, GameEvent.Occurred(agentId: 2, Arrest, patientId: 1), time: 0f);

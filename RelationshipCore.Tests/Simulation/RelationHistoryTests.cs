@@ -67,7 +67,11 @@ public class RelationHistoryTests
 
         var edge = SocialEdge(graph);
         Assert.IsType<HistoryEdge>(edge);
-        Assert.Equal(1, ((HistoryEdge)edge!).Count);
+        // TASK_edge_lifecycle_core_rev4.md (Д1б): у ребра, родившегося в прогоне, нулевая
+        // позиция истории — нейтральное отношение, от которого вычисление стартовало.
+        var historyEdge = (HistoryEdge)edge!;
+        Assert.Equal(2, historyEdge.Count);
+        Assert.Equal(SocialRelation.Neutral, (SocialRelation)historyEdge.History[0]);
     }
 
     [Fact]
