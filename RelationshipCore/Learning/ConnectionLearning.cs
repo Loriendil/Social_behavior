@@ -22,9 +22,12 @@ public static class ConnectionLearning
     /// <summary>
     /// Оценивает присланное ребро received с точки зрения learner. Если у learner ещё нет
     /// знания о паре (received.From, received.To), либо есть, но с меньшим весом, чем у
-    /// received, — записывает КОПИЮ received в граф от имени learner (прямое ребро, если learner —
+    /// received, — создаёт в графе от имени learner НОВОЕ ребро (прямое, если learner —
     /// сам received.From, иначе косвенное — предположение о чужих отношениях) и возвращает true.
     /// Иначе оставляет существующее знание нетронутым и возвращает false.
+    /// Сам экземпляр отношения received.Relationship разделяется по ссылке между отправителем
+    /// и получателем — копирование не выполняется; независимость знания обеспечивается
+    /// неизменяемостью реализаций <see cref="IRelationship"/> (Г7).
     /// </summary>
     public static bool Learn(DeepGraph graph, INode learner, IEdge received, Func<IRelationship, float> weight)
     {
