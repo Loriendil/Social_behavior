@@ -220,6 +220,14 @@ public sealed class SimulationSession
     }
 
     /// <summary>
+    /// Подсказка к сообщению о незарегистрированном идентификаторе в событии сценария.
+    /// Общая для обоих путей проигрывания списка событий: <see cref="RunScenario"/>
+    /// (блок «Результат») и построение графика через <see cref="SampleEmotions(int)"/>.
+    /// </summary>
+    internal const string UnknownEntityIdHint =
+        "(проверьте, что все perceiverId/agentId/patientId — это EntityId уже добавленных персонажей)";
+
+    /// <summary>
     /// Прогоняет события сценария через движок. При reset=true предварительно откатывается к
     /// последнему конфигу (ResetPreservingConfig), обеспечивая идемпотентность повторных запусков.
     /// Возвращает RunResult со сводкой эмоций/отношений; при исключении — RunResult с Error.
@@ -279,7 +287,7 @@ public sealed class SimulationSession
         catch (InvalidOperationException ex)
         {
             return new RunResult(string.Empty, reset,
-                $"{ex.Message}\n\n(проверьте, что все perceiverId/agentId/patientId — это EntityId уже добавленных персонажей)");
+                $"{ex.Message}\n\n{UnknownEntityIdHint}");
         }
     }
 

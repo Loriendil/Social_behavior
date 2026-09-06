@@ -879,6 +879,16 @@ public partial class MainWindow : Window
     /// </summary>
     private void MainTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        // SelectionChanged у Selector — всплывающее маршрутизируемое событие, поэтому подписка
+        // на TabControl ловит его и от вложенных DataGrid и ComboBox. Собственное переключение
+        // вкладки отличается тем, что OriginalSource — сам TabControl. Без этого фильтра
+        // обработчик отрабатывает на каждую смену выделения в любом гриде приложения, а при
+        // пересборке таблиц возвращается сюда реентерабельно (см. crash.log от 2026-09-06).
+        if (!ReferenceEquals(e.OriginalSource, MainTabControl))
+        {
+            return;
+        }
+
         CommitAllGridEdits();
 
         if (MainTabControl.SelectedItem is not TabItem tab)
@@ -893,13 +903,13 @@ public partial class MainWindow : Window
         // показа вкладки результата; переход на вкладки ввода пересчёта не выполняет.
         if (showsResults && _resultsStale && Npcs.Count > 0 && !_recalcScheduled)
         {
-            // SelectionChanged — всплывающее событие: этот обработчик ловит его и от
-            // InitialRelationGrid, который теряет выделение при Clear() в
-            // RebuildInitialRelationRows. Синхронный вызов пересчёта поэтому реентерабельно
-            // возвращается сюда изнутри рассылки CollectionChanged, и повторный Clear()
-            // ObservableCollection запрещает. Откладываем до опустошения стека;
-            // флаг не даёт поставить в очередь несколько прогонов подряд. При пустом
-            // составе в очередь не ставим (условие выше) — иначе флаг повис бы взведённым.
+            // Реентерабельный вход сюда изнутри рассылки CollectionChanged (всплывшее
+            // SelectionChanged от InitialRelationGrid при Clear() в RebuildInitialRelationRows)
+            // перекрыт фильтром по OriginalSource выше; отложенный вызов остаётся страховкой
+            // от других путей повторного входа и не даёт синхронному пересчёту выполняться
+            // внутри обработчика события UI. Флаг не даёт поставить в очередь несколько
+            // прогонов подряд. При пустом составе в очередь не ставим (условие выше) —
+            // иначе флаг повис бы взведённым.
             _recalcScheduled = true;
             Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -1027,10 +1037,26 @@ public partial class MainWindow : Window
             return;
         }
 
-        var samples = _session.SampleEmotions(100)
-            .Where(s => s.NpcId == selected.EntityId)
-            .OrderBy(s => s.Time)
-            .ToList();
+        List<EmotionSample> samples;
+        try
+        {
+            samples = _session.SampleEmotions(100)
+                .Where(s => s.NpcId == selected.EntityId)
+                .OrderBy(s => s.Time)
+                .ToList();
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Реплей в SampleEmotions проигрывает тот же список событий, что и RunScenario,
+            // и падает на незарегистрированном идентификаторе тем же InvalidOperationException.
+            // Показываем то же по смыслу сообщение на месте графика — существующим путём
+            // «нет данных» (пустой PlotModel с пояснением); приложение продолжает работать.
+            EmotionPlot.Model = new PlotModel
+            {
+                Title = $"{ex.Message}\n{SimulationSession.UnknownEntityIdHint}",
+            };
+            return;
+        }
 
         var model = new PlotModel
         {

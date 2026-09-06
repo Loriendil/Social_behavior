@@ -1733,6 +1733,166 @@ public class MainWindowTests
         });
     }
 
+    // ====================================================================
+    // TASK_ui_routed_events_and_replay_rev1.md: фильтр всплывающего SelectionChanged (Н1)
+    // и единообразная обработка неизвестного идентификатора в событии (Н2).
+    // ====================================================================
+
+    [Fact]
+    public void BubbledSelectionChanged_FromNestedGrid_DoesNotCommitOrSchedule()
+    {
+        // §5.1 (Н1): всплывшее SelectionChanged от вложенного Selector не вызывает
+        // CommitAllGridEdits и не запускает пересчёт, даже при взведённом флаге устаревания.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            RelationRow(window, 1, 2).Exists = true;
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            // Прогон пересобрал InitialRelations — ссылка на строку берём заново.
+            var row = RelationRow(window, 1, 2);
+            var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "InitialRelationGrid");
+
+            SelectTab(window, "Начальные отношения");
+            grid.ScrollIntoView(row);
+            PumpRender(grid);
+
+            // Незафиксированная правка ячейки — маркер: если обработчик вызовет
+            // CommitAllGridEdits, значение уедет в модель.
+            grid.Focus();
+            grid.CurrentCell = new System.Windows.Controls.DataGridCellInfo(row, grid.Columns[3]);
+            grid.BeginEdit();
+            var textBox = Assert.IsType<System.Windows.Controls.TextBox>(grid.Columns[3].GetCellContent(row));
+            textBox.Text = "0.5";
+
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1 });
+            Assert.True(ResultsStale(window));
+
+            // Всплывающее событие от грида: обработчик вкладок обязан его игнорировать.
+            grid.RaiseEvent(new System.Windows.Controls.SelectionChangedEventArgs(
+                System.Windows.Controls.Primitives.Selector.SelectionChangedEvent,
+                Array.Empty<object>(), new object[] { row }));
+
+            Assert.True(ResultsStale(window)); // пересчёт не запланирован и не выполнен
+            Assert.False((bool)GetPrivateField(window, "_recalcScheduled"));
+            Assert.Equal(0f, row.Liking, precision: 5); // правка не зафиксирована: CommitAllGridEdits не вызывался
+        });
+    }
+
+    [Fact]
+    public void ChartNpcSelector_Change_WithStaleFlag_DoesNotScheduleRecalc()
+    {
+        // §5.3 (Н1): смена персонажа в выпадающем списке на вкладке «Графики эмоций» при
+        // взведённом флаге пересчёта не вызывает — всплывшее SelectionChanged отфильтровано.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddAction_Click");
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.False(ResultsStale(window));
+
+            SelectTab(window, "Графики эмоций");
+            PumpDispatcher();
+            Assert.False((bool)GetPrivateField(window, "_recalcScheduled"));
+
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            string marker = resultsText.Text;
+
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1 });
+            Assert.True(ResultsStale(window));
+
+            // Смена персонажа в комбобоксе: событие всплывает в обработчик вкладок, но
+            // OriginalSource — ComboBox, а не TabControl.
+            var selector = (System.Windows.Controls.ComboBox)GetPrivateField(window, "ChartNpcSelector");
+            selector.SelectedItem = window.Npcs[1];
+
+            Assert.True(ResultsStale(window));
+            Assert.False((bool)GetPrivateField(window, "_recalcScheduled"));
+            PumpDispatcher();
+            Assert.Equal(marker, resultsText.Text); // пересчёта не было
+        });
+    }
+
+    [Fact]
+    public void RebuildChart_UnknownPerceiverId_ShowsMessageInsteadOfCrashing()
+    {
+        // §5.4 (Н2): событие с PerceiverId = 0 — сообщение вместо необработанного исключения
+        // при построении графика. Реплей в SampleEmotions бросает то же InvalidOperationException,
+        // что ловит RunScenario, — теперь его ловит и RebuildChart.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddAction_Click");
+
+            window.Events.Add(new EventRow { PerceiverId = 0, AgentId = 1, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred });
+            InvokePrivate(window, "RunScenario_Click"); // раньше: крах приложения в RebuildChart
+
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.Contains("не зарегистрирован", resultsText.Text);
+            Assert.Contains("EntityId уже добавленных персонажей", resultsText.Text);
+
+            var plot = (OxyPlot.Wpf.PlotView)GetPrivateField(window, "EmotionPlot");
+            Assert.NotNull(plot.Model);
+            Assert.Contains("не зарегистрирован", plot.Model!.Title);
+            Assert.Empty(plot.Model.Series);
+        });
+    }
+
+    [Fact]
+    public void RebuildChart_UnknownAgentOrPatientId_NoUnhandledException()
+    {
+        // §5.5 (Н2): незарегистрированные AgentId и PatientId. AgentId в событии ядро терпит
+        // (неявная регистрация узла, E4-K6) — прогон и график строятся. PatientId как expresser
+        // в шаге-наблюдении бросает в ObserveExpression — тот же путь сообщения, что и §5.4.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddAction_Click");
+
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            var plot = (OxyPlot.Wpf.PlotView)GetPrivateField(window, "EmotionPlot");
+
+            // AgentId = 99 не зарегистрирован: ядро регистрирует узел неявно, ошибки нет.
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 99, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 0f });
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.Contains("[Запуск сценария", resultsText.Text);
+            Assert.NotNull(plot.Model);
+            Assert.DoesNotContain("не зарегистрирован", plot.Model!.Title);
+
+            // PatientId = 99 в шаге-наблюдении: ObserveExpression требует зарегистрированного
+            // expresser — сообщение и в блоке «Результат», и на месте графика.
+            window.Events.Add(new EventRow { Kind = StepKind.Observation, PerceiverId = 1, PatientId = 99, Time = 1f });
+            InvokePrivate(window, "RunScenario_Click");
+
+            Assert.Contains("не зарегистрирован", resultsText.Text);
+            Assert.Contains("EntityId уже добавленных персонажей", resultsText.Text);
+            Assert.NotNull(plot.Model);
+            Assert.Contains("не зарегистрирован", plot.Model!.Title);
+            Assert.Empty(plot.Model.Series);
+        });
+    }
+
     [Fact]
     public void SaveLoad_RoundTrip_PreservesAllThreeTables()
     {
