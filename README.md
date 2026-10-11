@@ -3,7 +3,7 @@
 Библиотека на C# (.NET 10), моделирующая отношения и эмоции NPC в играх. Объединяет идеи двух научных работ:
 
 1. **O'Connor, "A Relationship Model for Believable Social Dynamics of Characters in Games"**
-   (диссертация, Trinity College Dublin, 2015) — модель **RelationshipGraph**: направленный
+   (диссертация, Trinity College Dublin, 2015; [код автора на GitHub](https://github.com/pandaboy/RelationshipGraph)) — модель **RelationshipGraph**: направленный
    граф отношений между сущностями (персонажи, группы, предметы, локации).
 2. **Ochs, Sabouret, Corruble, "Simulation of the Dynamics of Nonplayer Characters' Emotions
    and Social Relations in Games"** (IEEE TCIAIG, 2009) — динамика: события порождают эмоции
@@ -77,5 +77,38 @@ dotnet test RelationshipCore.slnx --no-build
 
 ## Справочные материалы
 
-PDF обеих статей лежат в `docs/`. Оригинальный код O'Connor — локально, в репозиторий не
-закоммичен (авторские права), см. `.gitignore`.
+Теоретическая основа проекта (PDF лежат в `docs/`, в репозиторий не публикуются — см.
+`.gitignore`):
+
+1. **O'Connor, "A Relationship Model for Believable Social Dynamics of Characters in Games"**
+   (диссертация, Trinity College Dublin, 2015) — граф отношений, косвенные рёбра, слухи.
+   Исходный код автора: [github.com/pandaboy/RelationshipGraph](https://github.com/pandaboy/RelationshipGraph).
+   Именно эта диссертация вдохновила автора проекта на тему.
+2. **Ochs, Sabouret, Corruble, "Simulation of the Dynamics of Nonplayer Characters'
+   Emotions and Social Relations in Games"** (IEEE TCIAIG, 2009) — динамика эмоций и
+   социальных отношений, личность (Айзенк), эталонные сценарии.
+3. **Ortony, Clore, Collins, "The Cognitive Structure of Emotions", 2nd ed. (2022)** —
+   канон типов эмоций: 24 типа, составные эмоции, потенциал против интенсивности.
+4. **Steunebrink, Dastani, Meyer, "The OCC Model Revisited" (KI 2009)** — формализация
+   и иерархия наследования OCC.
+5. **Gebhard, "ALMA — A Layered Model of Affect" (AAMAS 2005)** — слой настроения (PAD);
+   основа планируемого этапа настроения.
+6. **Chowanda et al., "ERiSA: Building Emotionally Realistic Social Game-Agent Companions"
+   (IVA 2014) и "Computational Models of Emotion, Personality and Social Relationships for
+   Interactions in Games" (AAMAS 2016)** — эмоции + личность + отношения в одном игровом
+   движке; обзорные источники и внешняя валидация концепции.
+7. **Osuna et al., "Development of Computational Models of Emotions: A Software Engineering
+   Perspective" (2020)** — методология разработки вычислительных моделей эмоций;
+   обоснование практики ADR и эталонных сценариев.
+8. **Mirza, "Development of an Emotion Engine for Games" (магистерская, TUM, 2021)** —
+   обзор существующих emotion engines.
+
+Оригинальный код O'Connor — локально, в репозиторий не закоммичен (авторские права).
+
+## Лицензия
+
+Код распространяется под лицензией [PolyForm Noncommercial 1.0.0](LICENSE.md):
+разрешено любое некоммерческое использование (исследования, учёба, личные проекты),
+коммерческое использование требует отдельной договорённости с правообладателем.
+
+© Kirill Krylov (https://github.com/Loriendil)
