@@ -263,7 +263,11 @@ public sealed class SimulationSession
                             row.Certainty);
 
                         AddZeroAppraisalDiagnostics(diagnostics, stepNumber, row);
-                        Engine.Perceive(row.PerceiverId, evt, row.Time);
+                        var relationBefore = evt.HasIdentifiedAgent
+                            ? Engine.GetCurrentRelation(row.PerceiverId, row.AgentId)
+                            : null;
+                        Engine.Perceive(row.PerceiverId, evt, row.Time, out var potential);
+                        AddGateDiagnostics(diagnostics, stepNumber, row, evt, potential, relationBefore);
                         _emotionSamples.Add(new EmotionSample(row.PerceiverId, row.Time, Engine.GetState(row.PerceiverId).Emotions));
                         break;
 
@@ -288,6 +292,75 @@ public sealed class SimulationSession
         {
             return new RunResult(string.Empty, reset,
                 $"{ex.Message}\n\n{UnknownEntityIdHint}");
+        }
+    }
+
+    /// <summary>
+    /// Диагностика гейта возникновения (ADR-013, п. 8 — условие владельца к асимметричному
+    /// гейту): подпороговое воздействие не должно происходить молча. Для каждой компоненты
+    /// события с 0 &lt; потенциал ≤ порог активации — строка с потенциалом, порогом и
+    /// фактическим сдвигом отношения к агенту (дельты отношений считаются от негейтованного
+    /// потенциала — асимметрия ADR-013, п. 2). <paramref name="relationBefore"/> снято до
+    /// шага, сдвиг считается как фактическая разница после минус до.
+    /// </summary>
+    private void AddGateDiagnostics(
+        List<string> diagnostics, int stepNumber, EventRow row, GameEvent evt,
+        EmotionVector potential, SocialRelation? relationBefore)
+    {
+        float threshold = Engine.Thresholds.Activation;
+        var gated = new List<string>();
+        foreach (var kind in EmotionVector.AllKinds)
+        {
+            float p = potential[kind];
+            if (p > 0f && p <= threshold)
+            {
+                gated.Add(string.Format(CultureInfo.InvariantCulture, "{0} {1:F2}", kind, p));
+            }
+        }
+
+        if (gated.Count == 0)
+        {
+            return;
+        }
+
+        string time = row.Time.ToString(CultureInfo.InvariantCulture);
+        var sb = new StringBuilder();
+        sb.Append(CultureInfo.InvariantCulture, $"Шаг {stepNumber} (t={time}): ");
+        sb.Append(string.Join(", ", gated));
+        sb.Append(CultureInfo.InvariantCulture,
+            $" — потенциал не превысил порог {threshold:F2}, эмоция не возникла");
+
+        if (evt.HasIdentifiedAgent)
+        {
+            string shift = DescribeRelationShift(relationBefore, Engine.GetCurrentRelation(row.PerceiverId, row.AgentId));
+            if (shift.Length > 0)
+            {
+                sb.Append(CultureInfo.InvariantCulture,
+                    $"; отношение {row.PerceiverId}→{row.AgentId} всё равно сдвинуто ({shift})");
+            }
+        }
+
+        sb.Append('.');
+        diagnostics.Add(sb.ToString());
+    }
+
+    /// <summary>Фактический сдвиг отношения по измерениям, где он ненулевой (familiarity от Perceive не меняется никогда).</summary>
+    private static string DescribeRelationShift(SocialRelation? before, SocialRelation? after)
+    {
+        var b = before ?? SocialRelation.Neutral;
+        var a = after ?? SocialRelation.Neutral;
+        var parts = new List<string>();
+        AppendShift(parts, "liking", a.Liking - b.Liking);
+        AppendShift(parts, "dominance", a.Dominance - b.Dominance);
+        AppendShift(parts, "solidarity", a.Solidarity - b.Solidarity);
+        return string.Join(", ", parts);
+
+        static void AppendShift(List<string> parts, string name, float delta)
+        {
+            if (MathF.Abs(delta) > 1e-6f)
+            {
+                parts.Add(string.Format(CultureInfo.InvariantCulture, "{0} {1:+0.###;-0.###}", name, delta));
+            }
         }
     }
 

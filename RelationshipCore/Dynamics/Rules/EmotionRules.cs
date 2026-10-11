@@ -62,6 +62,35 @@ public static class EmotionRules
         return builder.Build();
     }
 
+    // ADR-013, п. 6: вычитание порога («интенсивность = потенциал − порог», OCC-2e гл. 9)
+    // введено структурно, но константа равна нулю — осознанное отклонение от OCC-2e:
+    // калибровка Ochs (стимулы, усиление 0.3, эталонные трейсы) настроена на «сырую»
+    // интенсивность. Переход к ненулевому вычитанию — предварительное условие этапа E
+    // (модуляция порога настроением меняет и силу возникшей эмоции только через вычитание).
+    public const float ActivationSubtraction = 0f;
+
+    /// <summary>
+    /// Гейт возникновения эмоции (ADR-013): потенциал становится переживаемой эмоцией, только
+    /// если СТРОГО превышает порог активации («exceeds the threshold», OCC-2e гл. 9) — потенциал,
+    /// равный порогу, эмоцию не порождает. Применяется к вектору одного события после
+    /// <see cref="AddCompounds"/> и до слияния с накопленным состоянием; накопленное состояние
+    /// (в т.ч. затухшие ниже порога остатки) не перегейчивается (ADR-013, п. 5).
+    /// Не путать с <see cref="EmotionVector.Gate"/>: тот — фильтр отображения/выражения
+    /// накопленного состояния, этот — фазовый переход потенциала в переживание.
+    /// </summary>
+    public static EmotionVector GateActivation(EmotionVector potential, EmotionThresholds thresholds, Personality personality)
+    {
+        var values = new float[EmotionVector.Count];
+        for (int i = 0; i < EmotionVector.Count; i++)
+        {
+            var kind = (EmotionKind)i;
+            float p = potential[kind];
+            values[i] = p > thresholds.ActivationThreshold(kind, personality) ? p - ActivationSubtraction : 0f;
+        }
+
+        return EmotionVector.FromBuffer(values);
+    }
+
     /// <summary>
     /// Достраивает составные эмоции OCC (OCC-2e, таблица 7.2 и характеризации 7.5-7.8).
     /// Составная возникает, когда одно и то же событие породило и эмоцию атрибуции (оценка

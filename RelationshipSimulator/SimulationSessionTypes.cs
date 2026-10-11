@@ -27,8 +27,9 @@ public sealed record EmotionSample(int NpcId, float Time, EmotionVector Emotions
 
 /// <summary>
 /// Результат RunScenario: текстовая сводка + признак сброса перед прогоном; Error — при исключении.
-/// Diagnostics (R6-B1) — пояснения, почему прогон дал нулевые эмоции (нулевые attitude/praise
-/// воспринимающего); пустой список, если диагностировать нечего.
+/// Diagnostics (R6-B1) — пояснения к шагам прогона: нулевые attitude/praise воспринимающего
+/// (почему эмоции нулевые) и подпороговые потенциалы гейта возникновения (ADR-013, п. 8);
+/// пустой список, если диагностировать нечего.
 /// </summary>
 public sealed record RunResult(string Summary, bool ResetBeforeRun, string? Error, IReadOnlyList<string>? Diagnostics = null)
 {

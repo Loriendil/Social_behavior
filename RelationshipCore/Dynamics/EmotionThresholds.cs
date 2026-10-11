@@ -20,6 +20,14 @@ public sealed class EmotionThresholds
 
     public float Saturation { get; }
 
+    /// <summary>
+    /// Задел (ADR-013, п. 7): порог возникновения по типу эмоции и личности. Реализация не
+    /// требуется — порог остаётся одной константой <see cref="Activation"/> на все типы (0.2,
+    /// Ochs III-C-3 [П]). Модуляция порога личностью и настроением — этап E; тогда эта
+    /// сигнатура станет местом, где личность и настроение входят в гейт возникновения.
+    /// </summary>
+    public float ActivationThreshold(EmotionKind kind, Personality personality) => Activation;
+
     public bool IsActive(EmotionVector emotions, EmotionKind kind) => emotions[kind] >= Activation;
 
     public bool IsSaturated(EmotionVector emotions, EmotionKind kind) => emotions[kind] >= Saturation;

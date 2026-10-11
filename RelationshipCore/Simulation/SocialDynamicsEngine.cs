@@ -608,7 +608,17 @@ public sealed class SocialDynamicsEngine
     public void Perceive(int perceiverId, GameEvent evt, float time)
         => Perceive(perceiverId, evt, time, recordKnowledge: true);
 
-    private void Perceive(int perceiverId, GameEvent evt, float time, bool recordKnowledge)
+    /// <summary>
+    /// Тот же <see cref="Perceive(int, GameEvent, float)"/> с перехватом потенциала
+    /// (ADR-013, «Последствия»): <paramref name="potential"/> получает негейтованный вектор
+    /// события (после модуляции личностью и AddCompounds, до гейта возникновения) без
+    /// повторного вычисления. Нужен этапу D (память ожиданий: правило Relief требует
+    /// FEAR-POTENTIAL &gt; 0 в прошлом, а не переживавшегося страха) и диагностике шага.
+    /// </summary>
+    public void Perceive(int perceiverId, GameEvent evt, float time, out EmotionVector potential)
+        => potential = Perceive(perceiverId, evt, time, recordKnowledge: true);
+
+    private EmotionVector Perceive(int perceiverId, GameEvent evt, float time, bool recordKnowledge)
     {
         var perceiver = GetState(perceiverId);
         DecayToTime(perceiver, time);
@@ -618,12 +628,20 @@ public sealed class SocialDynamicsEngine
         var triggered = PersonalityRules.Modulate(perceiver.Personality, stimulus);
         triggered = EmotionRules.AddCompounds(triggered);
 
-        perceiver.Emotions = DecayRules.Merge(perceiver.Emotions, triggered);
+        // Гейт возникновения (ADR-013): в ветку переживания (Merge → состояние) попадают только
+        // компоненты, чей потенциал СТРОГО превышает порог активации. Гейт применяется только к
+        // вектору события: затухшие ниже порога остатки накопленного состояния остаются в нём
+        // (ADR-013, п. 5 — порог гейтит возникновение, а не существование).
+        var experienced = EmotionRules.GateActivation(triggered, Thresholds, perceiver.Personality);
+
+        perceiver.Emotions = DecayRules.Merge(perceiver.Emotions, experienced);
 
         int causeId = evt.AgentId;
         perceiver.LastEmotionCauseId = causeId;
         if (causeId != perceiverId && evt.HasIdentifiedAgent)
         {
+            // Асимметрия ADR-013, п. 2: дельты отношений считаются от НЕгейтованного потенциала —
+            // подпороговое событие не порождает эмоции, но сдвигает отношение как прежде.
             UpdateRelation(perceiverId, causeId, SocialRelationRules.FromOwnEmotion(triggered));
         }
         // Побочный эффект: Pride и SelfReproach могут возникнуть только при perceiver == agent,
@@ -640,6 +658,8 @@ public sealed class SocialDynamicsEngine
         {
             RecordFirsthandKnowledge(perceiverId, evt, time);
         }
+
+        return triggered;
     }
 
     /// <summary>

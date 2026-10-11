@@ -234,7 +234,6 @@ public class SocialDynamicsEngineTests
         var engine = CreateEngine(out var graph, out var actions);
         var weakArrest = new ActionId(99);
         actions.SetEffect(weakArrest, -0.3f);
-        engine.Thresholds = new EmotionThresholds(activation: 0.5f, saturation: 0.9f);
 
         var observer = engine.RegisterNpc(1);
         var expresser = engine.RegisterNpc(2);
@@ -245,7 +244,11 @@ public class SocialDynamicsEngineTests
         graph.AddCommonEdge(observerNode, expresserNode, SocialRelation.Neutral, SocialRelation.Neutral);
 
         expresser.Appraisal.SetAttitude(2, 0.5f);
+        // Порог поднимается ПОСЛЕ восприятия (ADR-013, п. 5: гейт возникновения применяется к
+        // вектору события, накопленное состояние не перегейчивается): эмоция 0.4 возникла при
+        // пороге 0.2, затем стала «затухшим остатком» ниже нового порога 0.5.
         engine.Perceive(2, new GameEvent(agentId: 1, action: weakArrest, patientId: 2, dc: 1f), time: 0f);
+        engine.Thresholds = new EmotionThresholds(activation: 0.5f, saturation: 0.9f);
         Assert.True(expresser.Emotions[EmotionKind.Distress] > 0f);
         Assert.True(expresser.Emotions[EmotionKind.Distress] < 0.5f); // ниже порога активации
 
@@ -344,7 +347,9 @@ public class SocialDynamicsEngineTests
     {
         var engine = CreateEngine(out var graph, out var actions);
         var mildArrest = new ActionId(98);
-        actions.SetEffect(mildArrest, -0.5f);
+        // Потенциал 0.55 — строго выше порога 0.5: гейт возникновения сравнивает строго
+        // («exceeds the threshold», ADR-013 п. 3), потенциал, равный порогу, не порождает эмоцию.
+        actions.SetEffect(mildArrest, -0.6f);
         engine.Thresholds = new EmotionThresholds(activation: 0.5f, saturation: 0.9f);
 
         var npc = engine.RegisterNpc(1);
@@ -353,7 +358,7 @@ public class SocialDynamicsEngineTests
         graph.AddNode(new Node(2));
 
         engine.Perceive(1, new GameEvent(agentId: 2, action: mildArrest, patientId: 1, dc: 1f), time: 0f);
-        Assert.Equal(0.5f, npc.Emotions[EmotionKind.Distress], precision: 4);
+        Assert.Equal(0.55f, npc.Emotions[EmotionKind.Distress], precision: 4);
 
         var visible = engine.VisibleEmotions(1, time: 0f);
         Assert.True(visible[EmotionKind.Distress] > 0f);
