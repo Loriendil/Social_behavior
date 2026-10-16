@@ -14,12 +14,14 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>
-    /// Текущая версия формата снапшота. Версия 7 (R6-A1): новых полей нет, но секция
-    /// <c>rumors</c> теперь содержит и знание из первых рук (записи очевидцев событий с
-    /// <c>sourceId == ownerId</c> и <c>certainty == 1</c>) наравне с принятыми слухами.
-    /// Чтение версий 1–6 не изменилось.
+    /// Текущая версия формата снапшота. Версия 8 (ADR-016): <see cref="NpcSnapshot"/> получил
+    /// <c>emotionCauses</c> — покомпонентная причина эмоции (EntityId агента либо null по типам
+    /// <see cref="EmotionKind"/>). Версии 1–7 поля не содержат и читаются как «все причины
+    /// неизвестны» (массив причин остаётся заполненным null).
+    /// Версия 7 (R6-A1): новых полей нет, но секция <c>rumors</c> содержит и знание из первых
+    /// рук (записи очевидцев событий с <c>sourceId == ownerId</c> и <c>certainty == 1</c>).
     /// </summary>
-    public const int CurrentVersion = 7;
+    public const int CurrentVersion = 8;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -168,6 +170,23 @@ public static class SnapshotMapper
             state.Emotions = ToEmotionVector(npc.Emotions);
             state.LastUpdateTime = npc.LastUpdateTime;
 
+            if (snapshot.Version >= 8 && npc.EmotionCauses is not null)
+            {
+                if (npc.EmotionCauses.Count != EmotionVector.Count)
+                {
+                    throw new ArgumentException(
+                        $"Ожидался массив из {EmotionVector.Count} причин эмоций, получено {npc.EmotionCauses.Count}.",
+                        nameof(npc.EmotionCauses));
+                }
+
+                for (int i = 0; i < EmotionVector.Count; i++)
+                {
+                    state.EmotionCauses[i] = npc.EmotionCauses[i];
+                }
+            }
+            // Версии 1–7 массива причин не содержат: читаются как «все причины неизвестны»
+            // (массив NpcState.EmotionCauses остаётся заполненным null, ADR-016).
+
             foreach (var attitude in npc.Attitudes)
             {
                 state.Appraisal.SetAttitude(attitude.TargetEntityId, attitude.Value);
@@ -275,9 +294,11 @@ public static class SnapshotMapper
     private static NpcSnapshot ToNpcSnapshot(NpcState state)
     {
         var emotions = new float[EmotionVector.Count];
+        var causes = new int?[EmotionVector.Count];
         for (int i = 0; i < EmotionVector.Count; i++)
         {
             emotions[i] = state.Emotions[(EmotionKind)i];
+            causes[i] = state.EmotionCauses[i];
         }
 
         return new NpcSnapshot(
@@ -293,7 +314,8 @@ public static class SnapshotMapper
             state.Appraisal.ToPraisesSnapshot()
                 .Select(kv => new PraiseSnapshot(kv.Key, kv.Value))
                 .OrderBy(p => p.ActionId)
-                .ToList());
+                .ToList(),
+            causes);
     }
 
     private static EmotionVector ToEmotionVector(IReadOnlyList<float> values)

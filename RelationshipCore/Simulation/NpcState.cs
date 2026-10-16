@@ -33,10 +33,17 @@ public sealed class NpcState
     public EmotionVector Emotions { get; set; }
 
     /// <summary>
-    /// Идентификатор сущности, вызвавшей последние триггернутые эмоции (статья, рис. 6:
-    /// условие «not caused by j» для роста solidarity). Обновляется в <see cref="SocialDynamicsEngine.Perceive"/>.
+    /// Причина каждой эмоции по типам (ADR-016): EntityId агента события, вызвавшего
+    /// компоненту, либо null — причина неизвестна (событие без агента: NoAgent/UnknownAgent,
+    /// либо состояние восстановлено из снапшота версии 1–7). Обновляется в
+    /// <see cref="SocialDynamicsEngine.Perceive"/> только для компонент, чьё значение события
+    /// перебило затухший остаток; читается каналом конгруэнтности (статья, рис. 6:
+    /// условие «not caused by j» — по типу эмоции, а не одним флагом на весь вектор).
     /// </summary>
-    public int? LastEmotionCauseId { get; set; }
+    public int?[] EmotionCauses { get; } = new int?[EmotionVector.Count];
+
+    /// <summary>Причина эмоции указанного типа, либо null, если она неизвестна.</summary>
+    public int? CauseOf(EmotionKind kind) => EmotionCauses[(int)kind];
 
     /// <summary>
     /// Фильтр выражения эмоций (статья, III-B): персонаж может выражать не то, что чувствует.

@@ -55,6 +55,11 @@ public sealed record EdgeSnapshot(
 /// <param name="LastUpdateTime">Момент последнего decay (критичен для ленивого затухания).</param>
 /// <param name="Attitudes">Attitude к сущностям, отсортированные по targetEntityId.</param>
 /// <param name="Praises">Praise действий, отсортированные по actionId.</param>
+/// <param name="EmotionCauses">
+/// Причина каждой эмоции по типам <see cref="EmotionKind"/> (с версии 8, ADR-016):
+/// EntityId агента либо null (причина неизвестна). В версиях 1–7 поле отсутствует —
+/// читается как «все причины неизвестны».
+/// </param>
 public sealed record NpcSnapshot(
     [property: JsonPropertyName("entityId")] int EntityId,
     [property: JsonPropertyName("extraversion")] float Extraversion,
@@ -62,7 +67,8 @@ public sealed record NpcSnapshot(
     [property: JsonPropertyName("emotions")] IReadOnlyList<float> Emotions,
     [property: JsonPropertyName("lastUpdateTime")] float LastUpdateTime,
     [property: JsonPropertyName("attitudes")] IReadOnlyList<AttitudeSnapshot> Attitudes,
-    [property: JsonPropertyName("praises")] IReadOnlyList<PraiseSnapshot> Praises);
+    [property: JsonPropertyName("praises")] IReadOnlyList<PraiseSnapshot> Praises,
+    [property: JsonPropertyName("emotionCauses")] IReadOnlyList<int?>? EmotionCauses = null);
 
 /// <summary>Attitude NPC к сущности.</summary>
 public sealed record AttitudeSnapshot(

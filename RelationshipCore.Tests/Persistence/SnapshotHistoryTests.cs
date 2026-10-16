@@ -177,9 +177,11 @@ public class SnapshotHistoryTests
     }
 
     [Fact]
-    public void CurrentVersion_Remains7()
+    public void CurrentVersion_Is8()
     {
         // Страж против самовольного поднятия версии формата снапшота (TASK_history_core.md, §2.2).
-        Assert.Equal(7, SnapshotMapper.CurrentVersion);
+        // Поднята до 8 намеренно: покомпонентная причина эмоции (ADR-016,
+        // TASK_wave1_perception_pipeline_rev1.md, Ш3).
+        Assert.Equal(8, SnapshotMapper.CurrentVersion);
     }
 }

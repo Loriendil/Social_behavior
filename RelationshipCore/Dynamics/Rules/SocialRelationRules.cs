@@ -66,6 +66,41 @@ public static class SocialRelationRules
     }
 
     /// <summary>
+    /// Покомпонентная причина (ADR-016): положительная конгруэнтность по типу k не начисляется,
+    /// если причина переживаемой эмоции именно этого типа — сам выражающий
+    /// (рис. 6: joy/hope «and is not caused by j»). Причина Joy у выражающего НЕ блокирует
+    /// конгруэнтность по Distress, как это было при одном флаге на весь вектор.
+    /// </summary>
+    public static SocialRelationDelta FromEmotionalCoincidence(
+        EmotionVector ownEmotion,
+        EmotionVector otherEmotion,
+        IReadOnlyList<int?> ownEmotionCauses,
+        int expresserId)
+    {
+        ArgumentNullException.ThrowIfNull(ownEmotionCauses);
+
+        float positive = 0f;
+        foreach (var kind in EmotionValence.CoincidenceKinds)
+        {
+            if (ownEmotionCauses[(int)kind] == expresserId)
+            {
+                continue;
+            }
+
+            positive += MathF.Min(ownEmotion[kind], otherEmotion[kind]);
+        }
+
+        float negative = 0f;
+        foreach (var (own, other) in EmotionValence.IncongruentPairs)
+        {
+            negative += MathF.Min(ownEmotion[own], otherEmotion[other]);
+        }
+
+        // Побочный эффект на liking (IV-B) идёт только от положительной конгруэнтности.
+        return new SocialRelationDelta(liking: positive, solidarity: positive - negative);
+    }
+
+    /// <summary>
     /// g_sr: применяет накопленную (сложенную из нескольких источников) дельту к текущему отношению.
     /// Familiarity сюда сознательно не входит (раздел IV-D статьи vs. III-D): эмоции на неё не
     /// влияют вообще, ни прямо, ни косвенно через

@@ -322,8 +322,8 @@ public class SessionTests
     {
         // R4-B1: шаг «Наблюдение» при конгруэнтных эмоциях (у обоих Joy) ПОВЫШАЕТ solidarity —
         // это единственный положительный источник solidarity (FromEmotionalCoincidence).
-        // Эмоции наведены событиями без идентифицированного агента, чтобы LastEmotionCauseId
-        // наблюдателя не указывал на выразителя (иначе рост подавляется по рис. 6).
+        // Эмоции наведены событиями без идентифицированного агента, чтобы причина эмоции
+        // (NpcState.EmotionCauses) наблюдателя не указывала на выразителя (иначе рост подавляется по рис. 6).
         var session = CreateSessionWithCongruentEmotions();
         session.RunScenario(new[]
         {

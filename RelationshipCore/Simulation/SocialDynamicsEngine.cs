@@ -636,18 +636,33 @@ public sealed class SocialDynamicsEngine
         // (ADR-013, п. 5 — порог гейтит возникновение, а не существование).
         var experienced = EmotionRules.GateActivation(triggered, Thresholds, perceiver.Personality);
 
+        // ADR-016: покомпонентная причина фиксируется по правилу «значение события перебило
+        // затухший остаток». Остаток снимаем до слияния: EmotionVector immutable, ссылка та же.
+        var decayedOld = perceiver.Emotions;
         perceiver.Emotions = DecayRules.Merge(perceiver.Emotions, experienced);
 
-        int causeId = evt.AgentId;
-        perceiver.LastEmotionCauseId = causeId;
-        if (causeId != perceiverId && evt.HasIdentifiedAgent)
+        // После слияния: причину обновляют только компоненты, где значение события (после гейта)
+        // перебило затухший остаток; остальные сохраняют прежнюю причину. Подпороговое значение
+        // после гейта равно нулю, остатка не перебивает и причину не перезаписывает (пункт G
+        // аудита). Событие без агента (NoAgent/UnknownAgent) — отсутствие причины (null),
+        // а не служебное значение.
+        int? eventCauseId = evt.HasIdentifiedAgent ? evt.AgentId : null;
+        for (int i = 0; i < EmotionVector.Count; i++)
+        {
+            if (experienced[(EmotionKind)i] > decayedOld[(EmotionKind)i])
+            {
+                perceiver.EmotionCauses[i] = eventCauseId;
+            }
+        }
+
+        if (evt.AgentId != perceiverId && evt.HasIdentifiedAgent)
         {
             // Асимметрия ADR-013, п. 2: дельты отношений считаются от НЕгейтованного потенциала —
             // подпороговое событие не порождает эмоции, но сдвигает отношение как прежде.
-            UpdateRelation(perceiverId, causeId, SocialRelationRules.FromOwnEmotion(triggered));
+            UpdateRelation(perceiverId, evt.AgentId, SocialRelationRules.FromOwnEmotion(triggered));
         }
         // Побочный эффект: Pride и SelfReproach могут возникнуть только при perceiver == agent,
-        // но в этой ветке causeId == perceiverId, поэтому социальный апдейт пропущен.
+        // но в этой ветке evt.AgentId == perceiverId, поэтому социальный апдейт пропущен.
         // Отсюда Pride/SelfReproach теоретически присутствуют в EmotionValence, но никогда не
         // достигают SocialRelationRules.FromOwnEmotion. См. E2-A6.
 
@@ -724,9 +739,10 @@ public sealed class SocialDynamicsEngine
         DecayToTime(expresser, time);
 
         var expressed = expresser.ExpressedEmotions(Thresholds);
-        bool ownEmotionCausedByExpresser = observer.LastEmotionCauseId == expresserId;
+        // ADR-016: причина проверяется покомпонентно — конгруэнтность по типу k подавляется,
+        // только если эмоция типа k вызвана самим выражающим (рис. 6 «and is not caused by j»).
         var delta = SocialRelationRules.FromObservedExpression(expressed)
-            + SocialRelationRules.FromEmotionalCoincidence(observer.Emotions, expressed, ownEmotionCausedByExpresser);
+            + SocialRelationRules.FromEmotionalCoincidence(observer.Emotions, expressed, observer.EmotionCauses, expresserId);
 
         UpdateRelation(observerId, expresserId, delta);
     }

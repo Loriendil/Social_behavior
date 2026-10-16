@@ -9,7 +9,7 @@ using RelationshipCore.Simulation;
 namespace RelationshipCore.Tests.Persistence;
 
 /// <summary>
-/// Версии 6-7 формата снапшота (24 эмоции): round-trip и обратная совместимость
+/// Версии 6-8 формата снапшота (24 эмоции): round-trip и обратная совместимость
 /// с фикстурами версий 2, 5 и 6. Фикстуры лежат файлами в Persistence/Fixtures и написаны
 /// вручную — генерировать их текущим кодом нельзя, иначе тест перестанет что-либо проверять.
 /// </summary>
@@ -19,7 +19,7 @@ public class SnapshotEmotionVectorTests
         Path.Combine(AppContext.BaseDirectory, "Persistence", "Fixtures", name);
 
     [Fact]
-    public void RoundTrip_Version7_RestoresAll24EmotionValues()
+    public void RoundTrip_Version8_RestoresAll24EmotionValues()
     {
         var graph = new DeepGraph();
         var actions = new ActionDictionary();
@@ -38,7 +38,7 @@ public class SnapshotEmotionVectorTests
 
         var snapshot = SnapshotMapper.Capture(engine);
         Assert.Equal(SnapshotMapper.CurrentVersion, snapshot.Version);
-        Assert.Equal(7, snapshot.Version);
+        Assert.Equal(8, snapshot.Version);
         var npcSnapshot = Assert.Single(snapshot.Npcs);
         Assert.Equal(EmotionVector.Count, npcSnapshot.Emotions.Count);
 
@@ -132,11 +132,11 @@ public class SnapshotEmotionVectorTests
     }
 
     [Fact]
-    public void Version8_IsRejectedWithPreviousMessage()
+    public void Version9_IsRejectedWithPreviousMessage()
     {
         const string json = """
         {
-          "version": 8,
+          "version": 9,
           "nodeIds": [],
           "edges": [],
           "npcs": [],
@@ -145,7 +145,7 @@ public class SnapshotEmotionVectorTests
         """;
 
         var ex = Assert.Throws<NotSupportedException>(() => SnapshotJson.Deserialize(json));
-        Assert.Equal("Версия снапшота 8 не поддерживается. Поддерживаемые версии: 1..7.", ex.Message);
+        Assert.Equal("Версия снапшота 9 не поддерживается. Поддерживаемые версии: 1..8.", ex.Message);
     }
 
     /// <summary>Проверяет, что состояние вне массива эмоций восстановлено идентично фикстуре.</summary>
