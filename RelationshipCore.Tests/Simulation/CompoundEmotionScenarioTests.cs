@@ -46,7 +46,7 @@ public class CompoundEmotionScenarioTests(ITestOutputHelper output)
     public void BlameworthyActionAgainstPerceiver_AngerFlipsDominanceDeltaSign()
     {
         // Агент 2 совершает предосудительное действие ПРОТИВ перцевера 1:
-        // distress (effect<0, attitude к себе>0) + reproach (praise<0) → anger = среднее.
+        // distress (effect<0, attitude к себе>0) + reproach (praise<0) → anger = noisy-OR.
         var (engine, graph, perceiver) = CreateScenario(effect: -0.8f, praise: -0.7f);
         var action = new ActionId(11);
 
@@ -62,12 +62,12 @@ public class CompoundEmotionScenarioTests(ITestOutputHelper output)
         // Утверждение 1: составная возникла, оба родителя ненулевые и сохранились.
         FloatAssert.Approximately(0.85f, emotions[EmotionKind.Distress]);
         FloatAssert.Approximately(0.7f, emotions[EmotionKind.Reproach]);
-        FloatAssert.Approximately(0.775f, emotions[EmotionKind.Anger]);
+        FloatAssert.Approximately(0.955f, emotions[EmotionKind.Anger]);
 
         // Утверждение 2: вклад anger в DominancePositive (шаг 4) переворачивает знак дельты
-        // dominance: без него дельта = reproach(+0.7) − distress(0.85) = −0.15, с ним +0.625.
+        // dominance: без него дельта = reproach(+0.7) − distress(0.85) = −0.15, с ним +0.805.
         Assert.True(relation.Dominance > 0f);
-        FloatAssert.Approximately(0.1875f, relation.Dominance);
+        FloatAssert.Approximately(0.2415f, relation.Dominance);
 
         // Утверждение 3: liking НЕ изменился вкладом составной (конфликт родителей только
         // по dominance, §4.6): значение равно этому же сценарию без шага 4 (−1.55 × 0.3).
@@ -82,9 +82,9 @@ public class CompoundEmotionScenarioTests(ITestOutputHelper output)
     public void PraiseworthyActionForPerceiver_GratitudeAddsNothingToDominance()
     {
         // Зеркальная часть (§6.2): те же величины с обратными знаками →
-        // admiration = 0.7, joy = 0.85, gratitude = 0.775. Родители gratitude по dominance
-        // не конфликтуют (admiration «−», joy отсутствует), поэтому gratitude ничего не
-        // добавляет: дельта dominance равна вкладу одного admiration (−0.7 × gain 0.3).
+        // admiration = 0.7, joy = 0.85, gratitude = noisy-OR(0.7, 0.85) = 0.955. Родители
+        // gratitude по dominance не конфликтуют (admiration «−», joy отсутствует), поэтому
+        // gratitude ничего не добавляет: дельта dominance равна вкладу одного admiration (−0.7 × gain 0.3).
         var (engine, graph, perceiver) = CreateScenario(effect: 0.8f, praise: 0.7f);
         var action = new ActionId(11);
 
@@ -99,7 +99,7 @@ public class CompoundEmotionScenarioTests(ITestOutputHelper output)
 
         FloatAssert.Approximately(0.7f, emotions[EmotionKind.Admiration]);
         FloatAssert.Approximately(0.85f, emotions[EmotionKind.Joy]);
-        FloatAssert.Approximately(0.775f, emotions[EmotionKind.Gratitude]);
+        FloatAssert.Approximately(0.955f, emotions[EmotionKind.Gratitude]);
 
         // Дельта dominance = −admiration = −0.7; gain 0.3 → −0.21; gratitude не добавила ничего.
         FloatAssert.Approximately(-0.21f, relation.Dominance);

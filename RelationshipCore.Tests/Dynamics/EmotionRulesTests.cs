@@ -239,6 +239,68 @@ public class EmotionRulesTests
         Assert.Equal(expected, evt.Certainty, precision: 5);
     }
 
+    // ===================== Составные: noisy-OR (ADR-010, ред. 2026-09-30) =====================
+
+    [Fact]
+    public void AddCompounds_NoisyOr_DependsOnBothParentsAndIsNotWeakerThanEither()
+    {
+        var parents = EmotionVector.Zero.With(EmotionKind.Reproach, 0.7f).With(EmotionKind.Distress, 0.85f);
+
+        var compound = EmotionRules.AddCompounds(parents);
+
+        // noisy-OR(0.7, 0.85) = 0.7 + 0.85 − 0.7·0.85 = 0.955: не среднее 0.775 и не слабее
+        // сильнейшего родителя (свойство min·(1 − max) ≥ 0).
+        FloatAssert.Approximately(0.955f, compound[EmotionKind.Anger]);
+        Assert.True(compound[EmotionKind.Anger] >= 0.85f);
+    }
+
+    [Fact]
+    public void AddCompounds_OnlyOneParentPresent_NoCompound()
+    {
+        // Перенесённый страж (ADR-010, ред. 2026-09-30; ADR-013, п. 4): «составная > 0 ⇒ оба
+        // родительских потенциала > 0» проверяется на ВЫХОДЕ AddCompounds, а не на состоянии
+        // после гейта возникновения. Для каждой из четырёх составных.
+        foreach (var (compound, parentA, parentB) in EmotionRules.CompoundDefinitions)
+        {
+            var onlyA = EmotionRules.AddCompounds(EmotionVector.Zero.With(parentA, 0.7f));
+            var onlyB = EmotionRules.AddCompounds(EmotionVector.Zero.With(parentB, 0.7f));
+            Assert.Equal(0f, onlyA[compound]);
+            Assert.Equal(0f, onlyB[compound]);
+
+            var both = EmotionRules.AddCompounds(EmotionVector.Zero.With(parentA, 0.7f).With(parentB, 0.7f));
+            Assert.True(both[compound] > 0f);
+            Assert.True(both[parentA] > 0f);
+            Assert.True(both[parentB] > 0f);
+        }
+    }
+
+    [Theory]
+    [InlineData(1f, 1f)]
+    [InlineData(0.9f, 0.95f)]
+    [InlineData(0.684f, 0.684f)]
+    public void AddCompounds_NoisyOr_NeverExceedsOneWithoutClamp(float p1, float p2)
+    {
+        // 1 − noisy-OR = (1 − p1)(1 − p2) ≥ 0: формула сама держится в [0,1], кламп не нужен.
+        var both = EmotionRules.AddCompounds(
+            EmotionVector.Zero.With(EmotionKind.Reproach, p1).With(EmotionKind.Distress, p2));
+
+        FloatAssert.Approximately(p1 + p2 - p1 * p2, both[EmotionKind.Anger]);
+        Assert.True(both[EmotionKind.Anger] <= 1f);
+    }
+
+    [Fact]
+    public void AddCompounds_NoisyOr_IncreasesWithEitherParent()
+    {
+        float baseline = CompoundAnger(0.4f, 0.5f);
+
+        Assert.True(CompoundAnger(0.5f, 0.5f) > baseline);
+        Assert.True(CompoundAnger(0.4f, 0.6f) > baseline);
+
+        static float CompoundAnger(float reproach, float distress) =>
+            EmotionRules.AddCompounds(
+                EmotionVector.Zero.With(EmotionKind.Reproach, reproach).With(EmotionKind.Distress, distress))[EmotionKind.Anger];
+    }
+
     private static (ActionDictionary Actions, Appraisal Appraisal) BuildDictionaries(float effect, float attitude)
     {
         var actions = new ActionDictionary();
@@ -249,7 +311,6 @@ public class EmotionRulesTests
 
         return (actions, appraisal);
     }
-
     [Fact]
     public void ComputeStimulus_DoesNotAllocateExcessively()
     {

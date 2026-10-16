@@ -92,25 +92,33 @@ public static class EmotionRules
     }
 
     /// <summary>
+    /// Определения составных эмоций (OCC-2e, таблица 7.2): (составная, родитель-атрибуция,
+    /// родитель-последствие). Используются и <see cref="AddCompounds"/>, и диагностикой шага
+    /// на уровне сессии (показать потенциалы родителей возникшей составной).
+    /// </summary>
+    public static readonly (EmotionKind Compound, EmotionKind AttributionParent, EmotionKind ConsequenceParent)[] CompoundDefinitions =
+    {
+        (EmotionKind.Gratitude, EmotionKind.Admiration, EmotionKind.Joy),
+        (EmotionKind.Anger, EmotionKind.Reproach, EmotionKind.Distress),
+        (EmotionKind.SelfSatisfaction, EmotionKind.Pride, EmotionKind.Joy),
+        (EmotionKind.SelfAnger, EmotionKind.SelfReproach, EmotionKind.Distress),
+    };
+
+    /// <summary>
     /// Достраивает составные эмоции OCC (OCC-2e, таблица 7.2 и характеризации 7.5-7.8).
     /// Составная возникает, когда одно и то же событие породило и эмоцию атрибуции (оценка
     /// действия), и эмоцию последствия (оценка результата): например, Anger — отрицательное
     /// чувство по поводу предосудительного действия другого И СВЯЗАННОГО С НИМ нежелательного
     /// события. Ключевое слово «связанного» и есть причина ограничения из remarks.
     ///
-    /// Интенсивность — среднее интенсивностей родителей [П]: сумма выходит за [0,1] и требует
-    /// клампа, обнуляющего различия при насыщении; максимум делает составную неотличимой от
-    /// сильнейшего родителя. Среднее по аналогии с av() из статьи Ochs (раздел IV-A), где
-    /// оно применяется для свёртки двух факторов интенсивности одной эмоции; для слияния
-    /// двух эмоций это проектный выбор, зафиксированный числами сценария 3 (§6.2).
-    ///
-    /// Родители в векторе СОХРАНЯЮТСЯ: по OCC условия составной эмоции являются надмножеством
-    /// условий родительских, значит родительские эмоции тоже вызваны.
+    /// Интенсивность — noisy-OR родителей [П] (см. <see cref="NoisyOr"/>).
     ///
     /// Составные достижимы и для событий, порождённых слухом: обе родительские ветки
     /// масштабированы на уверенность через intensityScale, поэтому пересказанное постыдное
-    /// действие даёт ослабленный, но ненулевой Anger. Отдельной проверки Status/Certainty
-    /// здесь НЕ требуется — она уже выполнена в ComputeStimulus.
+    /// действие даёт ослабленный, но ненулевой Anger. При noisy-OR масштабирование перестаёт
+    /// быть пропорциональным: noisy-OR(c·p1, c·p2) − c·noisy-OR(p1, p2) = c·(1−c)·p1·p2 ≥ 0 —
+    /// составная из слуха ослабляется меньше, чем одиночные эмоции (ADR-010, ред. 2026-09-30).
+    /// Отдельной проверки Status/Certainty здесь НЕ требуется — она уже выполнена в ComputeStimulus.
     /// </summary>
     /// <remarks>
     /// Применяется ТОЛЬКО к вектору, порождённому одним событием, и ДО слияния с накопленным
@@ -119,33 +127,39 @@ public static class EmotionRules
     /// </remarks>
     public static EmotionVector AddCompounds(EmotionVector triggered)
     {
-        // Таблица 7.2 OCC-2e: (составная, родитель-атрибуция, родитель-последствие).
-        // Составная выставляется тогда и только тогда, когда ОБЕ родительские компоненты
-        // строго больше нуля; значение — среднее интенсивностей родителей. Один Builder —
-        // одна аллокация буфера вместо цепочки With (бюджеты проверяются тестами, шаг 6).
+        // Таблица 7.2 OCC-2e: составная выставляется тогда и только тогда, когда ОБА родительских
+        // потенциала строго больше нуля — это условие срабатывания триггера, а не правило о
+        // состоянии (ADR-010, ред. 2026-09-30): переживание каждого родителя и составной решает
+        // гейт возникновения независимо (ADR-013, п. 4). Один Builder — одна аллокация буфера
+        // (бюджеты проверяются тестами, AllocationTests).
         var builder = new EmotionVector.Builder();
         foreach (var kind in EmotionVector.AllKinds)
         {
             builder.Set(kind, triggered[kind]);
         }
 
-        AddCompound(builder, EmotionKind.Gratitude, EmotionKind.Admiration, EmotionKind.Joy);
-        AddCompound(builder, EmotionKind.Anger, EmotionKind.Reproach, EmotionKind.Distress);
-        AddCompound(builder, EmotionKind.SelfSatisfaction, EmotionKind.Pride, EmotionKind.Joy);
-        AddCompound(builder, EmotionKind.SelfAnger, EmotionKind.SelfReproach, EmotionKind.Distress);
-
-        return builder.Build();
-
-        void AddCompound(EmotionVector.Builder b, EmotionKind compound, EmotionKind parentA, EmotionKind parentB)
+        foreach (var (compound, parentA, parentB) in CompoundDefinitions)
         {
             float a = triggered[parentA];
             float c = triggered[parentB];
             if (a > 0f && c > 0f)
             {
-                b.Set(compound, (a + c) / 2f);
+                builder.Set(compound, NoisyOr(a, c));
             }
         }
+
+        return builder.Build();
     }
+
+    /// <summary>
+    /// Интенсивность составной — noisy-OR p1 + p2 − p1·p2 [П] (ADR-010, ред. 2026-09-30).
+    /// Книга формулы не даёт; из качественного утверждения OCC-2e гл. 7 (составная «likely to be
+    /// more intense than those arising from only one of the two sources») следует «не слабее
+    /// каждого родителя», чему среднее противоречило, а noisy-OR удовлетворяет по построению:
+    /// p1 + p2 − p1·p2 − max = min·(1 − max) ≥ 0; за единицу не выходит без клампа:
+    /// 1 − noisy-OR = (1 − p1)(1 − p2) ≥ 0; возрастает по каждому аргументу.
+    /// </summary>
+    private static float NoisyOr(float p1, float p2) => p1 + p2 - p1 * p2;
 
     /// <summary>
     /// Occurred → joy/distress; Prospective → hope/fear; Disconfirmed → disappointment/relief.

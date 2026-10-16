@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using RelationshipCore.Dynamics;
+using RelationshipCore.Dynamics.Rules;
 using RelationshipCore.Graphs;
 using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
@@ -318,7 +319,24 @@ public sealed class SimulationSession
             }
         }
 
-        if (gated.Count == 0)
+        // Составная, возникшая при подпороговых родителях (последствие П3, ADR-010 ред.
+        // 2026-09-30): показываем потенциалы обоих родителей, иначе случай читается как
+        // эмоция из ниоткуда.
+        var compounds = new List<string>();
+        foreach (var (compound, parentA, parentB) in EmotionRules.CompoundDefinitions)
+        {
+            float p = potential[compound];
+            float a = potential[parentA];
+            float b = potential[parentB];
+            if (p > threshold && (a <= threshold || b <= threshold))
+            {
+                compounds.Add(string.Format(CultureInfo.InvariantCulture,
+                    "{0} {1:F2} возник из конъюнкции условий ({2} {3:F2}, {4} {5:F2} — ниже порога)",
+                    compound, p, parentA, a, parentB, b));
+            }
+        }
+
+        if (gated.Count == 0 && compounds.Count == 0)
         {
             return;
         }
@@ -326,9 +344,22 @@ public sealed class SimulationSession
         string time = row.Time.ToString(CultureInfo.InvariantCulture);
         var sb = new StringBuilder();
         sb.Append(CultureInfo.InvariantCulture, $"Шаг {stepNumber} (t={time}): ");
-        sb.Append(string.Join(", ", gated));
-        sb.Append(CultureInfo.InvariantCulture,
-            $" — потенциал не превысил порог {threshold:F2}, эмоция не возникла");
+        if (gated.Count > 0)
+        {
+            sb.Append(string.Join(", ", gated));
+            sb.Append(CultureInfo.InvariantCulture,
+                $" — потенциал не превысил порог {threshold:F2}, эмоция не возникла");
+        }
+
+        foreach (var compoundNote in compounds)
+        {
+            if (sb.Length > 0 && gated.Count > 0)
+            {
+                sb.Append("; ");
+            }
+
+            sb.Append(compoundNote);
+        }
 
         if (evt.HasIdentifiedAgent)
         {

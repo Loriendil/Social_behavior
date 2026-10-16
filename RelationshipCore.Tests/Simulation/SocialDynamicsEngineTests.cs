@@ -977,7 +977,7 @@ public class SocialDynamicsEngineTests
     // Общая конфигурация пары "атрибуция + последствие" от одного события: агент 2 действует
     // на пациента 1 (сам перцевер, attitude к себе = 0.9 из Appraisal). Числа выбраны так,
     // чтобы родители попадали внутрь [0,1] без клампа: distress/joy = avg(0.9, 0.8) = 0.85,
-    // attribution = |praise| = 0.7, составная = avg(0.7, 0.85) = 0.775.
+    // attribution = |praise| = 0.7, составная = noisy-OR(0.7, 0.85) = 0.955 (ADR-010, ред. 2026-09-30).
     private static readonly ActionId BlameworthyAct = new(50);
     private static readonly ActionId PraiseworthyAct = new(51);
 
@@ -985,7 +985,7 @@ public class SocialDynamicsEngineTests
     public void Perceive_AdmirationAndJoy_ProduceGratitude()
     {
         // §5 тест 7: чужое похвальное действие с пользой для самого перцевера →
-        // admiration (praise > 0) + joy (effect > 0, attitude > 0) → gratitude = среднее родителей.
+        // admiration (praise > 0) + joy (effect > 0, attitude > 0) → gratitude = noisy-OR родителей.
         var engine = CreateEngine(out var graph, out var actions);
         actions.SetEffect(PraiseworthyAct, 0.8f);
 
@@ -1002,14 +1002,14 @@ public class SocialDynamicsEngineTests
 
         FloatAssert.Approximately(0.7f, perceiver.Emotions[EmotionKind.Admiration]);
         FloatAssert.Approximately(0.85f, perceiver.Emotions[EmotionKind.Joy]);
-        FloatAssert.Approximately(0.775f, perceiver.Emotions[EmotionKind.Gratitude]);
+        FloatAssert.Approximately(0.955f, perceiver.Emotions[EmotionKind.Gratitude]);
     }
 
     [Fact]
     public void Perceive_ReproachAndDistress_ProduceAnger()
     {
         // §5 тест 8: чужое предосудительное действие ПРОТИВ перцевера →
-        // reproach (praise < 0) + distress (effect < 0, attitude > 0) → anger = среднее родителей.
+        // reproach (praise < 0) + distress (effect < 0, attitude > 0) → anger = noisy-OR родителей.
         var engine = CreateEngine(out var graph, out var actions);
         actions.SetEffect(BlameworthyAct, -0.8f);
 
@@ -1026,7 +1026,7 @@ public class SocialDynamicsEngineTests
 
         FloatAssert.Approximately(0.7f, perceiver.Emotions[EmotionKind.Reproach]);
         FloatAssert.Approximately(0.85f, perceiver.Emotions[EmotionKind.Distress]);
-        FloatAssert.Approximately(0.775f, perceiver.Emotions[EmotionKind.Anger]);
+        FloatAssert.Approximately(0.955f, perceiver.Emotions[EmotionKind.Anger]);
     }
 
     [Fact]
@@ -1047,7 +1047,7 @@ public class SocialDynamicsEngineTests
 
         FloatAssert.Approximately(0.7f, perceiver.Emotions[EmotionKind.Pride]);
         FloatAssert.Approximately(0.85f, perceiver.Emotions[EmotionKind.Joy]);
-        FloatAssert.Approximately(0.775f, perceiver.Emotions[EmotionKind.SelfSatisfaction]);
+        FloatAssert.Approximately(0.955f, perceiver.Emotions[EmotionKind.SelfSatisfaction]);
     }
 
     [Fact]
@@ -1068,7 +1068,7 @@ public class SocialDynamicsEngineTests
 
         FloatAssert.Approximately(0.7f, perceiver.Emotions[EmotionKind.SelfReproach]);
         FloatAssert.Approximately(0.85f, perceiver.Emotions[EmotionKind.Distress]);
-        FloatAssert.Approximately(0.775f, perceiver.Emotions[EmotionKind.SelfAnger]);
+        FloatAssert.Approximately(0.955f, perceiver.Emotions[EmotionKind.SelfAnger]);
     }
 
     [Fact]
@@ -1123,13 +1123,13 @@ public class SocialDynamicsEngineTests
         // distress (родителя anger), reproach не модулируется — значит anger нейротика
         // строго больше anger нейтральной личности на том же событии.
         // Значения занижены (0.6/0.5/0.5), чтобы усиленный distress не упёрся в кламп [0,1]:
-        // нейтральная: distress = avg(0.6, 0.5) = 0.55 → anger = (0.5 + 0.55)/2 = 0.525;
-        // нейротик 0.8: distress = 0.55 * 1.4 = 0.77 → anger = (0.5 + 0.77)/2 = 0.635.
+        // нейтральная: distress = avg(0.6, 0.5) = 0.55 → anger = noisy-OR(0.5, 0.55) = 0.775;
+        // нейротик 0.8: distress = 0.55 * 1.4 = 0.77 → anger = noisy-OR(0.5, 0.77) = 0.885.
         float angerNeutral = PerceiveBlameworthyForAnger(Personality.Neutral);
         float angerNeurotic = PerceiveBlameworthyForAnger(new Personality(extraversion: 0f, neuroticism: 0.8f));
 
-        FloatAssert.Approximately(0.525f, angerNeutral);
-        FloatAssert.Approximately(0.635f, angerNeurotic);
+        FloatAssert.Approximately(0.775f, angerNeutral);
+        FloatAssert.Approximately(0.885f, angerNeurotic);
         Assert.True(angerNeurotic > angerNeutral);
     }
 
@@ -1182,8 +1182,9 @@ public class SocialDynamicsEngineTests
     [Fact]
     public void Perceive_CompoundParentsRemainInVector()
     {
-        // §5 тест 15: по OCC условия составной — надмножество условий родителей, поэтому
-        // родители остаются в векторе после появления составной.
+        // §5 тест 15: оба родителя выше порога активации и потому остаются в состоянии вместе
+        // с составной. Это НЕ общее правило «родители остаются в векторе» (снято ADR-010 ред.
+        // 2026-09-30): переживание каждого родителя решает гейт независимо (см. следующий тест).
         var engine = CreateEngine(out var graph, out var actions);
         actions.SetEffect(BlameworthyAct, -0.8f);
 
@@ -1203,20 +1204,49 @@ public class SocialDynamicsEngineTests
     }
 
     [Fact]
+    public void Perceive_BothParentsSubThreshold_CompoundAngerEmergesAlone()
+    {
+        // Последствие П3 (ADR-010, ред. 2026-09-30): составная возникает из конъюнкции условий
+        // при обоих ПОДПОРОГОВЫХ родителях — noisy-OR(0.15, 0.15) = 0.2775 > 0.2, при среднем
+        // (старое правило) было бы 0.15 и anger не возник бы. Родители в состояние не попадают:
+        // гейт возникновения решает по каждому типу независимо (ADR-013, п. 4).
+        var engine = CreateEngine(out var graph, out var actions);
+        var action = new ActionId(58);
+        actions.SetEffect(action, -0.3f);
+
+        var perceiver = engine.RegisterNpc(1);
+        engine.RegisterNpc(2);
+        graph.AddNode(new Node(1));
+        graph.AddNode(new Node(2));
+
+        perceiver.Appraisal.SetAttitude(1, 0.3f);
+        perceiver.Appraisal.SetPraise(action, -0.3f);
+
+        // Certainty 0.5: distress = avg(0.3, 0.3) × 0.5 = 0.15, reproach = 0.3 × 0.5 = 0.15.
+        engine.Perceive(1, new GameEvent(2, action, 1, EventStatus.Occurred, certainty: 0.5f), time: 0f);
+
+        Assert.Equal(0f, perceiver.Emotions[EmotionKind.Reproach]);
+        Assert.Equal(0f, perceiver.Emotions[EmotionKind.Distress]);
+        FloatAssert.Approximately(0.2775f, perceiver.Emotions[EmotionKind.Anger]);
+    }
+
+    [Fact]
     public void PerceiveRumor_BlameworthyActionAgainstPerceiver_ProducesAngerWeakerThanEyewitness()
     {
         // §5 тест 16 (решение 4): слух о предосудительном действии ПРОТИВ самого перцевера
         // (patientId = 1 — обязательно, иначе attitude к постороннему пациенту нулевой и
         // distress не возникает) даёт обоих родителей, ослабленных certainty = 0.8:
-        // distress = avg(0.9, 0.8) * 0.8 = 0.68, reproach = 0.7 * 0.8 = 0.56 → anger = 0.62,
-        // строго меньше anger очевидца того же действия при dc = 1 (0.775).
+        // distress = avg(0.9, 0.8) * 0.8 = 0.68, reproach = 0.7 * 0.8 = 0.56 →
+        // anger = noisy-OR(0.56, 0.68) = 0.8592, строго меньше anger очевидца того же действия
+        // при dc = 1 (0.955). При noisy-OR составная из слуха ослабляется меньше
+        // пропорционального (0.8592/0.955 = 90 % вместо 80 %, ADR-010 ред. 2026-09-30).
         float rumorAnger = PerceiveBlameworthyAction(viaRumor: true);
         float eyewitnessAnger = PerceiveBlameworthyAction(viaRumor: false);
 
         Assert.True(rumorAnger > 0f);
         Assert.True(rumorAnger < eyewitnessAnger);
-        FloatAssert.Approximately(0.62f, rumorAnger);
-        FloatAssert.Approximately(0.775f, eyewitnessAnger);
+        FloatAssert.Approximately(0.8592f, rumorAnger);
+        FloatAssert.Approximately(0.955f, eyewitnessAnger);
     }
 
     private static float PerceiveBlameworthyAction(bool viaRumor)
