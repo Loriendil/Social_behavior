@@ -659,7 +659,7 @@ public sealed class SocialDynamicsEngine
         {
             // Асимметрия ADR-013, п. 2: дельты отношений считаются от НЕгейтованного потенциала —
             // подпороговое событие не порождает эмоции, но сдвигает отношение как прежде.
-            UpdateRelation(perceiverId, evt.AgentId, SocialRelationRules.FromOwnEmotion(triggered));
+            AccumulateRelationDelta(perceiverId, evt.AgentId, SocialRelationRules.FromOwnEmotion(triggered));
         }
         // Побочный эффект: Pride и SelfReproach могут возникнуть только при perceiver == agent,
         // но в этой ветке evt.AgentId == perceiverId, поэтому социальный апдейт пропущен.
@@ -744,7 +744,65 @@ public sealed class SocialDynamicsEngine
         var delta = SocialRelationRules.FromObservedExpression(expressed)
             + SocialRelationRules.FromEmotionalCoincidence(observer.Emotions, expressed, observer.EmotionCauses, expresserId);
 
-        UpdateRelation(observerId, expresserId, delta);
+        AccumulateRelationDelta(observerId, expresserId, delta);
+    }
+
+    /// <summary>
+    /// Открывает шаг взаимодействия (ADR-015): все восприятия и наблюдения момента t.
+    /// Пока шаг открыт, дельты отношений не применяются, а накапливаются по парам (from, to)
+    /// и применяются один раз в <see cref="EndInteractionStep"/> (демпфер от суммарной дельты).
+    /// Группировка по времени и порядок фаз (все восприятия → все наблюдения) — обязанность
+    /// вызывающей стороны (уровень сессии). Прямые вызовы <see cref="Perceive(int, GameEvent, float)"/>
+    /// и <see cref="ObserveExpression"/> вне шага ведут себя как шаг из одного события:
+    /// дельта применяется немедленно, как прежде (совместимость API).
+    /// </summary>
+    public void BeginInteractionStep()
+    {
+        if (_stepDeltas is not null)
+        {
+            throw new InvalidOperationException("Шаг взаимодействия уже открыт: вложенные шаги не поддерживаются (ADR-015).");
+        }
+
+        _stepDeltas = new Dictionary<(int FromId, int ToId), SocialRelationDelta>();
+    }
+
+    /// <summary>
+    /// Закрывает шаг взаимодействия: суммарная дельта применяется один раз на каждое отношение
+    /// (демпфер g_sr берётся от суммы, а не от каждой дельты по отдельности — ADR-015).
+    /// Порядок применения детерминирован (по fromId, затем toId) для воспроизводимых историй рёбер.
+    /// </summary>
+    public void EndInteractionStep()
+    {
+        if (_stepDeltas is null)
+        {
+            throw new InvalidOperationException("Нет открытого шага взаимодействия (ADR-015).");
+        }
+
+        var deltas = _stepDeltas;
+        _stepDeltas = null;
+        foreach (var ((fromId, toId), delta) in deltas.OrderBy(kv => kv.Key.FromId).ThenBy(kv => kv.Key.ToId))
+        {
+            UpdateRelation(fromId, toId, delta);
+        }
+    }
+
+    private Dictionary<(int FromId, int ToId), SocialRelationDelta>? _stepDeltas;
+
+    /// <summary>
+    /// Дельта отношения: вне шага взаимодействия применяется немедленно (совместимость API
+    /// ADR-015 — прямой вызов как шаг из одного события); внутри шага суммируется с дельтами
+    /// других событий и наблюдений того же момента и применяется один раз на отношение.
+    /// </summary>
+    private void AccumulateRelationDelta(int fromId, int toId, SocialRelationDelta delta)
+    {
+        if (_stepDeltas is null)
+        {
+            UpdateRelation(fromId, toId, delta);
+            return;
+        }
+
+        var key = (fromId, toId);
+        _stepDeltas[key] = _stepDeltas.TryGetValue(key, out var existing) ? existing + delta : delta;
     }
 
     private static void DecayToTime(NpcState state, float time)

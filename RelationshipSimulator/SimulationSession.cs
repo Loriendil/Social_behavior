@@ -250,36 +250,54 @@ public sealed class SimulationSession
 
             var diagnostics = new List<string>();
             int stepNumber = 0;
-            foreach (var row in events.OrderBy(r => r.Time))
+            // ADR-015: шаг = все события и наблюдения момента t. Группировка по времени и фазы —
+            // уровень сессии; накопление дельты и одно применение — в движке. Первая фаза —
+            // все восприятия момента (обновляют состояния), вторая — все наблюдения (читают уже
+            // обновлённые состояния). OrderBy в LINQ стабилен: порядок равновременных шагов
+            // на результат не влияет (пункт F аудита).
+            foreach (var moment in events.OrderBy(r => r.Time).GroupBy(r => r.Time))
             {
-                stepNumber++;
-                switch (row.Kind)
+                Engine.BeginInteractionStep();
+                try
                 {
-                    case StepKind.Event:
-                        var evt = new GameEvent(
-                            row.AgentId,
-                            new ActionId(row.ActionId),
-                            row.PatientId,
-                            row.Status,
-                            row.Certainty);
+                    foreach (var row in moment.Where(r => r.Kind != StepKind.Observation))
+                    {
+                        stepNumber++;
+                        switch (row.Kind)
+                        {
+                            case StepKind.Event:
+                                var evt = new GameEvent(
+                                    row.AgentId,
+                                    new ActionId(row.ActionId),
+                                    row.PatientId,
+                                    row.Status,
+                                    row.Certainty);
 
-                        AddZeroAppraisalDiagnostics(diagnostics, stepNumber, row);
-                        var relationBefore = evt.HasIdentifiedAgent
-                            ? Engine.GetCurrentRelation(row.PerceiverId, row.AgentId)
-                            : null;
-                        Engine.Perceive(row.PerceiverId, evt, row.Time, out var potential);
-                        AddGateDiagnostics(diagnostics, stepNumber, row, evt, potential, relationBefore);
-                        _emotionSamples.Add(new EmotionSample(row.PerceiverId, row.Time, Engine.GetState(row.PerceiverId).Emotions));
-                        break;
+                                AddZeroAppraisalDiagnostics(diagnostics, stepNumber, row);
+                                var relationBefore = evt.HasIdentifiedAgent
+                                    ? Engine.GetCurrentRelation(row.PerceiverId, row.AgentId)
+                                    : null;
+                                Engine.Perceive(row.PerceiverId, evt, row.Time, out var potential);
+                                AddGateDiagnostics(diagnostics, stepNumber, row, evt, potential, relationBefore);
+                                _emotionSamples.Add(new EmotionSample(row.PerceiverId, row.Time, Engine.GetState(row.PerceiverId).Emotions));
+                                break;
 
-                    case StepKind.Observation:
+                            case StepKind.InformationTransfer:
+                                Engine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
+                                break;
+                        }
+                    }
+
+                    foreach (var row in moment.Where(r => r.Kind == StepKind.Observation))
+                    {
+                        stepNumber++;
                         Engine.ObserveExpression(row.PerceiverId, row.PatientId, row.Time);
                         _emotionSamples.Add(new EmotionSample(row.PerceiverId, row.Time, Engine.GetState(row.PerceiverId).Emotions));
-                        break;
-
-                    case StepKind.InformationTransfer:
-                        Engine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
-                        break;
+                    }
+                }
+                finally
+                {
+                    Engine.EndInteractionStep();
                 }
             }
 
@@ -302,7 +320,8 @@ public sealed class SimulationSession
     /// события с 0 &lt; потенциал ≤ порог активации — строка с потенциалом, порогом и
     /// фактическим сдвигом отношения к агенту (дельты отношений считаются от негейтованного
     /// потенциала — асимметрия ADR-013, п. 2). <paramref name="relationBefore"/> снято до
-    /// шага, сдвиг считается как фактическая разница после минус до.
+    /// шага; сдвиг считается аналитически (FromOwnEmotion + Apply), чтобы работать и внутри
+    /// границы шага, где дельта применяется только в EndInteractionStep.
     /// </summary>
     private void AddGateDiagnostics(
         List<string> diagnostics, int stepNumber, EventRow row, GameEvent evt,
@@ -361,9 +380,15 @@ public sealed class SimulationSession
             sb.Append(compoundNote);
         }
 
-        if (evt.HasIdentifiedAgent)
+        if (evt.HasIdentifiedAgent && evt.AgentId != row.PerceiverId)
         {
-            string shift = DescribeRelationShift(relationBefore, Engine.GetCurrentRelation(row.PerceiverId, row.AgentId));
+            // Сдвиг считаем аналитически от негейтованного потенциала (дельта FromOwnEmotion,
+            // применённая к отношению до шага), а не замером «после минус до»: в границе шага
+            // (ADR-015) дельта применяется только в EndInteractionStep, и на момент диагностики
+            // ребро ещё не изменилось.
+            var before = relationBefore ?? SocialRelation.Neutral;
+            var after = SocialRelationRules.Apply(before, SocialRelationRules.FromOwnEmotion(potential));
+            string shift = DescribeRelationShift(before, after);
             if (shift.Length > 0)
             {
                 sb.Append(CultureInfo.InvariantCulture,
@@ -654,30 +679,46 @@ public sealed class SimulationSession
         return engine;
     }
 
-    /// <summary>Применяет шаги сценария к движку в порядке возрастания времени.</summary>
+    /// <summary>
+    /// Применяет шаги сценария к движку в порядке возрастания времени с той же границей шага,
+    /// что и <see cref="RunScenario"/> (ADR-015): все восприятия момента, затем все наблюдения,
+    /// одно применение суммарной дельты — иначе график расходился бы с результатами прогона.
+    /// </summary>
     private static void ReplayEvents(SocialDynamicsEngine engine, IReadOnlyList<EventRow> events)
     {
-        foreach (var row in events.OrderBy(e => e.Time))
+        foreach (var moment in events.OrderBy(e => e.Time).GroupBy(e => e.Time))
         {
-            switch (row.Kind)
+            engine.BeginInteractionStep();
+            try
             {
-                case StepKind.Event:
-                    var evt = new GameEvent(
-                        row.AgentId,
-                        new ActionId(row.ActionId),
-                        row.PatientId,
-                        row.Status,
-                        row.Certainty);
-                    engine.Perceive(row.PerceiverId, evt, row.Time);
-                    break;
+                foreach (var row in moment.Where(r => r.Kind != StepKind.Observation))
+                {
+                    switch (row.Kind)
+                    {
+                        case StepKind.Event:
+                            var evt = new GameEvent(
+                                row.AgentId,
+                                new ActionId(row.ActionId),
+                                row.PatientId,
+                                row.Status,
+                                row.Certainty);
+                            engine.Perceive(row.PerceiverId, evt, row.Time);
+                            break;
 
-                case StepKind.Observation:
+                        case StepKind.InformationTransfer:
+                            engine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
+                            break;
+                    }
+                }
+
+                foreach (var row in moment.Where(r => r.Kind == StepKind.Observation))
+                {
                     engine.ObserveExpression(row.PerceiverId, row.PatientId, row.Time);
-                    break;
-
-                case StepKind.InformationTransfer:
-                    engine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
-                    break;
+                }
+            }
+            finally
+            {
+                engine.EndInteractionStep();
             }
         }
     }
