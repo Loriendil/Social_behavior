@@ -14,13 +14,24 @@ namespace RelationshipSimulator;
 /// </summary>
 public sealed class InitialRelationRow : INotifyPropertyChanged
 {
-    private readonly SocialDynamicsEngine _engine;
+    private SocialDynamicsEngine _engine;
 
     public InitialRelationRow(SocialDynamicsEngine engine, int fromId, int toId)
     {
         _engine = engine;
         FromId = fromId;
         ToId = toId;
+    }
+
+    /// <summary>
+    /// Переподключает строку к новому экземпляру движка после его замены (атомарный коммит
+    /// прогона, §8.3): данные живут в графе, поэтому достаточно сменить ссылку на движок —
+    /// без пересоздания строки и событий CollectionChanged.
+    /// </summary>
+    public void Rebind(SocialDynamicsEngine engine)
+    {
+        _engine = engine;
+        NotifyAll();
     }
 
     public int FromId { get; }

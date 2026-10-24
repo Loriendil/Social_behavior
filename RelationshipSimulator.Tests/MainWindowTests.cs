@@ -1872,11 +1872,14 @@ public class MainWindowTests
     }
 
     [Fact]
-    public void RebuildChart_UnknownAgentOrPatientId_NoUnhandledException()
+    public void RebuildChart_UnknownAgentOrPatientId_ShowsRowNumberedError()
     {
-        // §5.5 (Н2): незарегистрированные AgentId и PatientId. AgentId в событии ядро терпит
-        // (неявная регистрация узла, E4-K6) — прогон и график строятся. PatientId как expresser
-        // в шаге-наблюдении бросает в ObserveExpression — тот же путь сообщения, что и §5.4.
+        // Тест переписан по §5.1 TASK_implementation_state_integrity_rev1.md (прежнее имя —
+        // RebuildChart_UnknownAgentOrPatientId_NoUnhandledException). До правки неизвестный
+        // AgentId молча регистрировал узел неявно (E4-K6 на уровне ядра), а дефект §3
+        // («AgentId=0 от новой пустой строки молча создаёт узел 0») требовал валидации:
+        // теперь несуществующий агент/пациент отклоняется ПОНЯТНОЙ ошибкой с номером строки
+        // и в блоке «Результат», и на месте графика, а состояние не меняется (атомарность §8).
         RunInSta(() =>
         {
             using var host = new WindowHost();
@@ -1890,22 +1893,29 @@ public class MainWindowTests
             var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
             var plot = (OxyPlot.Wpf.PlotView)GetPrivateField(window, "EmotionPlot");
 
-            // AgentId = 99 не зарегистрирован: ядро регистрирует узел неявно, ошибки нет.
+            // AgentId = 99 не зарегистрирован: прогон отклонён валидацией, сообщение с номером
+            // строки показано и в блоке «Результат», и на месте графика — без исключений.
             window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 99, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred, Time = 0f });
             InvokePrivate(window, "RunScenario_Click");
-            Assert.Contains("[Запуск сценария", resultsText.Text);
-            Assert.NotNull(plot.Model);
-            Assert.DoesNotContain("не зарегистрирован", plot.Model!.Title);
 
-            // PatientId = 99 в шаге-наблюдении: ObserveExpression требует зарегистрированного
-            // expresser — сообщение и в блоке «Результат», и на месте графика.
+            Assert.Contains("Строка 1", resultsText.Text);
+            Assert.Contains("AgentId = 99", resultsText.Text);
+            Assert.Contains("EntityId уже добавленных персонажей", resultsText.Text);
+            Assert.NotNull(plot.Model);
+            Assert.Contains("AgentId = 99", plot.Model!.Title);
+            Assert.Empty(plot.Model.Series);
+            // Атомарность: неуспешный прогон не применён — узел 99 не создан, эмоций нет.
+            Assert.Null(window.Session.Graph.GetNode(99));
+            Assert.Equal(EmotionVector.Zero, window.Session.Engine.GetState(1).Emotions);
+
+            // PatientId = 99 в шаге-наблюдении: наблюдаемый обязан быть зарегистрированным NPC.
             window.Events.Add(new EventRow { Kind = StepKind.Observation, PerceiverId = 1, PatientId = 99, Time = 1f });
             InvokePrivate(window, "RunScenario_Click");
 
-            Assert.Contains("не зарегистрирован", resultsText.Text);
-            Assert.Contains("EntityId уже добавленных персонажей", resultsText.Text);
+            Assert.Contains("Строка 2", resultsText.Text);
+            Assert.Contains("PatientId = 99", resultsText.Text);
             Assert.NotNull(plot.Model);
-            Assert.Contains("не зарегистрирован", plot.Model!.Title);
+            Assert.Contains("PatientId = 99", plot.Model!.Title);
             Assert.Empty(plot.Model.Series);
         });
     }
@@ -2531,6 +2541,217 @@ public class MainWindowTests
             Assert.Equal(1, loaded.OwnerId);
             Assert.Equal(1, loaded.ActionId);
             Assert.Equal(1f, loaded.Praise, precision: 5);
+        });
+    }
+
+    // ====================================================================
+    // TASK_implementation_state_integrity_rev1.md: загрузка не уничтожает состояние (§7.1),
+    // baseline replay после Continue (§7.2), default агента новой строки (§5.1.5),
+    // NaN-валидация (§5.2.1), каскад знаний при удалении NPC (§11).
+    // ====================================================================
+
+    [Fact]
+    public void Load_ThenSwitchToResults_PreservesRumorsAndCurrentState()
+    {
+        // §7.1/§7.2 (сквозной, через реальный MainWindow и dispatcher): после загрузки
+        // переход на вкладки «Граф отношений»/«Графики эмоций» не запускает reset из таблиц
+        // и не удаляет восстановленные слухи, эмоции, отношения и историю.
+        RunInSta(() =>
+        {
+            using var hostA = new WindowHost();
+            var windowA = hostA.Window;
+            windowA.Show();
+
+            InvokePrivate(windowA, "AddNpc_Click"); // NPC 1
+            InvokePrivate(windowA, "AddNpc_Click"); // NPC 2
+            InvokePrivate(windowA, "AddNpc_Click"); // NPC 3
+            InvokePrivate(windowA, "AddAction_Click"); // действие 1
+            windowA.Actions[0].Effect = -1f;
+            windowA.Attitudes.Add(new AttitudeRow(windowA.Session.Engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
+            windowA.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f });
+            InvokePrivate(windowA, "RunScenario_Click");
+
+            // У NPC 3 — знание из первых рук о действии (очевидец события «2 вредит 1»).
+            windowA.Session.Engine.Perceive(3, GameEvent.Occurred(2, new ActionId(1), 1), time: 0f);
+            Assert.Single(windowA.Session.Engine.RumorsOf(3));
+
+            using var tempFile = new TempFile();
+            windowA.Session.SaveToAsync(tempFile.Path, windowA.Events).GetAwaiter().GetResult();
+
+            using var hostB = new WindowHost();
+            var windowB = hostB.Window;
+            windowB.Show();
+
+            var result = windowB.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            windowB.RestoreCollectionsFromSnapshot(result.Snapshot!);
+
+            // Сразу после загрузки: результат не помечен устаревшим — программный restore
+            // коллекций не считается редактированием входных данных.
+            Assert.False(ResultsStale(windowB));
+
+            float distressBefore = windowB.Session.Engine.GetState(1).Emotions[EmotionKind.Distress];
+            Assert.True(distressBefore > 0f); // sanity: загруженное состояние эмоционально непустое
+
+            // Переходы на вкладки результата не должны запускать пересчёт из таблиц.
+            SelectTab(windowB, "Граф отношений");
+            PumpDispatcher();
+            SelectTab(windowB, "Графики эмоций");
+            PumpDispatcher();
+
+            Assert.False(ResultsStale(windowB));
+            Assert.False((bool)GetPrivateField(windowB, "_recalcScheduled"));
+            Assert.Single(windowB.Session.Engine.RumorsOf(3)); // слухи не удалены
+            Assert.Equal(distressBefore, windowB.Session.Engine.GetState(1).Emotions[EmotionKind.Distress], precision: 5);
+            Assert.NotNull(windowB.Session.Engine.GetCurrentRelation(1, 2)); // отношение не потеряно
+        });
+    }
+
+    [Fact]
+    public void Load_Continue_Save_Load_StateNotLostOrDuplicated()
+    {
+        // §14 (сквозной): загрузка → просмотр вкладок → Continue → график → сохранение →
+        // повторная загрузка; состояние не теряется и не дублируется.
+        RunInSta(() =>
+        {
+            using var hostA = new WindowHost();
+            var windowA = hostA.Window;
+            windowA.Show();
+
+            InvokePrivate(windowA, "AddNpc_Click"); // NPC 1
+            InvokePrivate(windowA, "AddNpc_Click"); // NPC 2
+            InvokePrivate(windowA, "AddAction_Click"); // действие 1
+            windowA.Actions[0].Effect = -1f;
+            windowA.Attitudes.Add(new AttitudeRow(windowA.Session.Engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
+            windowA.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f });
+            InvokePrivate(windowA, "RunScenario_Click");
+
+            using var tempFile = new TempFile();
+            windowA.Session.SaveToAsync(tempFile.Path, windowA.Events).GetAwaiter().GetResult();
+
+            using var hostB = new WindowHost();
+            var windowB = hostB.Window;
+            windowB.Show();
+            var resultB = windowB.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(resultB.Success, resultB.Error);
+            windowB.RestoreCollectionsFromSnapshot(resultB.Snapshot!);
+
+            // Просмотр вкладок до Continue — без пересчёта.
+            SelectTab(windowB, "Графики эмоций");
+            PumpDispatcher();
+
+            // Continue: новое событие в t=2.
+            windowB.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 2f });
+            InvokePrivate(windowB, "ContinueScenario_Click");
+            Assert.Contains("[Продолжить", ((System.Windows.Controls.TextBox)GetPrivateField(windowB, "ResultsText")).Text);
+
+            // График строится без ошибки и совпадает с живым движком в конечной точке.
+            var grid = windowB.Session.SampleEmotions(10);
+            Assert.NotEmpty(grid);
+            float tEnd = grid.Max(s => s.Time);
+            windowB.Session.Engine.AdvanceTo(tEnd);
+            foreach (var kind in EmotionVector.AllKinds)
+            {
+                Assert.Equal(
+                    windowB.Session.Engine.GetState(1).Emotions[kind],
+                    grid.Single(s => s.NpcId == 1 && s.Time == tEnd).Emotions[kind],
+                    precision: 4);
+            }
+
+            // Сохранение и повторная загрузка: состояние не теряется и не дублируется.
+            string jsonAfterContinue = SnapshotJson.Serialize(SnapshotMapper.Capture(windowB.Session.Engine));
+            using var tempFile2 = new TempFile();
+            windowB.Session.SaveToAsync(tempFile2.Path, windowB.Events).GetAwaiter().GetResult();
+
+            using var hostC = new WindowHost();
+            var windowC = hostC.Window;
+            windowC.Show();
+            var resultC = windowC.Session.LoadFromAsync(tempFile2.Path).GetAwaiter().GetResult();
+            Assert.True(resultC.Success, resultC.Error);
+            string jsonReloaded = SnapshotJson.Serialize(SnapshotMapper.Capture(windowC.Session.Engine));
+
+            // JSON повторно загруженного состояния совпадает с сохранённым — без потерь и дублей.
+            Assert.Equal(jsonAfterContinue, jsonReloaded);
+        });
+    }
+
+    [Fact]
+    public void AddEvent_NewRow_HasValidDefaultAgent()
+    {
+        // §5.1.5: новая строка события получает валидный явный default агента (первый NPC),
+        // а не несуществующий 0, который раньше молча создавал узел 0 при прогоне.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+
+            InvokePrivate(window, "AddEvent_Click");
+
+            var row = window.Events[0];
+            Assert.Equal(1, row.AgentId);
+            Assert.Equal(1, row.PerceiverId);
+            Assert.Equal(1, row.PatientId);
+
+            // Такая строка проходит валидацию прогона.
+            InvokePrivate(window, "RunScenario_Click");
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.Contains("[Запуск сценария", resultsText.Text);
+        });
+    }
+
+    [Fact]
+    public void RangeValidationRule_RejectsNaNAndInfinity()
+    {
+        // §5.2.1: RangeValidationRule отклоняет NaN и бесконечности до сравнения с диапазоном;
+        // конечные значения проходят прежнюю проверку диапазона.
+        var rule = new RangeValidationRule { Min = -1, Max = 1 };
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+
+        Assert.False(rule.Validate("NaN", culture).IsValid);
+        Assert.False(rule.Validate("nan", culture).IsValid);
+        Assert.False(rule.Validate("Infinity", culture).IsValid);
+        Assert.False(rule.Validate("-Infinity", culture).IsValid);
+        Assert.False(rule.Validate(double.NaN, culture).IsValid);
+        Assert.False(rule.Validate(float.PositiveInfinity, culture).IsValid);
+        Assert.False(rule.Validate("5", culture).IsValid); // вне диапазона — как раньше
+        Assert.True(rule.Validate("0.5", culture).IsValid);
+        Assert.True(rule.Validate("0,5", culture).IsValid);
+    }
+
+    [Fact]
+    public void DeleteNpc_RemovesKnowledgeAboutRemovedNpc_FromStoredRumors()
+    {
+        // §11 (UI): после удаления NPC знания о нём исчезают из хранилищ остальных
+        // и из панели «Знания персонажа».
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1 — будущий удаляемый агент
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2 — пациент
+            InvokePrivate(window, "AddNpc_Click"); // NPC 3 — очевидец
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+
+            window.Session.Engine.Perceive(3, GameEvent.Occurred(1, new ActionId(1), 2), time: 0f);
+            Assert.Single(window.Session.Engine.RumorsOf(3));
+
+            var selector = (System.Windows.Controls.ComboBox)GetPrivateField(window, "RumorNpcSelector");
+            selector.SelectedItem = window.Npcs[2]; // панель знаний NPC 3
+            Assert.Single(window.StoredRumors);
+
+            InvokePrivate(window, "DeleteNpc", new[] { typeof(int) }, new object?[] { 1 });
+
+            Assert.Empty(window.Session.Engine.RumorsOf(3));
+            Assert.Empty(window.StoredRumors);
+            // Знания оставшихся друг о друге не затронуты — relay невозможен по удалённому.
+            var gone = new KnowledgeItem(1, 2, new ActionKnowledge(1, 1, 2), 1f, 3, 0f);
+            Assert.False(window.Session.Engine.RelayRumor(3, 2, gone, 1f));
         });
     }
 }

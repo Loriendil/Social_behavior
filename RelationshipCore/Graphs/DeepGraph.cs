@@ -43,18 +43,21 @@ public class DeepGraph : Graph
 
     /// <summary>
     /// Добавляет ребро в список owner. Если у owner уже есть ребро с тем же From/To И ТЕМ ЖЕ
-    /// рантайм-типом Relationship, обновляет его Relationship вместо добавления дубликата.
+    /// рантайм-типом Relationship (а для типов с <see cref="IKnowledgeIdentity"/> — ещё и с тем
+    /// же ключом знания), обновляет его Relationship вместо добавления дубликата.
     /// Ребро с ДРУГИМ типом Relationship между той же парой (from,to) добавляется отдельно, не
     /// перезаписывая существующее — см. WideEdge, дисс. О'Коннора §6.2.6: одна пара узлов может
     /// одновременно нести несколько параллельных Relationship разных типов (например, структурное
     /// MEMBER слоя O'Connor и динамический SocialRelation слоя Ochs), и они не должны конфликтовать
-    /// за один слот.
+    /// за один слот. Знания с разным содержимым одного типа (два ActionKnowledge о разных
+    /// действиях одной пары) тоже сосуществуют параллельно (ключ знания, §6 задания
+    /// TASK_implementation_state_integrity_rev1.md).
     /// </summary>
     public void AddEdge(INode owner, IEdge edge)
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(edge);
-        var existing = FindEdge(owner, edge.From, edge.To, edge.Relationship.GetType());
+        var existing = FindEdgeByRelationship(owner, edge.From, edge.To, edge.Relationship);
         if (existing is not null)
         {
             existing.Relationship = edge.Relationship;
@@ -164,6 +167,22 @@ public class DeepGraph : Graph
         ArgumentNullException.ThrowIfNull(to);
         ArgumentNullException.ThrowIfNull(relationshipType);
         return FindEdge(owner, from, to, relationshipType);
+    }
+
+    /// <summary>
+    /// Ребро owner'а для пары (from, to), несущее то же знание, что <paramref name="relationship"/>:
+    /// тот же рантайм-тип, а для типов с <see cref="IKnowledgeIdentity"/> — ещё и тот же ключ
+    /// знания (<see cref="IKnowledgeIdentity.SameKnowledge"/>). Это однозначный доступ там, где
+    /// на одной паре сосуществуют разные знания одного типа (два ActionKnowledge о разных
+    /// действиях): типизированные перегрузки по Type вернули бы первое попавшееся.
+    /// </summary>
+    public IEdge? GetNodeEdge(INode owner, INode from, INode to, IRelationship relationship)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        ArgumentNullException.ThrowIfNull(relationship);
+        return FindEdgeByRelationship(owner, from, to, relationship);
     }
 
     /// <summary>
@@ -294,6 +313,9 @@ public class DeepGraph : Graph
     /// Ищет ребро owner'а по паре (from,to); если relationshipType задан, дополнительно требует
     /// точного совпадения рантайм-типа Relationship — так несколько параллельных Relationship
     /// разных типов между одной парой узлов (WideEdge) не путаются друг с другом.
+    /// Внимание: при нескольких знаниях одного типа на паре (разные ActionKnowledge) возвращает
+    /// ПЕРВОЕ найденное — для однозначного доступа используйте перегрузку
+    /// <see cref="GetNodeEdge(INode, INode, INode, IRelationship)"/>.
     /// </summary>
     private IEdge? FindEdge(INode owner, INode from, INode to, Type? relationshipType = null)
     {
@@ -307,6 +329,40 @@ public class DeepGraph : Graph
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Ищет ребро owner'а по паре (from,to), несущее то же знание, что <paramref name="relationship"/>:
+    /// типа <paramref name="relationship"/> и — для <see cref="IKnowledgeIdentity"/> — с тем же
+    /// ключом знания. Это и есть «слот upsert» для <see cref="AddEdge"/>.
+    /// </summary>
+    private IEdge? FindEdgeByRelationship(INode owner, INode from, INode to, IRelationship relationship)
+    {
+        foreach (var edge in EdgesOf(owner))
+        {
+            if (edge.From.EntityId == from.EntityId && edge.To.EntityId == to.EntityId &&
+                SameRelationshipSlot(edge.Relationship, relationship))
+            {
+                return edge;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Занимают ли два Relationship один слот upsert: рантайм-типы равны, а если тип несёт
+    /// <see cref="IKnowledgeIdentity"/>, дополнительно совпадает ключ знания. Для типов без
+    /// ключа знания (SocialRelation, MemberRelationship) поведение прежнее — один слот на тип.
+    /// </summary>
+    private static bool SameRelationshipSlot(IRelationship existing, IRelationship candidate)
+    {
+        if (existing.GetType() != candidate.GetType())
+        {
+            return false;
+        }
+
+        return existing is not IKnowledgeIdentity keyed || keyed.SameKnowledge(candidate);
     }
 
     /// <summary>

@@ -8,6 +8,18 @@ public static class DecayRules
 
     public static EmotionVector Decay(EmotionVector emotions, float deltaTime, float decayRate = DefaultDecayRate)
     {
+        // Нефинитные входы (NaN, ±∞) отклоняются явно: через exp() они превратили бы
+        // в NaN весь вектор состояния (§5.2 TASK_implementation_state_integrity_rev1.md).
+        if (!float.IsFinite(deltaTime))
+        {
+            throw new ArgumentOutOfRangeException(nameof(deltaTime), deltaTime, "Интервал затухания должен быть конечным числом.");
+        }
+
+        if (!float.IsFinite(decayRate))
+        {
+            throw new ArgumentOutOfRangeException(nameof(decayRate), decayRate, "Скорость затухания должна быть конечным числом.");
+        }
+
         // Отрицательный deltaTime (события пришли не по порядку, время из прошлого) клампим в 0:
         // иначе exp(-rate × (−dt)) = exp(+...) > 1 и затухание превращается в усиление эмоций.
         // Движок (DecayToTime) и так не идёт назад, но метод публичный — контракт должен быть

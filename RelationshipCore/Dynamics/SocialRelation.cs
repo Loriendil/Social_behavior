@@ -9,6 +9,11 @@ namespace RelationshipCore.Dynamics;
 /// </summary>
 public sealed class SocialRelation : IRelationship, IEquatable<SocialRelation>
 {
+    /// <summary>
+    /// Конечные значения вне диапазонов клампятся; нефинитные (NaN, ±∞) отклоняются
+    /// ArgumentOutOfRangeException — NaN в состоянии недопустим (§5.2
+    /// TASK_implementation_state_integrity_rev1.md).
+    /// </summary>
     public SocialRelation(float liking, float dominance, float familiarity, float solidarity)
     {
         Liking = ClampSigned(liking);
@@ -67,7 +72,25 @@ public sealed class SocialRelation : IRelationship, IEquatable<SocialRelation>
 
     public override int GetHashCode() => HashCode.Combine(Liking, Dominance, Familiarity, Solidarity);
 
-    private static float ClampSigned(float v) => Math.Clamp(v, -1f, 1f);
+    // Конечные вне диапазона клампятся (прежняя политика); нефинитные отклоняются явным
+    // исключением — молчаливая подмена NaN запрещена (§5.2).
+    private static float ClampSigned(float v)
+    {
+        if (!float.IsFinite(v))
+        {
+            throw new ArgumentOutOfRangeException(nameof(v), v, "Измерение отношения должно быть конечным числом (NaN и ±∞ недопустимы).");
+        }
 
-    private static float ClampUnit(float v) => Math.Clamp(v, 0f, 1f);
+        return Math.Clamp(v, -1f, 1f);
+    }
+
+    private static float ClampUnit(float v)
+    {
+        if (!float.IsFinite(v))
+        {
+            throw new ArgumentOutOfRangeException(nameof(v), v, "Измерение отношения должно быть конечным числом (NaN и ±∞ недопустимы).");
+        }
+
+        return Math.Clamp(v, 0f, 1f);
+    }
 }

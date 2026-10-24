@@ -245,13 +245,15 @@ public class FirsthandKnowledgeTests
     }
 
     [Fact]
-    public void Snapshot_Version8_RoundTrip_IncludesFirsthandKnowledge()
+    public void Snapshot_RoundTrip_IncludesFirsthandKnowledge()
     {
+        // Тест переименован из Snapshot_Version8_RoundTrip_IncludesFirsthandKnowledge по §9
+        // TASK_implementation_state_integrity_rev1.md: текущая версия формата — 9.
         var (engine, graph) = CreateStand();
         engine.Perceive(3, Occurred(agentId: 1, patientId: 2), time: 0f);
 
         var snapshot = SnapshotMapper.Capture(engine);
-        Assert.Equal(8, snapshot.Version);
+        Assert.Equal(SnapshotMapper.CurrentVersion, snapshot.Version);
         var rumorSnapshot = Assert.Single(snapshot.Rumors!);
         Assert.Equal(3, rumorSnapshot.OwnerId);
         Assert.Equal(3, rumorSnapshot.SourceId);
@@ -268,8 +270,10 @@ public class FirsthandKnowledgeTests
     }
 
     [Fact]
-    public void Snapshot_Version8_RumorSection_ContainsBothFirsthandAndRelayed()
+    public void Snapshot_RumorSection_ContainsBothFirsthandAndRelayed()
     {
+        // Тест переименован из Snapshot_Version8_RumorSection_ContainsBothFirsthandAndRelayed
+        // по §9 TASK_implementation_state_integrity_rev1.md: текущая версия формата — 9.
         // Секция rumors содержит записи обоих видов: знание очевидца
         // (sourceId == ownerId, certainty == 1) и принятый слух (sourceId != ownerId, certainty < 1).
         var (engine, graph) = CreateStand();
@@ -279,7 +283,7 @@ public class FirsthandKnowledgeTests
 
         var snapshot = SnapshotJson.Deserialize(SnapshotJson.Serialize(SnapshotMapper.Capture(engine)));
 
-        Assert.Equal(8, snapshot.Version);
+        Assert.Equal(SnapshotMapper.CurrentVersion, snapshot.Version);
         Assert.Equal(2, snapshot.Rumors!.Count);
         var firsthand = Assert.Single(snapshot.Rumors, r => r.OwnerId == 3);
         Assert.Equal(3, firsthand.SourceId);

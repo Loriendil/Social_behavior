@@ -9,7 +9,7 @@ namespace RelationshipCore.Dynamics;
 /// Это не <see cref="SocialRelation"/>: никакой динамики отношений тип не несёт,
 /// только факт действия и структурное равенство по трём идентификаторам.
 /// </summary>
-public sealed class ActionKnowledge : IRelationship, IActionCarrying
+public sealed class ActionKnowledge : IRelationship, IActionCarrying, IKnowledgeIdentity
 {
     /// <summary>Кто совершил действие (агент события).</summary>
     public int AgentId { get; }
@@ -42,6 +42,14 @@ public sealed class ActionKnowledge : IRelationship, IActionCarrying
 
     /// <summary>Структурное равенство по тройке (AgentId, ActionValue, PatientId).</summary>
     public bool Matches(IRelationship other) =>
+        other is ActionKnowledge knowledge && Equals(knowledge);
+
+    /// <summary>
+    /// Ключ знания (TASK_implementation_state_integrity_rev1.md, §6): знание о действии
+    /// идентично другому, только если совпадают все три идентификатора факта. Два разных
+    /// действия одной пары агент–пациент — разные знания и сосуществуют в графе.
+    /// </summary>
+    public bool SameKnowledge(IRelationship other) =>
         other is ActionKnowledge knowledge && Equals(knowledge);
 
     public override bool Equals(object? obj) =>

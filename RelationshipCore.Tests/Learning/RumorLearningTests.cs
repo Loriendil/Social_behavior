@@ -222,13 +222,17 @@ public class RumorLearningTests
     }
 
     [Fact]
-    public void LearnWithTrust_ExistingEdgeWithoutRumorRecord_CanStillBeOverridden()
+    public void LearnWithTrust_DifferentActionOfSamePair_CoexistsWithExisting()
     {
-        // Ребро ActionKnowledge добавлено в граф напрямую (не через слух): existingStrength
-        // не передана и метаданных о происхождении нет. За силу существующего знания берётся
-        // weight × TrustFloor × 1.0 = 0.1, а не сырой вес-константа 1f — иначе такое знание
-        // не перебивал бы ни один слух (1 × trust × certainty строго < 1 при любом
-        // реалистичном доверии).
+        // До §6 TASK_implementation_state_integrity_rev1.md этот тест назывался
+        // LearnWithTrust_ExistingEdgeWithoutRumorRecord_CanStillBeOverridden и закреплял
+        // дефектное поведение: слух о ДРУГОМ действии той же пары ЗАМЕНЯЛ существующее
+        // знание (ключ (from, to, runtime type) не различал действия). Теперь ключ знания
+        // включает факт действия: разные действия одной пары — разные знания, сосуществуют
+        // и в графе, и в хранилище.
+        // Существующее ребро добавлено в граф напрямую (минуя слухи): метаданных о
+        // происхождении нет — для сравнения силы это не важно, т.к. присланное знание
+        // описывает ДРУГОЙ факт и конфликта версий одного факта здесь нет вовсе.
         var graph = new DeepGraph();
         var alice = new Node(1);
         var bob = new Node(2);
@@ -243,7 +247,8 @@ public class RumorLearningTests
         graph.AddDirectEdge(new Edge(alice, bob, new SocialRelation(0.9f, 0f, 0f, 0f)));
 
         // Существующее знание «3 совершил действие 1 над 4» попало в граф минуя слухи.
-        graph.AddEdge(alice, new Edge(charlie, david, new ActionKnowledge(agentId: 3, actionId: 1, patientId: 4)));
+        var existingKnowledge = new ActionKnowledge(agentId: 3, actionId: 1, patientId: 4);
+        graph.AddEdge(alice, new Edge(charlie, david, existingKnowledge));
 
         var rumor = new KnowledgeItem(
             fromId: 3,
@@ -257,8 +262,11 @@ public class RumorLearningTests
             graph, alice, rumor, RelationshipWeights.Default, RelationshipWeights.Trust, Parameters);
 
         Assert.True(accepted);
-        var edge = graph.GetNodeEdge(alice, charlie, david, typeof(ActionKnowledge));
-        Assert.Equal(2, ((ActionKnowledge)edge!.Relationship).ActionValue);
+        // Оба знания на месте: прежнее (действие 1) не вытеснено, новое (действие 2) добавлено.
+        Assert.Same(existingKnowledge,
+            graph.GetNodeEdge(alice, charlie, david, existingKnowledge)!.Relationship);
+        Assert.Equal(2, ((ActionKnowledge)graph.GetNodeEdge(alice, charlie, david, rumor.Relationship)!.Relationship).ActionValue);
+        Assert.Equal(2, graph.GetEdges(alice, charlie, david).Count);
     }
 
     [Fact]

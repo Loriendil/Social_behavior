@@ -5,6 +5,8 @@ namespace RelationshipSimulator;
 
 /// <summary>
 /// Отклоняет значение вне [Min..Max] ДО того, как оно попадёт в модель.
+/// NaN и бесконечности отклоняются всегда (§5.2 TASK_implementation_state_integrity_rev1.md):
+/// double.TryParse принимает «NaN»/«Infinity», а Math.Clamp пропускает NaN дальше в состояние.
 /// </summary>
 public sealed class RangeValidationRule : ValidationRule
 {
@@ -33,6 +35,11 @@ public sealed class RangeValidationRule : ValidationRule
                 return new ValidationResult(false, "Ожидалось число (разделитель: точка или запятая).");
             }
         }
+
+        // Нефинитные значения отклоняются до сравнения с диапазоном: NaN не проходит
+        // ни одно сравнение, и без явной проверки попадал бы в модель.
+        if (!double.IsFinite(number))
+            return new ValidationResult(false, "Значение должно быть конечным числом (NaN и бесконечность недопустимы).");
 
         if (number < Min || number > Max)
             return new ValidationResult(false,

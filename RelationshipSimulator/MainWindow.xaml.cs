@@ -63,6 +63,13 @@ public partial class MainWindow : Window
     private void MarkResultsStale() => _resultsStale = true;
 
     /// <summary>
+    /// Ошибка последнего прогона сценария, либо null после успешного. Показывается на месте
+    /// графика эмоций: replay по накопленным событиям при невалидной последней правке
+    /// недоступен, и пользователь обязан видеть причину, а не пустой график (§5.1.4).
+    /// </summary>
+    private string? _lastRunError;
+
+    /// <summary>
     /// Доступ к модельной сессии для тестов (E5-W1): вместо рефлексии по приватным _engine/_graph/
     /// _actions тесты читают window.Session.Engine/Graph/Actions напрямую.
     /// </summary>
@@ -367,7 +374,20 @@ public partial class MainWindow : Window
         }
     }
 
-    private void AddEvent_Click(object sender, RoutedEventArgs e) => Events.Add(new EventRow());
+    private void AddEvent_Click(object sender, RoutedEventArgs e)
+    {
+        // Валидный явный default (§5.1.5): агент новой строки — первый NPC (или NoAgent,
+        // если персонажей ещё нет), а не несуществующий 0, который раньше молча создавал
+        // узел 0 в графе.
+        int defaultAgent = Npcs.Count > 0 ? Npcs[0].EntityId : GameEvent.NoAgent;
+        int defaultParticipant = Npcs.Count > 0 ? Npcs[0].EntityId : 0;
+        Events.Add(new EventRow
+        {
+            PerceiverId = defaultParticipant,
+            AgentId = defaultAgent,
+            PatientId = defaultParticipant,
+        });
+    }
 
     private void DeleteEvent_Click(object sender, RoutedEventArgs e)
     {
@@ -737,6 +757,7 @@ public partial class MainWindow : Window
         RebuildInitialRelationRows(); // состав пуст — таблица отношений очищается
 
         ResultsText.Text = string.Empty;
+        _lastRunError = null;
         ChartNpcSelector.SelectedItem = null;
         RumorNpcSelector.SelectedItem = null;
         RebuildAgentOptions();
@@ -768,6 +789,27 @@ public partial class MainWindow : Window
 
         _session.ResetPreservingConfig(npcs, actions, attitudes, praises, initialRelations);
 
+        RebindRowsToSession(npcs, actions, attitudes, praises, rebuildInitialRelations: true);
+    }
+
+    /// <summary>
+    /// Переподключает строки таблиц к ТЕКУЩЕМУ движку сессии (R6-A2, SyncRows): существующие
+    /// экземпляры с сохранившимся ключом переподключаются через Rebind, а не пересоздаются —
+    /// иначе ComboBox в CellTemplate теряют выделение при очистке ItemsSource (регрессия R5-A1).
+    /// Вызывается после каждой замены движка: пересоздание из конфига и коммит атомарного
+    /// прогона (§8.3: замена Engine без Rebind запрещена).
+    /// <paramref name="rebuildInitialRelations"/>: true — пересобрать таблицу отношений заново
+    /// (сброс движка из конфига); false — только переподключить существующие строки к новому
+    /// движку (после коммита прогона состав пар не менялся, а лишний Clear() ломал бы подсчёт
+    /// пересчётов и лишний раз взводил бы stale-маркировку).
+    /// </summary>
+    private void RebindRowsToSession(
+        IReadOnlyList<NpcConfig> npcs,
+        IReadOnlyList<ActionConfig> actions,
+        IReadOnlyList<AttitudeConfig> attitudes,
+        IReadOnlyList<PraiseConfig> praises,
+        bool rebuildInitialRelations)
+    {
         var npcIds = new HashSet<int>(npcs.Select(n => n.EntityId));
 
         // Строки синхронизируются на месте: существующие экземпляры переподключаются
@@ -799,16 +841,35 @@ public partial class MainWindow : Window
             config => new PraiseRow(_engine, config.OwnerId, config.ActionId, PraiseWouldDuplicate),
             (row, _) => row.Rebind(_engine));
 
-        // Строки отношений не переподключаются, а пересоздаются: они — чистое представление
-        // над рёбрами графа (движок уже пересоздан с конфигом), кэша значений в них нет.
-        RebuildInitialRelationRows();
+        // Строки отношений: после сброса из конфига — пересоздаются (они — чистое представление
+        // над рёбрами графа, кэша значений в них нет); после коммита прогона состав пар не
+        // менялся — достаточно переподключить существующие строки к новому движку.
+        if (rebuildInitialRelations)
+        {
+            RebuildInitialRelationRows();
+        }
+        else
+        {
+            foreach (var row in InitialRelations)
+            {
+                row.Rebind(_engine);
+            }
+        }
 
-        StoredRumors.Clear();
+        // Панель знаний перечитывает хранилище слухов текущего движка (RefreshStoredRumors
+        // включает очистку списка; после коммита прогона в нём могли появиться знания
+        // очевидцев, R6-A1).
+        RefreshStoredRumors();
         RebuildAgentOptions();
     }
 
     public void RestoreCollectionsFromSnapshot(SimulationSnapshot snapshot)
     {
+        // Программное восстановление коллекций из снапшота — не редактирование входных
+        // данных (§7.1.1): CollectionChanged от перезаполнения таблиц взводит
+        // stale-маркировку, поэтому в конце успешного restore флаг снимается явно — иначе
+        // переход на вкладки результата сразу после загрузки запускал бы reset-пересчёт
+        // из таблиц и уничтожал восстановленные слухи, эмоции, отношения и историю.
         Npcs.Clear();
         Actions.Clear();
         Events.Clear();
@@ -869,6 +930,9 @@ public partial class MainWindow : Window
 
         // Исходящие слухи (таблица Rumors) не сохраняются; принятые слухи отображаются в панели NPC.
         // Счётчики id уже восстановлены в Session.LoadFrom.
+        // Загруженное состояние само по себе консистентно: результат не устарел, ошибки прогона нет.
+        _resultsStale = false;
+        _lastRunError = null;
 
         // П. 5.5: при восстановлении из снапшота блок «Результат» показывает нули,
         // а панель слухов очищена. Npcs уже заполнены, поэтому summary строится корректно.
@@ -977,14 +1041,25 @@ public partial class MainWindow : Window
         // конфигом, а строки остались бы привязанными к первому (мёртвому) экземпляру —
         // правки таблиц после прогона уходили в объект, которого никто не видит.
         var result = _session.RunScenario(Events, reset: false);
+        _lastRunError = result.Error; // показывается на месте графика (§5.1.4)
         ResultsText.Text = result.Success
             ? FormatRunResult(result, reset)
             : $"Ошибка: {result.Error}";
 
         if (result.Success)
         {
-            // Результат посчитан из текущих входных данных — флаг устаревания снимается.
-            // При ошибке флаг остаётся: показанное не соответствует введённому.
+            // §8.3: атомарный прогон коммитит НОВЫЙ движок — строки обязаны переподключиться
+            // к нему, иначе правки таблиц уходили бы в выброшенный экземпляр.
+            var npcs = Npcs.Select(n => new NpcConfig(n.EntityId, n.Extraversion, n.Neuroticism)).ToList();
+            var actions = Actions.Select(a => new ActionConfig(a.ActionId, a.Effect)).ToList();
+            var attitudes = Attitudes.Select(a => new AttitudeConfig(a.OwnerId, a.TargetEntityId, a.Attitude)).ToList();
+            var praises = Praises.Select(p => new PraiseConfig(p.OwnerId, p.ActionId, p.Praise)).ToList();
+            RebindRowsToSession(npcs, actions, attitudes, praises, rebuildInitialRelations: false);
+
+            // Результат посчитан из текущих входных данных — флаг устаревания снимается
+            // ПОСЛЕ переподключения строк (его структурные CollectionChanged не должны
+            // взводить флаг заново). При ошибке флаг остаётся: показанное не соответствует
+            // введённому.
             _resultsStale = false;
         }
 
@@ -1041,6 +1116,14 @@ public partial class MainWindow : Window
         if (ChartNpcSelector.SelectedItem is not NpcRow selected)
         {
             EmotionPlot.Model = new PlotModel { Title = "Сначала добавьте персонажа и запустите сценарий" };
+            return;
+        }
+
+        // Последний прогон завершился ошибкой валидации/обработки: replay невозможен,
+        // показываем причину на месте графика (§5.1.4), а не устаревшие или пустые данные.
+        if (_lastRunError is not null)
+        {
+            EmotionPlot.Model = new PlotModel { Title = _lastRunError };
             return;
         }
 
@@ -1232,13 +1315,14 @@ public partial class MainWindow : Window
 
         // Indirect-рёбра (ownerId != fromId): знания узлов о чужих парах.
         // E6-W12: ActionKnowledge и SocialRelation рисуются разными стилями;
-        // certainty ищется по точному ключу (from, to, type) через словарь.
+        // certainty ищется по полному ключу знания (§6: при нескольких действиях одной пары
+        // ключ (from, to, type) неоднозначен) через словарь.
         // GroupBy вместо ToDictionary: при коллизии ключей (нарушенный инвариант хранилища)
         // UI не падает, а берёт самый свежий слух по Time.
         var rumorsByOwner = Npcs.ToDictionary(
             n => n.EntityId,
             n => _engine.RumorsOf(n.EntityId)
-                .GroupBy(r => (r.FromId, r.ToId, r.Relationship.GetType()))
+                .GroupBy(r => r.GetKey())
                 .ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.Time).First()));
 
         foreach (var owner in Npcs)
@@ -1251,7 +1335,7 @@ public partial class MainWindow : Window
 
             if (!rumorsByOwner.TryGetValue(owner.EntityId, out var ownerRumors))
             {
-                ownerRumors = new Dictionary<(int, int, Type), KnowledgeItem>();
+                ownerRumors = new Dictionary<KnowledgeKey, KnowledgeItem>();
             }
 
             foreach (var indirect in _graph.GetIndirectEdges(ownerNode))
@@ -1273,7 +1357,7 @@ public partial class MainWindow : Window
                     edge.Attr.AddStyle(Microsoft.Msagl.Drawing.Style.Dashed);
                 }
 
-                string certaintyText = ownerRumors.TryGetValue((fromId, toId, relationshipType), out var rumor)
+                string certaintyText = ownerRumors.TryGetValue(KnowledgeKey.Of(fromId, toId, indirect.Relationship), out var rumor)
                     ? $", certainty={rumor.Certainty:F2}"
                     : string.Empty;
 

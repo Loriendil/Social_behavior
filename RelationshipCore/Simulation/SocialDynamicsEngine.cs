@@ -118,9 +118,11 @@ public sealed class SocialDynamicsEngine
     }
 
     /// <summary>
-    /// Начальное (самое старое) значение отношения <paramref name="fromId"/> → <paramref name="toId"/>,
-    /// либо null, если ребра нет. Для ребра без истории возвращает текущее значение — оно же
-    /// и единственное.
+    /// Начальное значение отношения <paramref name="fromId"/> → <paramref name="toId"/>,
+    /// либо null, если ребра нет. Начальное значение неизменно и не зависит от переполнения
+    /// окна истории: читается из <see cref="HistoryEdge.InitialRelationship"/>, а не из
+    /// History[0] (после вытеснения History[0] — лишь самая старая из ОСТАВШИХСЯ записей).
+    /// Для ребра без истории возвращает текущее значение — оно же и единственное.
     /// </summary>
     public SocialRelation? GetInitialRelation(int fromId, int toId)
     {
@@ -131,7 +133,7 @@ public sealed class SocialDynamicsEngine
         }
 
         return edge is HistoryEdge historyEdge
-            ? historyEdge.History[0] as SocialRelation
+            ? historyEdge.InitialRelationship as SocialRelation
             : edge.Relationship as SocialRelation;
     }
 
@@ -298,6 +300,21 @@ public sealed class SocialDynamicsEngine
         _npcs.Remove(entityId);
         _rumors.Remove(entityId);
 
+        // Каскад знаний об удалённом (§11 TASK_implementation_state_integrity_rev1.md):
+        // у ОСТАЛЬНЫХ владельцев удаляются записи, где entityId участвует как FromId/ToId
+        // (для ActionKnowledge это согласовано с фактом: конструктор KnowledgeItem гарантирует
+        // AgentId == FromId и PatientId == ToId). Без этого чужие знания о несуществующем
+        // персонаже переживали удаление и оставались доступны для ретрансляции.
+        foreach (var ownerId in _rumors.Keys.ToList())
+        {
+            var list = _rumors[ownerId];
+            list.RemoveAll(r => r.FromId == entityId || r.ToId == entityId);
+            if (list.Count == 0)
+            {
+                _rumors.Remove(ownerId);
+            }
+        }
+
         var removed = Graph.GetNode(entityId);
         if (removed is not null)
         {
@@ -359,10 +376,12 @@ public sealed class SocialDynamicsEngine
     /// Принимает слух от имени узла <paramref name="learnerId"/>, используя правило
     /// доверия к источнику (§4.4.2, §6.2.1 дисс. О'Коннора). Вес присланного знания =
     /// сила знания × доверие к источнику × уверенность в слухе. Если знание принято,
-    /// оно заменяет ранее принятый слух о той же паре и типе в хранилище слухов узла.
-    /// Слух с certainty ≤ 0 не принимается: он не несёт знания (вес обнуляется), а для
-    /// слухов о совершённых действиях Occurred-событие с нулевой уверенностью запрещено
-    /// конструктором <see cref="GameEvent"/> — явная защита вместо падения в ToEvent.
+    /// оно заменяет ранее принятый слух с тем же ключом знания (<see cref="KnowledgeItem.GetKey"/>):
+    /// для SocialRelation — та же пара и тип, для ActionKnowledge — ещё и тот же факт
+    /// (агент, действие, пациент). Слух с certainty ≤ 0 не принимается: он не несёт знания
+    /// (вес обнуляется), а для слухов о совершённых действиях Occurred-событие с нулевой
+    /// уверенностью запрещено конструктором <see cref="GameEvent"/> — явная защита вместо
+    /// падения в ToEvent.
     /// </summary>
     public bool ReceiveRumor(int learnerId, KnowledgeItem item, float time, RumorParameters? parameters = null)
     {
@@ -392,10 +411,7 @@ public sealed class SocialDynamicsEngine
                 _rumors[learnerId] = list;
             }
 
-            int existingIndex = list.FindIndex(r =>
-                r.FromId == item.FromId &&
-                r.ToId == item.ToId &&
-                r.Relationship.GetType() == item.Relationship.GetType());
+            int existingIndex = list.FindIndex(r => r.GetKey() == item.GetKey());
             if (existingIndex >= 0)
             {
                 list[existingIndex] = item;
@@ -405,13 +421,19 @@ public sealed class SocialDynamicsEngine
                 list.Add(item);
             }
 
-            EvictOldestRumorsIfNeeded(list);
+            EvictOldestRumorsIfNeeded(learnerId, list);
         }
 
         return accepted;
     }
 
-    private void EvictOldestRumorsIfNeeded(List<KnowledgeItem> list)
+    /// <summary>
+    /// Вытесняет самые старые по времени записи сверх лимита <see cref="MaxRumorsPerNpc"/>.
+    /// Вытеснение согласовано с графом (§6, п. 8): ребро вытесненного знания удаляется
+    /// у владельца вместе с записью, иначе граф показывал бы знание, которого в хранилище
+    /// уже нет (и наоборот при повторном принятии).
+    /// </summary>
+    private void EvictOldestRumorsIfNeeded(int ownerId, List<KnowledgeItem> list)
     {
         if (list.Count <= MaxRumorsPerNpc)
         {
@@ -422,11 +444,30 @@ public sealed class SocialDynamicsEngine
         foreach (var old in list.OrderBy(r => r.Time).Take(removeCount).ToList())
         {
             list.Remove(old);
+            RemoveKnowledgeEdge(ownerId, old);
+        }
+    }
+
+    /// <summary>Удаляет у владельца ребро, несущее то же знание, что запись (по ключу знания).</summary>
+    private void RemoveKnowledgeEdge(int ownerId, KnowledgeItem item)
+    {
+        var owner = Graph.GetNode(ownerId);
+        var from = Graph.GetNode(item.FromId);
+        var to = Graph.GetNode(item.ToId);
+        if (owner is null || from is null || to is null)
+        {
+            return;
+        }
+
+        var edge = Graph.GetNodeEdge(owner, from, to, item.Relationship);
+        if (edge is not null)
+        {
+            Graph.RemoveEdge(owner, edge);
         }
     }
 
     /// <summary>
-    /// Сила ранее принятого слуха о той же паре и типе (weight × trust × certainty),
+    /// Сила ранее принятого слуха с тем же ключом знания (weight × trust × certainty),
     /// или <c>null</c>, если записи нет — «нет знания» разведено с «знанием силой X»
     /// явным типом вместо магического -1 (R4-C5).
     /// </summary>
@@ -437,10 +478,7 @@ public sealed class SocialDynamicsEngine
             return null;
         }
 
-        var prev = list.FirstOrDefault(r =>
-            r.FromId == item.FromId &&
-            r.ToId == item.ToId &&
-            r.Relationship.GetType() == item.Relationship.GetType());
+        var prev = list.FirstOrDefault(r => r.GetKey() == item.GetKey());
         if (prev is null)
         {
             return null;
@@ -482,27 +520,34 @@ public sealed class SocialDynamicsEngine
     /// <summary>
     /// Передаёт слух от <paramref name="tellerId"/> к <paramref name="listenerId"/>.
     /// Certainty деградирует ровно один раз за хоп (здесь, не в <see cref="ReceiveRumor"/>).
-    /// Перед передачей проверяется, что teller действительно владеет этим знанием
-    /// (по паре from/to и типу отношения) — иначе передача отклоняется.
+    /// Передаётся ХРАНИМОЕ знание: факт ищется в хранилище источника по полному ключу знания
+    /// (<see cref="KnowledgeItem.GetKey"/>), и в передачу уходит найденная запись — присланные
+    /// извне Relationship, Certainty, SourceId и Time не используются. Если источник не владеет
+    /// точно таким фактом (например, действие подменено при той же паре и типе), передача
+    /// отклоняется — подмена содержимого невозможна (§6 TASK_implementation_state_integrity_rev1.md).
     /// </summary>
     public bool RelayRumor(int tellerId, int listenerId, KnowledgeItem item, float time, RumorParameters? parameters = null)
     {
         ArgumentNullException.ThrowIfNull(item);
-        if (!TellerKnows(tellerId, item))
+        if (!TryGetStoredKnowledge(tellerId, item, out var stored))
         {
             return false;
         }
 
         var p = parameters ?? new RumorParameters();
-        var relayed = item.ForRelay(tellerId, p.HopDecay, time);
+        var relayed = stored.ForRelay(tellerId, p.HopDecay, time);
         return ReceiveRumor(listenerId, relayed, time, p);
     }
 
     /// <summary>
     /// Передаёт слух от <paramref name="tellerId"/> к <paramref name="listenerId"/>,
-    /// доставая актуальное знание из хранилища teller по паре и типу отношения.
+    /// доставая актуальное знание из хранилища teller по паре, типу отношения и — для
+    /// знаний о действиях — идентификатору действия <paramref name="actionId"/>.
     /// Это предпочтительная перегрузка для UI, так как гарантирует, что передаётся именно
     /// то знание, которое teller хранит, а не произвольный <see cref="KnowledgeItem"/>.
+    /// Если по (fromId, toId, relationshipType) у teller несколько записей (разные действия
+    /// одной пары) и <paramref name="actionId"/> не задан, передача отклоняется как
+    /// неоднозначная — молчаливого выбора «первого подходящего» нет (§6, п. 5).
     /// </summary>
     public bool RelayRumor(
         int tellerId,
@@ -511,33 +556,45 @@ public sealed class SocialDynamicsEngine
         int toId,
         Type relationshipType,
         float time,
-        RumorParameters? parameters = null)
+        RumorParameters? parameters = null,
+        int? actionId = null)
     {
         ArgumentNullException.ThrowIfNull(relationshipType);
-        var item = RumorsOf(tellerId).FirstOrDefault(r =>
-            r.FromId == fromId &&
-            r.ToId == toId &&
-            r.Relationship.GetType() == relationshipType);
-        if (item is null)
+        var candidates = RumorsOf(tellerId)
+            .Where(r =>
+                r.FromId == fromId &&
+                r.ToId == toId &&
+                r.Relationship.GetType() == relationshipType &&
+                (actionId is null || r.Relationship is ActionKnowledge action && action.ActionValue == actionId.Value))
+            .ToList();
+        if (candidates.Count != 1)
         {
-            return false;
+            return false; // нет такого знания либо выбор неоднозначен
         }
 
-        return RelayRumor(tellerId, listenerId, item, time, parameters);
+        return RelayRumor(tellerId, listenerId, candidates[0], time, parameters);
     }
 
-    private bool TellerKnows(int tellerId, KnowledgeItem item)
+    /// <summary>
+    /// Ищет в хранилище <paramref name="tellerId"/> запись с тем же ключом знания, что у
+    /// <paramref name="item"/> (для ActionKnowledge — включая факт действия: агент, действие,
+    /// пациент). Найденная запись — единственное, что может быть передано дальше.
+    /// </summary>
+    private bool TryGetStoredKnowledge(int tellerId, KnowledgeItem item, out KnowledgeItem stored)
     {
-        return RumorsOf(tellerId).Any(r =>
-            r.FromId == item.FromId &&
-            r.ToId == item.ToId &&
-            r.Relationship.GetType() == item.Relationship.GetType());
+        var key = item.GetKey();
+        var found = RumorsOf(tellerId).FirstOrDefault(r => r.GetKey() == key);
+        stored = found!;
+        return found is not null;
     }
 
     /// <summary>
     /// Передаёт слух от <paramref name="tellerId"/> к <paramref name="listenerId"/> и,
     /// если слух принят, воспринимает его как событие модели Ochs. Certainty деградирует
-    /// ровно один раз за хоп внутри этого метода.
+    /// ровно один раз за хоп внутри этого метода. Передаётся хранимое знание источника,
+    /// найденное по полному ключу (<see cref="KnowledgeItem.GetKey"/>): присланный извне
+    /// <paramref name="item"/> служит только адресом факта, его Relationship/Certainty/
+    /// SourceId/Time в передачу не попадают (защита от подмены, §6, п. 6).
     /// </summary>
     public bool RelayAndPerceive(
         int tellerId,
@@ -549,13 +606,13 @@ public sealed class SocialDynamicsEngine
     {
         ArgumentNullException.ThrowIfNull(item);
         var p = parameters ?? new RumorParameters();
-        if (!TellerKnows(tellerId, item))
+        if (!TryGetStoredKnowledge(tellerId, item, out var stored))
         {
             accepted = false;
             return false;
         }
 
-        var relayed = item.ForRelay(tellerId, p.HopDecay, time);
+        var relayed = stored.ForRelay(tellerId, p.HopDecay, time);
         accepted = PerceiveRumor(listenerId, relayed, time, p);
         return true;
     }
@@ -685,9 +742,11 @@ public sealed class SocialDynamicsEngine
     /// минует <see cref="ConnectionLearning.LearnWithTrust"/> и проверку доверия — доверие
     /// относится к пересказу, у собственного наблюдения источника нет. Правило владения при
     /// ретрансляции (ADR-006) не ослабляется: очевидец владеет знанием законно.
-    /// Запись о той же паре и типе замещается: наблюдение сильнее пересказа, поэтому знание
-    /// очевидца заменяет ранее принятый слух с уверенностью &lt; 1 (и наоборот не происходит —
-    /// см. <see cref="ReceiveRumor"/>, где существующая запись силой 1.0 отвергает более слабый слух).
+    /// Запись с тем же ключом знания (та же пара и тот же факт действия) замещается: наблюдение
+    /// сильнее пересказа, поэтому знание очевидца заменяет ранее принятый слух о том же факте
+    /// с уверенностью &lt; 1 (и наоборот не происходит — см. <see cref="ReceiveRumor"/>, где
+    /// существующая запись силой 1.0 отвергает более слабый слух). Знание о ДРУГОМ действии той
+    /// же пары — отдельная запись и отдельное ребро (ключ знания, §6).
     /// Косвенное ребро добавляется так же, как в успешной ветке <see cref="ReceiveRumor"/>.
     /// </summary>
     private void RecordFirsthandKnowledge(int perceiverId, GameEvent evt, float time)
@@ -701,10 +760,9 @@ public sealed class SocialDynamicsEngine
             _rumors[perceiverId] = list;
         }
 
-        int existingIndex = list.FindIndex(r =>
-            r.FromId == item.FromId &&
-            r.ToId == item.ToId &&
-            r.Relationship.GetType() == item.Relationship.GetType());
+        // Ключ знания включает факт действия: повторное наблюдение ТОГО ЖЕ факта обновляет
+        // запись (новое время), а наблюдение другого действия той же пары — отдельная запись.
+        int existingIndex = list.FindIndex(r => r.GetKey() == item.GetKey());
         if (existingIndex >= 0)
         {
             list[existingIndex] = item;
@@ -714,7 +772,7 @@ public sealed class SocialDynamicsEngine
             list.Add(item);
         }
 
-        EvictOldestRumorsIfNeeded(list);
+        EvictOldestRumorsIfNeeded(perceiverId, list);
 
         // Неявная регистрация узлов (E4-K6), как в UpdateRelation: пациентом может быть
         // не-NPC сущность (концепт, локация), которой ещё нет в графе.

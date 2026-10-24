@@ -42,6 +42,14 @@ public sealed class SimulationSession
     /// </summary>
     private SessionConfig _lastConfig = SessionConfig.Empty;
 
+    /// <summary>
+    /// Baseline для replay графика (§7.2 TASK_implementation_state_integrity_rev1.md):
+    /// null — replay строится из конфигурации таблиц (<see cref="_lastConfig"/>); не-null —
+    /// из восстановленного снапшота загрузки. <see cref="_lastEvents"/> тогда содержит только
+    /// события, применённые после загрузки, и не выдумывает недоступную предысторию.
+    /// </summary>
+    private SimulationSnapshot? _replayBaseline;
+
     public SimulationSession()
     {
         Graph = new DeepGraph();
@@ -142,11 +150,11 @@ public sealed class SimulationSession
         resultingCertainty = null;
         if (relayOk && accepted)
         {
+            // Поиск по полному ключу знания (§6): при нескольких действиях одной пары
+            // certainty читается у записи о ТОМ факте, который передавался.
+            var key = item.GetKey();
             resultingCertainty = Engine.RumorsOf(listenerId)
-                .FirstOrDefault(r =>
-                    r.FromId == item.FromId &&
-                    r.ToId == item.ToId &&
-                    r.Relationship.GetType() == item.Relationship.GetType())
+                .FirstOrDefault(r => r.GetKey() == key)
                 ?.Certainty;
         }
 
@@ -156,6 +164,8 @@ public sealed class SimulationSession
     /// <summary>
     /// Пересоздаёт граф/движок/словарь, заполняя их конфигурацией таблиц, и запоминает её как
     /// последний применённый конфиг (основа для RunScenario(reset=true)). Сэмплы эмоций чистятся.
+    /// Baseline replay возвращается к конфигурации таблиц (§7.2.1): загруженный ранее снапшот
+    /// больше не является отправной точкой графика.
     /// </summary>
     public void ResetPreservingConfig(
         IReadOnlyList<NpcConfig> npcs,
@@ -169,6 +179,7 @@ public sealed class SimulationSession
         Engine = new SocialDynamicsEngine(Graph, Actions);
         _emotionSamples.Clear();
         _lastEvents.Clear();
+        _replayBaseline = null;
 
         var npcIds = new HashSet<int>();
         foreach (var npc in npcs)
@@ -229,26 +240,137 @@ public sealed class SimulationSession
         "(проверьте, что все perceiverId/agentId/patientId — это EntityId уже добавленных персонажей)";
 
     /// <summary>
+    /// Полная валидация строк сценария (§5.1 TASK_implementation_state_integrity_rev1.md),
+    /// единая для <see cref="RunScenario"/> и replay графика: конечность и диапазон
+    /// Certainty/Time, Occurred обязан иметь Certainty &gt; 0 (ноль — это Disconfirmed,
+    /// молчаливого преобразования статуса нет), perceiver/observer/speaker/listener
+    /// зарегистрированы, обязательные agent/patient существуют в графе (NoAgent/UnknownAgent
+    /// разрешены только как агент события — там, где их предусматривает модель). Каждая
+    /// ошибка содержит номер строки (1-based), поле и недопустимое значение.
+    /// Возвращает null, если все строки валидны.
+    /// </summary>
+    internal static string? ValidateEvents(SocialDynamicsEngine engine, DeepGraph graph, IReadOnlyList<EventRow> events)
+    {
+        var errors = new List<string>();
+        for (int i = 0; i < events.Count; i++)
+        {
+            var row = events[i];
+            int line = i + 1;
+
+            if (!Enum.IsDefined(row.Kind))
+            {
+                errors.Add($"Строка {line}: поле Kind = {(int)row.Kind} — неизвестный тип шага.");
+                continue;
+            }
+
+            if (!Enum.IsDefined(row.Status))
+            {
+                errors.Add($"Строка {line}: поле Status = {(int)row.Status} — неизвестный статус события.");
+            }
+
+            if (!float.IsFinite(row.Time) || row.Time < 0f)
+            {
+                errors.Add($"Строка {line}: поле Time = {row.Time} — время обязано быть конечным и неотрицательным.");
+            }
+
+            if (!float.IsFinite(row.Certainty) || row.Certainty is < 0f or > 1f)
+            {
+                errors.Add($"Строка {line}: поле Certainty = {row.Certainty} — уверенность обязана быть конечной и в [0,1].");
+            }
+            else if (row.Kind == StepKind.Event && row.Status == EventStatus.Occurred && row.Certainty <= 0f)
+            {
+                errors.Add($"Строка {line}: поле Certainty = {row.Certainty} — свершившееся событие (Occurred) требует уверенность > 0; ноль означает Disconfirmed.");
+            }
+
+            string perceiverRole = row.Kind switch
+            {
+                StepKind.Observation => "наблюдатель",
+                StepKind.InformationTransfer => "говорящий",
+                _ => "воспринимающий",
+            };
+            if (!engine.TryGetState(row.PerceiverId, out _))
+            {
+                errors.Add($"Строка {line}: поле PerceiverId = {row.PerceiverId} — {perceiverRole} не зарегистрирован как NPC.");
+            }
+
+            switch (row.Kind)
+            {
+                case StepKind.Event:
+                    if (graph.GetNode(row.PatientId) is null)
+                    {
+                        errors.Add($"Строка {line}: поле PatientId = {row.PatientId} — пациент отсутствует в графе (нет такого узла).");
+                    }
+
+                    if (row.AgentId is not (GameEvent.NoAgent or GameEvent.UnknownAgent) &&
+                        graph.GetNode(row.AgentId) is null)
+                    {
+                        errors.Add($"Строка {line}: поле AgentId = {row.AgentId} — агент отсутствует в графе (нет такого узла).");
+                    }
+
+                    break;
+
+                case StepKind.Observation:
+                    if (!engine.TryGetState(row.PatientId, out _))
+                    {
+                        errors.Add($"Строка {line}: поле PatientId = {row.PatientId} — наблюдаемый не зарегистрирован как NPC.");
+                    }
+
+                    break;
+
+                case StepKind.InformationTransfer:
+                    if (!engine.TryGetState(row.PatientId, out _))
+                    {
+                        errors.Add($"Строка {line}: поле PatientId = {row.PatientId} — слушающий не зарегистрирован как NPC.");
+                    }
+
+                    break;
+            }
+        }
+
+        return errors.Count > 0 ? string.Join(Environment.NewLine, errors) : null;
+    }
+
+    /// <summary>
     /// Прогоняет события сценария через движок. При reset=true предварительно откатывается к
     /// последнему конфигу (ResetPreservingConfig), обеспечивая идемпотентность повторных запусков.
-    /// Возвращает RunResult со сводкой эмоций/отношений; при исключении — RunResult с Error.
+    /// Возвращает RunResult со сводкой эмоций/отношений; при ошибке — RunResult с Error.
+    ///
+    /// Атомарность (§8 TASK_implementation_state_integrity_rev1.md): сначала валидируются ВСЕ
+    /// строки, затем прогон идёт на временной копии состояния (снапшот → восстановление), и
+    /// Graph/Actions/Engine/_lastEvents/samples меняются только при полном успехе.
+    /// RunResult.Error означает «прогон не применён», а не «применён частично». Вызывающая
+    /// сторона (WPF) обязана переподключить строки таблиц к новому движку после успеха —
+    /// замена Engine без Rebind запрещена.
     /// </summary>
     public RunResult RunScenario(IReadOnlyList<EventRow> events, bool reset)
     {
+        if (reset)
+        {
+            // Откат к конфигу — отдельная запрошенная операция; валидация строк идёт против
+            // свежего состояния, т.к. состав NPC после отката мог измениться.
+            ResetPreservingConfig(
+                _lastConfig.Npcs, _lastConfig.Actions, _lastConfig.Attitudes,
+                _lastConfig.Praises, _lastConfig.InitialRelations);
+            _emotionSamples.Clear();
+            _lastEvents.Clear();
+        }
+
+        var validationError = ValidateEvents(Engine, Graph, events);
+        if (validationError is not null)
+        {
+            return new RunResult(string.Empty, reset,
+                $"{validationError}\n\n{UnknownEntityIdHint}");
+        }
+
         try
         {
-            if (reset)
-            {
-                ResetPreservingConfig(
-                    _lastConfig.Npcs, _lastConfig.Actions, _lastConfig.Attitudes,
-                    _lastConfig.Praises, _lastConfig.InitialRelations);
-                _emotionSamples.Clear();
-                _lastEvents.Clear();
-            }
-
-            _lastEvents.AddRange(events);
+            var working = SnapshotMapper.Restore(SnapshotMapper.Capture(Engine));
+            var workingEngine = working.Engine;
+            // MaxRumorsPerNpc — свойство движка, а не часть снапшота: переносим явно.
+            workingEngine.MaxRumorsPerNpc = Engine.MaxRumorsPerNpc;
 
             var diagnostics = new List<string>();
+            var newSamples = new List<EmotionSample>();
             int stepNumber = 0;
             // ADR-015: шаг = все события и наблюдения момента t. Группировка по времени и фазы —
             // уровень сессии; накопление дельты и одно применение — в движке. Первая фаза —
@@ -257,49 +379,54 @@ public sealed class SimulationSession
             // на результат не влияет (пункт F аудита).
             foreach (var moment in events.OrderBy(r => r.Time).GroupBy(r => r.Time))
             {
-                Engine.BeginInteractionStep();
-                try
+                workingEngine.BeginInteractionStep();
+                // НЕ finally (§8.4): при исключении внутри момента накопленные _stepDeltas
+                // не применяются как «успешный шаг» — временный движок выбрасывается целиком.
+                foreach (var row in moment.Where(r => r.Kind != StepKind.Observation))
                 {
-                    foreach (var row in moment.Where(r => r.Kind != StepKind.Observation))
+                    stepNumber++;
+                    switch (row.Kind)
                     {
-                        stepNumber++;
-                        switch (row.Kind)
-                        {
-                            case StepKind.Event:
-                                var evt = new GameEvent(
-                                    row.AgentId,
-                                    new ActionId(row.ActionId),
-                                    row.PatientId,
-                                    row.Status,
-                                    row.Certainty);
+                        case StepKind.Event:
+                            var evt = new GameEvent(
+                                row.AgentId,
+                                new ActionId(row.ActionId),
+                                row.PatientId,
+                                row.Status,
+                                row.Certainty);
 
-                                AddZeroAppraisalDiagnostics(diagnostics, stepNumber, row);
-                                var relationBefore = evt.HasIdentifiedAgent
-                                    ? Engine.GetCurrentRelation(row.PerceiverId, row.AgentId)
-                                    : null;
-                                Engine.Perceive(row.PerceiverId, evt, row.Time, out var potential);
-                                AddGateDiagnostics(diagnostics, stepNumber, row, evt, potential, relationBefore);
-                                _emotionSamples.Add(new EmotionSample(row.PerceiverId, row.Time, Engine.GetState(row.PerceiverId).Emotions));
-                                break;
+                            AddZeroAppraisalDiagnostics(workingEngine, working.Graph, diagnostics, stepNumber, row);
+                            var relationBefore = evt.HasIdentifiedAgent
+                                ? workingEngine.GetCurrentRelation(row.PerceiverId, row.AgentId)
+                                : null;
+                            workingEngine.Perceive(row.PerceiverId, evt, row.Time, out var potential);
+                            AddGateDiagnostics(workingEngine, diagnostics, stepNumber, row, evt, potential, relationBefore);
+                            newSamples.Add(new EmotionSample(row.PerceiverId, row.Time, workingEngine.GetState(row.PerceiverId).Emotions));
+                            break;
 
-                            case StepKind.InformationTransfer:
-                                Engine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
-                                break;
-                        }
-                    }
-
-                    foreach (var row in moment.Where(r => r.Kind == StepKind.Observation))
-                    {
-                        stepNumber++;
-                        Engine.ObserveExpression(row.PerceiverId, row.PatientId, row.Time);
-                        _emotionSamples.Add(new EmotionSample(row.PerceiverId, row.Time, Engine.GetState(row.PerceiverId).Emotions));
+                        case StepKind.InformationTransfer:
+                            workingEngine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
+                            break;
                     }
                 }
-                finally
+
+                foreach (var row in moment.Where(r => r.Kind == StepKind.Observation))
                 {
-                    Engine.EndInteractionStep();
+                    stepNumber++;
+                    workingEngine.ObserveExpression(row.PerceiverId, row.PatientId, row.Time);
+                    newSamples.Add(new EmotionSample(row.PerceiverId, row.Time, workingEngine.GetState(row.PerceiverId).Emotions));
                 }
+
+                workingEngine.EndInteractionStep();
             }
+
+            // Коммит: одна точная замена состояния только после полного успеха (§8).
+            Graph = working.Graph;
+            Actions = working.Actions;
+            Engine = workingEngine;
+            _emotionSamples.AddRange(newSamples);
+            // Ровно одна копия событий, и только после успешного прогона (§8.5).
+            _lastEvents.AddRange(events);
 
             var sb = new StringBuilder(BuildResultsSummary(RegisteredNpcIds));
             // Строка режима запуска («сброшено»/«накоплено») дописывается окном: с устранением
@@ -311,6 +438,10 @@ public sealed class SimulationSession
         {
             return new RunResult(string.Empty, reset,
                 $"{ex.Message}\n\n{UnknownEntityIdHint}");
+        }
+        catch (ArgumentException ex)
+        {
+            return new RunResult(string.Empty, reset, ex.Message);
         }
     }
 
@@ -324,10 +455,10 @@ public sealed class SimulationSession
     /// границы шага, где дельта применяется только в EndInteractionStep.
     /// </summary>
     private void AddGateDiagnostics(
-        List<string> diagnostics, int stepNumber, EventRow row, GameEvent evt,
+        SocialDynamicsEngine engine, List<string> diagnostics, int stepNumber, EventRow row, GameEvent evt,
         EmotionVector potential, SocialRelation? relationBefore)
     {
-        float threshold = Engine.Thresholds.Activation;
+        float threshold = engine.Thresholds.Activation;
         var gated = new List<string>();
         foreach (var kind in EmotionVector.AllKinds)
         {
@@ -430,10 +561,10 @@ public sealed class SimulationSession
     /// события, а не после всего прогона (attitude к NPC-пациенту — это Liking ребра,
     /// которое меняется по ходу сценария).
     /// </summary>
-    private void AddZeroAppraisalDiagnostics(List<string> diagnostics, int stepNumber, EventRow row)
+    private static void AddZeroAppraisalDiagnostics(SocialDynamicsEngine engine, DeepGraph graph, List<string> diagnostics, int stepNumber, EventRow row)
     {
-        float attitude = GetAttitudeForDiagnostics(row.PerceiverId, row.PatientId);
-        float praise = Engine.GetState(row.PerceiverId).Appraisal.GetPraise(new ActionId(row.ActionId));
+        float attitude = GetAttitudeForDiagnostics(engine, graph, row.PerceiverId, row.PatientId);
+        float praise = engine.GetState(row.PerceiverId).Appraisal.GetPraise(new ActionId(row.ActionId));
         string time = row.Time.ToString(CultureInfo.InvariantCulture);
 
         if (attitude == 0f && praise == 0f)
@@ -461,20 +592,20 @@ public sealed class SimulationSession
     /// Attitude воспринимающего к цели с той же семантикой, что у источника оценок движка:
     /// к себе и к не-NPC сущностям — из Appraisal, к другому NPC — из Liking прямого ребра.
     /// </summary>
-    private float GetAttitudeForDiagnostics(int perceiverId, int targetId)
+    private static float GetAttitudeForDiagnostics(SocialDynamicsEngine engine, DeepGraph graph, int perceiverId, int targetId)
     {
-        var appraisal = Engine.GetState(perceiverId).Appraisal;
+        var appraisal = engine.GetState(perceiverId).Appraisal;
         if (targetId == perceiverId)
         {
             return appraisal.GetAttitude(targetId);
         }
 
-        if (Engine.TryGetState(targetId, out _))
+        if (engine.TryGetState(targetId, out _))
         {
-            var from = Graph.GetNode(perceiverId);
-            var to = Graph.GetNode(targetId);
+            var from = graph.GetNode(perceiverId);
+            var to = graph.GetNode(targetId);
             if (from is not null && to is not null &&
-                Graph.GetEdge<SocialRelation>(from, to)?.Relationship is SocialRelation relation)
+                graph.GetEdge<SocialRelation>(from, to)?.Relationship is SocialRelation relation)
             {
                 return relation.Liking;
             }
@@ -497,6 +628,7 @@ public sealed class SimulationSession
         _nextActionId = 1;
         CurrentFilePath = null;
         _lastConfig = SessionConfig.Empty;
+        _replayBaseline = null;
     }
 
     /// <summary>Сериализует текущее состояние + события в файл; запоминает путь. Возвращает путь.</summary>
@@ -556,6 +688,10 @@ public sealed class SimulationSession
             // что при reset даст Neutral-отношения — это безопасно, т.к. RunScenario(reset) после Load
             // подразумевает полный пересчёт из таблиц, который окно сделает через ResetPreservingConfig.
             _lastConfig = SessionConfig.Empty;
+            // Baseline replay графика — восстановленное состояние снапшота (§7.2.2):
+            // _lastEvents после загрузки пуст, а новые события (Continue) реплеятся поверх
+            // загруженного состояния, а не поверх пустого конфига.
+            _replayBaseline = snapshot;
 
             return LoadResult.Ok(snapshot);
         }
@@ -582,15 +718,27 @@ public sealed class SimulationSession
         _nextEntityId = snapshot.NodeIds.Count > 0 ? snapshot.NodeIds.Max() + 1 : 1;
         _nextActionId = snapshot.Actions.Count > 0 ? snapshot.Actions.Max(a => a.ActionId) + 1 : 1;
         _lastConfig = SessionConfig.Empty;
+        _replayBaseline = snapshot; // baseline replay — загруженное состояние (§7.2.2)
     }
 
     /// <summary>Все собранные семплы эмоций (для графика во времени).</summary>
     public IReadOnlyList<EmotionSample> SampleEmotions() => _emotionSamples;
 
     /// <summary>
-    /// Семплы эмоций на регулярной временной сетке. Создаёт временный движок из последнего конфига,
-    /// воспроизводит накопленные события и вызывает <see cref="SocialDynamicsEngine.AdvanceTo(float)"/>
-    /// в <paramref name="pointCount"/> равноудалённых точках, считывая эмоции всех NPC.
+    /// Число накопленных для replay событий (§8.5: ровно одна копия на успешный прогон).
+    /// Для тестов и отладки; UI читает сам список событий таблицы.
+    /// </summary>
+    internal int ReplayEventCount => _lastEvents.Count;
+
+    /// <summary>
+    /// Семплы эмоций на регулярной временной сетке (§4 TASK_implementation_state_integrity_rev1.md).
+    /// Каждая точка t содержит состояние после всех шагов с временем ≤ t (целыми моментами
+    /// ADR-015), с затуханием ровно до t и ДО любого более позднего шага: будущее состояние
+    /// в прошлые точки не просачивается. Реализация — независимый проигрыватель префикса
+    /// сценария на каждую точку поверх свежего движка baseline; основной движок сессии
+    /// не изменяется.
+    /// Baseline (§7.2): после обычного reset — конфигурация таблиц; после загрузки —
+    /// восстановленное состояние снапшота, и сетка начинается со времени baseline, а не с нуля.
     /// </summary>
     public IReadOnlyList<EmotionSample> SampleEmotions(int pointCount)
     {
@@ -604,30 +752,68 @@ public sealed class SimulationSession
             return Array.Empty<EmotionSample>();
         }
 
-        var engine = BuildEngineFromConfig(_lastConfig);
-        ReplayEvents(engine, _lastEvents);
-
-        float maxTime = _lastEvents.Max(e => e.Time);
-        if (maxTime <= 0f || pointCount == 1)
+        // Общая валидация (§5.1.4): replay не падает на той же строке, что отклонил бы прогон.
+        var probe = BuildReplayEngine();
+        var validationError = ValidateEvents(probe, probe.Graph, _lastEvents);
+        if (validationError is not null)
         {
-            engine.AdvanceTo(0f);
-            return engine.RegisteredNpcIds
-                .Select(id => new EmotionSample(id, 0f, engine.GetState(id).Emotions))
+            throw new InvalidOperationException(validationError);
+        }
+
+        float baselineTime = BaselineTime();
+        float maxTime = Math.Max(baselineTime, _lastEvents.Max(e => e.Time));
+
+        if (maxTime <= baselineTime || pointCount == 1)
+        {
+            var single = BuildReplayEngine();
+            ReplayEvents(single, _lastEvents, maxTime);
+            single.AdvanceTo(maxTime);
+            return single.RegisteredNpcIds
+                .Select(id => new EmotionSample(id, maxTime, single.GetState(id).Emotions))
                 .ToList();
         }
 
-        var samples = new List<EmotionSample>(pointCount * engine.RegisteredNpcIds.Count);
+        var npcIds = probe.RegisteredNpcIds;
+        var samples = new List<EmotionSample>(pointCount * npcIds.Count);
         for (int i = 0; i < pointCount; i++)
         {
-            float time = i * maxTime / (pointCount - 1);
+            float time = baselineTime + i * (maxTime - baselineTime) / (pointCount - 1);
+            // Префикс сценария до точки: все моменты с временем ≤ time целиком (точка на времени
+            // события — состояние ПОСЛЕ этого момента), затем decay ровно до time.
+            var engine = BuildReplayEngine();
+            ReplayEvents(engine, _lastEvents, time);
             engine.AdvanceTo(time);
-            foreach (var npcId in engine.RegisteredNpcIds)
+            foreach (var npcId in npcIds)
             {
                 samples.Add(new EmotionSample(npcId, time, engine.GetState(npcId).Emotions));
             }
         }
 
         return samples;
+    }
+
+    /// <summary>
+    /// Время начала сетки replay: 0 для baseline из конфигурации таблиц; для baseline загрузки —
+    /// максимальный LastUpdateTime восстановленных NPC (загруженное текущее состояние не должно
+    /// изображаться состоянием далёкого прошлого, §7.2.4).
+    /// </summary>
+    private float BaselineTime() =>
+        _replayBaseline is null
+            ? 0f
+            : _replayBaseline.Npcs.Count > 0 ? _replayBaseline.Npcs.Max(n => n.LastUpdateTime) : 0f;
+
+    /// <summary>
+    /// Создаёт свежий движок baseline для replay, не трогая основной: после загрузки —
+    /// восстановление из снапшота (§7.2.2), иначе — из конфигурации таблиц.
+    /// </summary>
+    private SocialDynamicsEngine BuildReplayEngine()
+    {
+        if (_replayBaseline is not null)
+        {
+            return SnapshotMapper.Restore(_replayBaseline).Engine;
+        }
+
+        return BuildEngineFromConfig(_lastConfig);
     }
 
     /// <summary>Создаёт новый движок из конфигурации таблиц, не меняя текущий Session.</summary>
@@ -680,46 +866,45 @@ public sealed class SimulationSession
     }
 
     /// <summary>
-    /// Применяет шаги сценария к движку в порядке возрастания времени с той же границей шага,
-    /// что и <see cref="RunScenario"/> (ADR-015): все восприятия момента, затем все наблюдения,
-    /// одно применение суммарной дельты — иначе график расходился бы с результатами прогона.
+    /// Применяет шаги сценария с временем ≤ <paramref name="maxTimeInclusive"/> к движку в
+    /// порядке возрастания времени с той же границей шага, что и <see cref="RunScenario"/>
+    /// (ADR-015): все восприятия момента, затем все наблюдения, одно применение суммарной
+    /// дельты — иначе график расходился бы с результатами прогона. Момент либо входит целиком,
+    /// либо не входит вовсе: середину момента сэмплировать нельзя (§4, п. 2).
     /// </summary>
-    private static void ReplayEvents(SocialDynamicsEngine engine, IReadOnlyList<EventRow> events)
+    private static void ReplayEvents(SocialDynamicsEngine engine, IReadOnlyList<EventRow> events, float maxTimeInclusive)
     {
-        foreach (var moment in events.OrderBy(e => e.Time).GroupBy(e => e.Time))
+        foreach (var moment in events.Where(e => e.Time <= maxTimeInclusive).OrderBy(e => e.Time).GroupBy(e => e.Time))
         {
             engine.BeginInteractionStep();
-            try
+            // Без finally: replay-движок временный; при исключении частичное применение
+            // дельт момента не нужно — движок выбрасывается.
+            foreach (var row in moment.Where(r => r.Kind != StepKind.Observation))
             {
-                foreach (var row in moment.Where(r => r.Kind != StepKind.Observation))
+                switch (row.Kind)
                 {
-                    switch (row.Kind)
-                    {
-                        case StepKind.Event:
-                            var evt = new GameEvent(
-                                row.AgentId,
-                                new ActionId(row.ActionId),
-                                row.PatientId,
-                                row.Status,
-                                row.Certainty);
-                            engine.Perceive(row.PerceiverId, evt, row.Time);
-                            break;
+                    case StepKind.Event:
+                        var evt = new GameEvent(
+                            row.AgentId,
+                            new ActionId(row.ActionId),
+                            row.PatientId,
+                            row.Status,
+                            row.Certainty);
+                        engine.Perceive(row.PerceiverId, evt, row.Time);
+                        break;
 
-                        case StepKind.InformationTransfer:
-                            engine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
-                            break;
-                    }
-                }
-
-                foreach (var row in moment.Where(r => r.Kind == StepKind.Observation))
-                {
-                    engine.ObserveExpression(row.PerceiverId, row.PatientId, row.Time);
+                    case StepKind.InformationTransfer:
+                        engine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
+                        break;
                 }
             }
-            finally
+
+            foreach (var row in moment.Where(r => r.Kind == StepKind.Observation))
             {
-                engine.EndInteractionStep();
+                engine.ObserveExpression(row.PerceiverId, row.PatientId, row.Time);
             }
+
+            engine.EndInteractionStep();
         }
     }
 

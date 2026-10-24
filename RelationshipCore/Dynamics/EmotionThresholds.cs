@@ -10,8 +10,22 @@ namespace RelationshipCore.Dynamics;
 /// </summary>
 public sealed class EmotionThresholds
 {
+    /// <summary>
+    /// Конечные значения вне [0,1] клампятся; нефинитные (NaN, ±∞) отклоняются
+    /// ArgumentOutOfRangeException (§5.2 TASK_implementation_state_integrity_rev1.md).
+    /// </summary>
     public EmotionThresholds(float activation = 0.2f, float saturation = 0.9f)
     {
+        if (!float.IsFinite(activation))
+        {
+            throw new ArgumentOutOfRangeException(nameof(activation), activation, "Порог активации должен быть конечным числом.");
+        }
+
+        if (!float.IsFinite(saturation))
+        {
+            throw new ArgumentOutOfRangeException(nameof(saturation), saturation, "Порог насыщения должен быть конечным числом.");
+        }
+
         Activation = Math.Clamp(activation, 0f, 1f);
         Saturation = Math.Clamp(saturation, 0f, 1f);
     }

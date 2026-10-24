@@ -14,8 +14,12 @@ public sealed class Appraisal : IAttitudeSource
     public float GetAttitude(int targetEntityId) =>
         _attitudes.TryGetValue(targetEntityId, out var value) ? value : 0f;
 
+    /// <summary>
+    /// Конечное значение вне [-1,1] клампится; нефинитное (NaN, ±∞) отклоняется
+    /// ArgumentOutOfRangeException (§5.2 TASK_implementation_state_integrity_rev1.md).
+    /// </summary>
     public void SetAttitude(int targetEntityId, float value) =>
-        _attitudes[targetEntityId] = Math.Clamp(value, -1f, 1f);
+        _attitudes[targetEntityId] = ClampSigned(value);
 
     /// <summary>
     /// Удаляет запись attitude к сущности. Возвращает false, если записи не было.
@@ -29,8 +33,9 @@ public sealed class Appraisal : IAttitudeSource
     public float GetPraise(ActionId action) =>
         _praises.TryGetValue(action.Value, out var value) ? value : 0f;
 
+    /// <summary>Политика чисел — как у <see cref="SetAttitude"/> (кламп конечных, отказ нефинитных).</summary>
     public void SetPraise(ActionId action, float value) =>
-        _praises[action.Value] = Math.Clamp(value, -1f, 1f);
+        _praises[action.Value] = ClampSigned(value);
 
     /// <summary>
     /// Удаляет запись praise к действию. Возвращает false, если записи не было.
@@ -43,4 +48,16 @@ public sealed class Appraisal : IAttitudeSource
 
     /// <summary>Копия словаря praise (actionId → value) только для чтения — для сериализации снапшота.</summary>
     public IReadOnlyDictionary<int, float> ToPraisesSnapshot() => new Dictionary<int, float>(_praises);
+
+    // Конечные вне [-1,1] клампятся (прежняя политика); нефинитные отклоняются явным
+    // исключением — молчаливая подмена NaN запрещена (§5.2).
+    private static float ClampSigned(float v)
+    {
+        if (!float.IsFinite(v))
+        {
+            throw new ArgumentOutOfRangeException(nameof(v), v, "Оценка должна быть конечным числом (NaN и ±∞ недопустимы).");
+        }
+
+        return Math.Clamp(v, -1f, 1f);
+    }
 }

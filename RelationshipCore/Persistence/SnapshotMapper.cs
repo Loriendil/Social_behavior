@@ -14,14 +14,19 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>
-    /// Текущая версия формата снапшота. Версия 8 (ADR-016): <see cref="NpcSnapshot"/> получил
+    /// Текущая версия формата снапшота. Версия 9 (TASK_implementation_state_integrity_rev1.md,
+    /// §9): <see cref="EdgeSnapshot"/> получил <c>initial</c> — неизменное начальное значение
+    /// ребра истории (<see cref="HistoryEdge.InitialRelationship"/>), не вытесняемое кольцевым
+    /// буфером, — и <c>maxHistory</c> — фактическую границу окна истории. Миграция версий 1–8:
+    /// начальное значение = самая старая доступная запись истории, maxHistory = 1024.
+    /// Версия 8 (ADR-016): <see cref="NpcSnapshot"/> получил
     /// <c>emotionCauses</c> — покомпонентная причина эмоции (EntityId агента либо null по типам
     /// <see cref="EmotionKind"/>). Версии 1–7 поля не содержат и читаются как «все причины
     /// неизвестны» (массив причин остаётся заполненным null).
     /// Версия 7 (R6-A1): новых полей нет, но секция <c>rumors</c> содержит и знание из первых
     /// рук (записи очевидцев событий с <c>sourceId == ownerId</c> и <c>certainty == 1</c>).
     /// </summary>
-    public const int CurrentVersion = 8;
+    public const int CurrentVersion = 9;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -53,6 +58,9 @@ public static class SnapshotMapper
             .ThenBy(e => e.ToId)
             .ThenBy(e => e.IsHistory ? 1 : 0)
             .ThenBy(e => e.Relationships.Count > 0 ? e.Relationships[0].GetType().FullName : string.Empty)
+            // Детерминированный порядок при нескольких знаниях одного типа на паре
+            // (разные ActionKnowledge одной пары, ключ знания §6).
+            .ThenBy(e => e.Relationships.Count > 0 && e.Relationships[0] is ActionKnowledge action ? action.ActionValue : 0)
             .ToList();
 
         var npcs = engine.GetNpcsOrdered()
@@ -73,6 +81,8 @@ public static class SnapshotMapper
             .ThenBy(r => r.Time)
             .ThenBy(r => r.SourceId)
             .ThenBy(r => r.Certainty)
+            // Детерминированный порядок при нескольких знаниях одной пары (ключ знания §6).
+            .ThenBy(r => r.Relationship is ActionKnowledge action ? action.ActionValue : 0)
             .ToList();
 
         var orderedEvents = events
@@ -94,13 +104,18 @@ public static class SnapshotMapper
     /// все рёбра ссылаются на эти общие экземпляры.
     /// </summary>
     /// <remarks>
-    /// Восстановление симметрично захвату: если в исходном состоянии NPC был зарегистрирован,
-    /// но узла в графе не было (или наоборот), так и остаётся. Снапшот не валидирует
-    /// консистентность между реестром NPC и узлами графа.
+    /// Снапшот сначала проходит явную валидацию (§10
+    /// TASK_implementation_state_integrity_rev1.md — структура, дубли, диапазоны, версионные
+    /// ворота). Валидация НЕ требует консистентности между реестром NPC и узлами графа:
+    /// восстановление симметрично захвату — если в исходном состоянии NPC был зарегистрирован,
+    /// но узла в графе не было (или наоборот), так и остаётся.
     /// </remarks>
     public static SnapshotRestored Restore(SimulationSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        // Валидация и здесь, а не только в SnapshotJson.Deserialize: снапшот может быть
+        // построен в коде, минуя десериализацию (§10 — проверка до создания состояния).
+        SnapshotValidator.Validate(snapshot);
 
         var graph = new DeepGraph();
         var nodes = snapshot.NodeIds.ToDictionary(id => id, id => new Node(id));
@@ -124,7 +139,23 @@ public static class SnapshotMapper
                         $"HistoryEdge ({edgeSnapshot.OwnerId}: {edgeSnapshot.FromId} -> {edgeSnapshot.ToId}) не содержит истории.");
                 }
 
-                edge = new HistoryEdge(from, to, edgeSnapshot.Relationships[0]);
+                // Версия 9 хранит неизменное начальное значение и границу окна явно.
+                // Миграция версий 1–8: начальное = самая старая доступная запись истории,
+                // граница окна — умолчание 1024 (§9 TASK_implementation_state_integrity_rev1.md).
+                var initial = edgeSnapshot.Initial ?? edgeSnapshot.Relationships[0];
+                int maxHistory = edgeSnapshot.MaxHistory ?? 1024;
+                if (maxHistory < edgeSnapshot.Relationships.Count)
+                {
+                    throw new InvalidOperationException(
+                        $"HistoryEdge ({edgeSnapshot.OwnerId}: {edgeSnapshot.FromId} -> {edgeSnapshot.ToId}): " +
+                        $"maxHistory={maxHistory} меньше числа записей истории ({edgeSnapshot.Relationships.Count}).");
+                }
+
+                edge = new HistoryEdge(from, to, edgeSnapshot.Relationships[0])
+                {
+                    MaxHistory = maxHistory,
+                    InitialRelationship = initial,
+                };
                 for (int i = 1; i < edgeSnapshot.Relationships.Count; i++)
                 {
                     edge.Relationship = edgeSnapshot.Relationships[i];
@@ -271,16 +302,24 @@ public static class SnapshotMapper
     {
         IReadOnlyList<IRelationship> relationships;
         bool isHistory;
+        IRelationship? initial;
+        int? maxHistory;
 
         if (edge is HistoryEdge historyEdge)
         {
             isHistory = true;
             relationships = historyEdge.History.ToList();
+            // Начальное значение и граница окна (версия 9): начальное не вытесняется кольцевым
+            // буфером и обязано пережить round-trip, даже если оно уже вышло из окна истории.
+            initial = historyEdge.InitialRelationship;
+            maxHistory = historyEdge.MaxHistory;
         }
         else
         {
             isHistory = false;
             relationships = new[] { edge.Relationship };
+            initial = null;
+            maxHistory = null;
         }
 
         return new EdgeSnapshot(
@@ -288,7 +327,9 @@ public static class SnapshotMapper
             edge.From.EntityId,
             edge.To.EntityId,
             isHistory,
-            relationships);
+            relationships,
+            initial,
+            maxHistory);
     }
 
     private static NpcSnapshot ToNpcSnapshot(NpcState state)

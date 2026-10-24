@@ -35,7 +35,7 @@ public static class ConnectionLearning
         ArgumentNullException.ThrowIfNull(learner);
         ArgumentNullException.ThrowIfNull(received);
         ArgumentNullException.ThrowIfNull(weight);
-        var existing = graph.GetNodeEdge(learner, received.From, received.To, received.Relationship.GetType());
+        var existing = graph.GetNodeEdge(learner, received.From, received.To, received.Relationship);
 
         if (existing is not null && weight(existing.Relationship) >= weight(received.Relationship))
         {
@@ -96,7 +96,10 @@ public static class ConnectionLearning
 
         float trust = ComputeTrust(graph, learner, source, trustOf, parameters.TrustFloor);
 
-        var existing = graph.GetNodeEdge(learner, from, to, item.Relationship.GetType());
+        // Существующее знание ищется по ключу знания (тип + идентичность содержимого,
+        // IKnowledgeIdentity): слух о ДРУГОМ действии той же пары — другое знание и не
+        // конфликтует с уже хранящимся (ключ знания, §6 TASK_implementation_state_integrity_rev1.md).
+        var existing = graph.GetNodeEdge(learner, from, to, item.Relationship);
         float existingWeight = existingStrength ?? (existing is not null
             ? weight(existing.Relationship) * parameters.TrustFloor
             : -1f);

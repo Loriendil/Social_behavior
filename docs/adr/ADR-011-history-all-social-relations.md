@@ -23,12 +23,16 @@
    ведёт историю.
 3. `HistoryEdge` хранит историю в кольцевом буфере: вытеснение самой старой записи за O(1),
    рост удвоением от 4 до `MaxHistory` (1024). Чтение `History` не выделяет память.
+   Неизменное начальное значение хранится отдельно от окна (`InitialRelationship`) и не
+   вытесняется (TASK_implementation_state_integrity_rev1.md, §9): `GetInitialRelation` читает
+   его, а не `History[0]`.
 4. `SetInitialRelation` получает явную семантику сброса: история ребра сокращается до ровно
    одной записи — «начального» значения. Добавлены `GetInitialRelation` / `GetCurrentRelation`
    (null при отсутствии ребра) и `RemoveRelation`.
-5. Формат снапшота не меняется, `SnapshotMapper.CurrentVersion` остаётся 7: `isHistory` и
-   многоэлементный `relationships` поддержаны с момента появления `HistoryEdge`; старые файлы
-   с `isHistory: false` читаются прежней веткой `Restore`.
+5. Формат снапшота с тех пор менялся дважды: версия 8 — `emotionCauses` (ADR-016); версия 9
+   (TASK_implementation_state_integrity_rev1.md, §9) — `initial` и `maxHistory` у ребра истории.
+   Миграция версий 1–8: начальное значение = самая старая доступная запись истории,
+   `MaxHistory` = 1024; старые файлы с `isHistory: false` читаются прежней веткой `Restore`.
 
 ## Конвенция отсутствия отношения
 

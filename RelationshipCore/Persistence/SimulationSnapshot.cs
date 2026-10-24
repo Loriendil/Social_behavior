@@ -35,14 +35,26 @@ public sealed record SimulationSnapshot(
 /// <param name="IsHistory">true, если ребро — <see cref="HistoryEdge"/>, иначе обычный <see cref="Edge"/>.</param>
 /// <param name="Relationships">
 /// Для <see cref="Edge"/> — одно текущее значение.
-/// Для <see cref="HistoryEdge"/> — вся история от старого к текущему.
+/// Для <see cref="HistoryEdge"/> — оставшееся окно истории от старого к текущему
+/// (при переполнении кольцевого буфера самые старые записи вытеснены).
+/// </param>
+/// <param name="Initial">
+/// Неизменное начальное значение ребра истории (с версии 9): переживает вытеснение окна
+/// истории. null в версиях 1–8 и у ребер без истории; миграция версий 1–8 берёт самую
+/// старую доступную запись истории.
+/// </param>
+/// <param name="MaxHistory">
+/// Граница окна истории ребра (с версии 9); null в версиях 1–8 (мигрируется в 1024)
+/// и у рёбер без истории.
 /// </param>
 public sealed record EdgeSnapshot(
     [property: JsonPropertyName("ownerId")] int OwnerId,
     [property: JsonPropertyName("fromId")] int FromId,
     [property: JsonPropertyName("toId")] int ToId,
     [property: JsonPropertyName("isHistory")] bool IsHistory,
-    [property: JsonPropertyName("relationships")] IReadOnlyList<IRelationship> Relationships);
+    [property: JsonPropertyName("relationships")] IReadOnlyList<IRelationship> Relationships,
+    [property: JsonPropertyName("initial")] IRelationship? Initial = null,
+    [property: JsonPropertyName("maxHistory")] int? MaxHistory = null);
 
 /// <summary>
 /// Сериализуемое состояние одного NPC.

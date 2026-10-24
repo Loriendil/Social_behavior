@@ -129,11 +129,26 @@ public sealed class RelationshipSerializerRegistry
     {
         public SocialRelation Read(JsonElement element)
         {
-            return new SocialRelation(
-                element.GetProperty("liking").GetSingle(),
-                element.GetProperty("dominance").GetSingle(),
-                element.GetProperty("familiarity").GetSingle(),
-                element.GetProperty("solidarity").GetSingle());
+            // Граница файла (§10.5 TASK_implementation_state_integrity_rev1.md): повреждённое
+            // значение не должно молча клампиться конструктором SocialRelation — отклоняем его
+            // с явной ошибкой до создания объекта.
+            float liking = ReadDimension(element, "liking", -1f, 1f);
+            float dominance = ReadDimension(element, "dominance", -1f, 1f);
+            float familiarity = ReadDimension(element, "familiarity", 0f, 1f);
+            float solidarity = ReadDimension(element, "solidarity", 0f, 1f);
+            return new SocialRelation(liking, dominance, familiarity, solidarity);
+        }
+
+        private static float ReadDimension(JsonElement element, string name, float min, float max)
+        {
+            float value = element.GetProperty(name).GetSingle();
+            if (!float.IsFinite(value) || value < min || value > max)
+            {
+                throw new System.IO.InvalidDataException(
+                    $"Некорректный снапшот: SocialRelation.{name} = {value} вне [{min}..{max}] или не конечно.");
+            }
+
+            return value;
         }
 
         public void WritePayload(Utf8JsonWriter writer, SocialRelation relationship, JsonSerializerOptions options)

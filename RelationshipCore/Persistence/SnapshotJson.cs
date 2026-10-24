@@ -69,6 +69,10 @@ public static class SnapshotJson
                 $"Версия снапшота {snapshot.Version} не поддерживается. Поддерживаемые версии: 1..{CurrentVersion}.");
         }
 
+        // Явная валидация структуры и диапазонов (§10): до Restore, понятными сообщениями
+        // с секцией и индексом записи, а не NRE/LINQ-падением в глубине восстановления.
+        SnapshotValidator.Validate(snapshot);
+
         return snapshot;
     }
 

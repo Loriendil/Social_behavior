@@ -34,15 +34,17 @@ public class SnapshotEmotionCausesTests
     }
 
     [Fact]
-    public void RoundTrip_V8_PreservesEmotionCauses()
+    public void RoundTrip_PreservesEmotionCauses()
     {
         // Пункт C аудита: причина эмоции переживает сохранение и восстановление.
+        // Тест переименован из RoundTrip_V8_PreservesEmotionCauses по §9
+        // TASK_implementation_state_integrity_rev1.md: текущая версия формата — 9.
         var engine = CreateEngineWithCauses();
         Assert.Equal(2, engine.GetState(1).CauseOf(EmotionKind.Distress));
         Assert.Equal(3, engine.GetState(1).CauseOf(EmotionKind.Joy));
 
         var snapshot = SnapshotMapper.Capture(engine);
-        Assert.Equal(8, snapshot.Version);
+        Assert.Equal(SnapshotMapper.CurrentVersion, snapshot.Version);
         var npc = snapshot.Npcs.Single(n => n.EntityId == 1);
         Assert.NotNull(npc.EmotionCauses);
         Assert.Equal(EmotionVector.Count, npc.EmotionCauses!.Count);
@@ -62,11 +64,14 @@ public class SnapshotEmotionCausesTests
         // Версия 7 без массива причин читается как «все причины неизвестны», не ломается.
         var engine = CreateEngineWithCauses();
         var current = SnapshotMapper.Capture(engine);
-        // Имитация файла v7: поле emotionCauses отсутствует.
+        // Имитация файла v7: поле emotionCauses отсутствует; поля версии 9 (initial/maxHistory)
+        // тоже снимаются — валидатор снапшота (§10) отклоняет данные, присутствующие вопреки
+        // версионным воротам, поэтому корректная фикстура v7 их не содержит.
         var legacy = current with
         {
             Version = 7,
             Npcs = current.Npcs.Select(n => n with { EmotionCauses = null }).ToList(),
+            Edges = current.Edges.Select(e => e with { Initial = null, MaxHistory = null }).ToList(),
         };
 
         var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(SnapshotJson.Serialize(legacy)));

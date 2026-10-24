@@ -42,7 +42,12 @@ public readonly struct EmotionVector : IEquatable<EmotionVector>
 
     public static readonly EmotionVector Zero = default;
 
-    /// <summary>Вектор с одной ненулевой эмоцией — типичный результат правила триггера (рис. 2 статьи).</summary>
+    /// <summary>
+    /// Вектор с одной ненулевой эмоцией — типичный результат правила триггера (рис. 2 статьи).
+    /// Конечные значения вне [0,1] клампятся; нефинитные (NaN, ±∞) отклоняются
+    /// ArgumentOutOfRangeException — NaN в состоянии недопустим (§5.2
+    /// TASK_implementation_state_integrity_rev1.md).
+    /// </summary>
     public static EmotionVector Single(EmotionKind kind, float intensity)
     {
         var values = new float[Count];
@@ -52,7 +57,7 @@ public readonly struct EmotionVector : IEquatable<EmotionVector>
 
     public float this[EmotionKind kind] => _values is null ? 0f : _values[(int)kind];
 
-    /// <summary>Возвращает новый вектор с изменённой интенсивностью одной эмоции, остальные без изменений.</summary>
+    /// <summary>Возвращает новый вектор с изменённой интенсивностью одной эмоции, остальные без изменений. Нефинитное значение отклоняется ArgumentOutOfRangeException.</summary>
     public EmotionVector With(EmotionKind kind, float intensity)
     {
         var values = new float[Count];
@@ -68,9 +73,16 @@ public readonly struct EmotionVector : IEquatable<EmotionVector>
     /// <summary>
     /// Возвращает новый вектор, в котором все компоненты ниже <paramref name="threshold"/>
     /// обнулены. Используется для порога активации выражаемых эмоций (статья, III-C-3).
+    /// Нефинитный порог отклоняется ArgumentOutOfRangeException.
     /// </summary>
     public EmotionVector Gate(float threshold)
     {
+        if (!float.IsFinite(threshold))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(threshold), threshold, "Порог должен быть конечным числом (NaN и ±∞ недопустимы).");
+        }
+
         var values = new float[Count];
         if (_values is not null)
         {
@@ -83,7 +95,18 @@ public readonly struct EmotionVector : IEquatable<EmotionVector>
         return new EmotionVector(values);
     }
 
-    private static float Clamp(float v) => Math.Clamp(v, 0f, 1f);
+    // Конечные вне [0,1] клампятся (прежняя политика); нефинитные отклоняются явным
+    // исключением — молчаливая подмена NaN нулём запрещена (§5.2).
+    private static float Clamp(float v)
+    {
+        if (!float.IsFinite(v))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(v), v, "Интенсивность эмоции должна быть конечным числом (NaN и ±∞ недопустимы).");
+        }
+
+        return Math.Clamp(v, 0f, 1f);
+    }
 
     // Доступ к компоненте по индексу с трактовкой null-буфера (Zero = default) как Count нулей —
     // нужен покомпонентному равенству и хеш-коду, чтобы Zero (default) равнялся вектору из
@@ -156,7 +179,7 @@ public readonly struct EmotionVector : IEquatable<EmotionVector>
 
         private bool _built;
 
-        /// <summary>Задаёт интенсивность одной эмоции с клампом в [0,1].</summary>
+        /// <summary>Задаёт интенсивность одной эмоции с клампом в [0,1]; нефинитное значение отклоняется ArgumentOutOfRangeException.</summary>
         public Builder Set(EmotionKind kind, float intensity)
         {
             ThrowIfBuilt();

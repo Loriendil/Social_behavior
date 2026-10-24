@@ -33,7 +33,20 @@ internal sealed class EdgeSnapshotJsonConverter : JsonConverter<EdgeSnapshot>
             relationships.Add(ReadRelationship(relationshipElement, ownerId, fromId, toId));
         }
 
-        return new EdgeSnapshot(ownerId, fromId, toId, isHistory, relationships);
+        // Поля версии 9: неизменное начальное значение и граница окна истории.
+        IRelationship? initial = null;
+        if (element.TryGetProperty("initial", out var initialElement) && initialElement.ValueKind == JsonValueKind.Object)
+        {
+            initial = ReadRelationship(initialElement, ownerId, fromId, toId);
+        }
+
+        int? maxHistory = null;
+        if (element.TryGetProperty("maxHistory", out var maxHistoryElement) && maxHistoryElement.ValueKind == JsonValueKind.Number)
+        {
+            maxHistory = maxHistoryElement.GetInt32();
+        }
+
+        return new EdgeSnapshot(ownerId, fromId, toId, isHistory, relationships, initial, maxHistory);
     }
 
     public override void Write(Utf8JsonWriter writer, EdgeSnapshot value, JsonSerializerOptions options)
@@ -50,6 +63,17 @@ internal sealed class EdgeSnapshotJsonConverter : JsonConverter<EdgeSnapshot>
             _registry.Write(writer, relationship, options);
         }
         writer.WriteEndArray();
+        if (value.Initial is not null)
+        {
+            writer.WritePropertyName("initial");
+            _registry.Write(writer, value.Initial, options);
+        }
+
+        if (value.MaxHistory is int maxHistory)
+        {
+            writer.WriteNumber("maxHistory", maxHistory);
+        }
+
         writer.WriteEndObject();
     }
 

@@ -17,9 +17,16 @@ public readonly struct GameEvent
     /// Конструктор от legacy <paramref name="dc"/>. Сохранён для совместимости со старым
     /// кодом и снапшотами; новый код должен использовать явный статус через
     /// <see cref="Occurred"/>, <see cref="Prospective"/> или <see cref="Disconfirmed"/>.
+    /// Конечный dc вне [0,1] клампится; нефинитный (NaN, ±∞) отклоняется
+    /// ArgumentOutOfRangeException (§5.2 TASK_implementation_state_integrity_rev1.md).
     /// </summary>
     public GameEvent(int agentId, ActionId action, int patientId, float dc)
     {
+        if (!float.IsFinite(dc))
+        {
+            throw new ArgumentOutOfRangeException(nameof(dc), dc, "Достоверность должна быть конечным числом.");
+        }
+
         AgentId = agentId;
         Action = action;
         PatientId = patientId;
@@ -32,9 +39,17 @@ public readonly struct GameEvent
     /// (переданное значение игнорируется); <see cref="EventStatus.Occurred"/> — уверенность
     /// обязана быть в (0, 1], иначе <see cref="ArgumentOutOfRangeException"/>;
     /// <see cref="EventStatus.Prospective"/> — клампится в [0, 1].
+    /// Нефинитная уверенность (NaN, ±∞) отклоняется ArgumentOutOfRangeException при любом
+    /// статусе (§5.2 TASK_implementation_state_integrity_rev1.md).
     /// </summary>
     public GameEvent(int agentId, ActionId action, int patientId, EventStatus status, float certainty)
     {
+        if (status != EventStatus.Disconfirmed && !float.IsFinite(certainty))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(certainty), certainty, "Уверенность должна быть конечным числом (NaN и ±∞ недопустимы).");
+        }
+
         AgentId = agentId;
         Action = action;
         PatientId = patientId;

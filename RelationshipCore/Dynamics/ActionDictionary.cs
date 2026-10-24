@@ -8,7 +8,19 @@ public sealed class ActionDictionary
 {
     private readonly Dictionary<int, float> _effects = new();
 
-    public void SetEffect(ActionId action, float effect) => _effects[action.Value] = Math.Clamp(effect, -1f, 1f);
+    /// <summary>
+    /// Конечный эффект вне [-1,1] клампится; нефинитный (NaN, ±∞) отклоняется
+    /// ArgumentOutOfRangeException (§5.2 TASK_implementation_state_integrity_rev1.md).
+    /// </summary>
+    public void SetEffect(ActionId action, float effect)
+    {
+        if (!float.IsFinite(effect))
+        {
+            throw new ArgumentOutOfRangeException(nameof(effect), effect, "Эффект действия должен быть конечным числом.");
+        }
+
+        _effects[action.Value] = Math.Clamp(effect, -1f, 1f);
+    }
 
     /// <summary>Объективный эффект действия ∈ [-1,1]; 0, если действие не описано в словаре.</summary>
     public float GetEffect(ActionId action) => _effects.TryGetValue(action.Value, out var effect) ? effect : 0f;

@@ -11,6 +11,11 @@ namespace RelationshipCore.Edges;
 /// без сдвига массива; буфер растёт удвоением от <see cref="InitialCapacity"/> до
 /// <see cref="MaxHistory"/>, поэтому короткоживущее ребро не платит за верхнюю границу.
 ///
+/// Начальное значение (<see cref="InitialRelationship"/>) хранится ОТДЕЛЬНО от кольцевого
+/// буфера и не вытесняется никогда: «начальное отношение» — это то, из чего выросло всё
+/// остальное, и оно обязано переживать переполнение окна истории
+/// (TASK_implementation_state_integrity_rev1.md, §9).
+///
 /// Совместимо с DeepGraph.AddEdge без каких-либо изменений вызывающего кода: AddEdge вызывает
 /// Relationship-сеттер УЖЕ НАЙДЕННОГО существующего ребра (см. DeepGraph), поэтому если это ребро —
 /// HistoryEdge, а не обычный Edge, то апдейт через throwaway `new Edge(from, to, updated)` (как это
@@ -65,11 +70,21 @@ public sealed class HistoryEdge : IEdge
         To = to;
         _historyView = new HistoryView(this);
         Relationship = relationship;
+        InitialRelationship = relationship;
     }
 
     public INode From { get; }
 
     public INode To { get; }
+
+    /// <summary>
+    /// Неизменное начальное значение ребра (§9 TASK_implementation_state_integrity_rev1.md):
+    /// первое значение, заданное при создании ребра. Живёт вне кольцевого буфера и потому
+    /// не вытесняется при переполнении истории — в отличие от History[0], который после
+    /// вытеснения показывает просто самую старую ИЗ ОСТАВШИХСЯ записей. init-аксессор нужен
+    /// восстановлению из снапшота v9 (начальное значение могло уже выйти из окна истории).
+    /// </summary>
+    public IRelationship InitialRelationship { get; init; }
 
     /// <summary>
     /// Эффективная ёмкость кольца: длина буфера, ограниченная MaxHistory (буфер никогда не растёт
