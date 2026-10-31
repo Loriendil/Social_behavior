@@ -697,7 +697,7 @@ public partial class MainWindow : Window
             }
 
             UpdateFileIndicator();
-            RestoreCollectionsFromSnapshot(result.Snapshot!);
+            RestoreCollectionsFromSnapshot(result.Snapshot!, result.Events);
 
             // П. 5.5: после загрузки снапшота граф очищен (только узлы без рёбер);
             // события сценария восстановлены в таблицу, но автоматически не запускаются.
@@ -863,7 +863,13 @@ public partial class MainWindow : Window
         RebuildAgentOptions();
     }
 
-    public void RestoreCollectionsFromSnapshot(SimulationSnapshot snapshot)
+    /// <summary>
+    /// Восстанавливает UI-коллекции из снапшота. События таблицы строятся из
+    /// <paramref name="events"/>, если передан (нормализованный список из SnapshotRestored —
+    /// для legacy-файлов v2–v4 dc разложен в Status/Certainty); иначе из сырых
+    /// <c>snapshot.Events</c> (путь тестов и прямых вызовов без LoadFromAsync).
+    /// </summary>
+    public void RestoreCollectionsFromSnapshot(SimulationSnapshot snapshot, IReadOnlyList<EventSnapshot>? events = null)
     {
         // Программное восстановление коллекций из снапшота — не редактирование входных
         // данных (§7.1.1): CollectionChanged от перезаполнения таблиц взводит
@@ -912,8 +918,9 @@ public partial class MainWindow : Window
         // есть: призрачное ребро честно отображается отмеченной строкой, миграции нет.
         RebuildInitialRelationRows();
 
-        // События сценария сохраняются в снапшоте (опционально, с версии 2).
-        foreach (var evt in snapshot.Events ?? Array.Empty<EventSnapshot>())
+        // События сценария сохраняются в снапшоте (опционально, с версии 2); legacy-файлы
+        // v2–v4 приходят уже нормализованными из SnapshotRestored (см. параметр events).
+        foreach (var evt in events ?? snapshot.Events ?? Array.Empty<EventSnapshot>())
         {
             Events.Add(new EventRow
             {

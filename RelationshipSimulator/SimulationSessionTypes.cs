@@ -47,12 +47,16 @@ public sealed record RunResult(string Summary, bool ResetBeforeRun, string? Erro
     public int SkippedCount { get; } = SkippedCount;
 }
 
-/// <summary>Результат LoadFrom: успех/ошибка; при успехе — восстановленный снапшот (для заполнения UI-коллекций).</summary>
-public sealed record LoadResult(SimulationSnapshot? Snapshot, string? Error)
+/// <summary>
+/// Результат LoadFrom: успех/ошибка; при успехе — восстановленный снапшот (для заполнения
+/// UI-коллекций) и нормализованные события сценария (для legacy-файлов v2–v4 отличаются от
+/// сырых: dc раскладывается в Status/Certainty — см. SnapshotMapper.Restore).
+/// </summary>
+public sealed record LoadResult(SimulationSnapshot? Snapshot, string? Error, IReadOnlyList<EventSnapshot>? Events = null)
 {
     public bool Success => Error is null && Snapshot is not null;
 
-    public static LoadResult Ok(SimulationSnapshot snapshot) => new(snapshot, null);
+    public static LoadResult Ok(SimulationSnapshot snapshot, IReadOnlyList<EventSnapshot> events) => new(snapshot, null, events);
 
     public static LoadResult Fail(string error) => new(null, error);
 }

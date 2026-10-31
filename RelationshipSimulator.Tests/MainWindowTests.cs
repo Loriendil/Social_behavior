@@ -2754,4 +2754,59 @@ public class MainWindowTests
             Assert.False(window.Session.Engine.RelayRumor(3, 2, gone, 1f));
         });
     }
+
+    [Fact]
+    public void LoadLegacyV3_EventsNormalizedInTableAndBaseline()
+    {
+        // TASK_legacy_events_normalize_rev1.md: события снапшотов v2–v4 (dc без Status/Kind)
+        // восстанавливаются в таблицу «Сценарий» НОРМАЛИЗОВАННЫМИ (dc раскладывается в
+        // Status/Certainty), а не сырыми значениями по умолчанию; префиксное сравнение
+        // идемпотентного «Продолжить» работает с тем же представлением.
+        const string json = """
+        {
+          "version": 3,
+          "nodeIds": [1, 2],
+          "edges": [],
+          "npcs": [
+            { "entityId": 1, "extraversion": 0, "neuroticism": 0, "emotions": [0,0,0,0,0,0,0,0,0,0], "lastUpdateTime": 0, "attitudes": [], "praises": [] },
+            { "entityId": 2, "extraversion": 0, "neuroticism": 0, "emotions": [0,0,0,0,0,0,0,0,0,0], "lastUpdateTime": 0, "attitudes": [], "praises": [] }
+          ],
+          "actions": [],
+          "events": [
+            { "perceiverId": 1, "agentId": 2, "actionId": 1, "patientId": 1, "dc": 1, "time": 0 },
+            { "perceiverId": 1, "agentId": 2, "actionId": 1, "patientId": 1, "dc": 0.5, "time": 1 },
+            { "perceiverId": 1, "agentId": 2, "actionId": 1, "patientId": 1, "dc": 0, "time": 2 }
+          ]
+        }
+        """;
+
+        RunInSta(() =>
+        {
+            using var tempFile = new TempFile();
+            File.WriteAllText(tempFile.Path, json);
+
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            var result = window.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            window.RestoreCollectionsFromSnapshot(result.Snapshot!, result.Events);
+
+            // Таблица содержит нормализованные статусы и уверенности.
+            Assert.Equal(3, window.Events.Count);
+            Assert.Equal((EventStatus.Occurred, 1f), (window.Events[0].Status, window.Events[0].Certainty));
+            Assert.Equal((EventStatus.Prospective, 0.5f), (window.Events[1].Status, window.Events[1].Certainty));
+            Assert.Equal((EventStatus.Disconfirmed, 0f), (window.Events[2].Status, window.Events[2].Certainty));
+
+            // «Продолжить» с нетронутой таблицей — no-op: префикс распознан, ничего не
+            // применяется повторно (состояние побитово то же).
+            string beforeJson = SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine));
+            var continued = window.Session.RunScenario(window.Events, reset: false);
+            Assert.True(continued.Success);
+            Assert.Equal(3, continued.SkippedCount);
+            string afterJson = SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine));
+            Assert.Equal(beforeJson, afterJson);
+        });
+    }
 }

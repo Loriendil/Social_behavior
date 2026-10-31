@@ -750,10 +750,13 @@ public sealed class SimulationSession
             _lastConfig = SessionConfig.Empty;
             // Baseline replay графика — восстановленное состояние снапшота (§7.2.2):
             // _lastEvents после загрузки пуст, а новые события (Continue) реплеятся поверх
-            // загруженного состояния, а не поверх пустого конфига.
-            _replayBaseline = snapshot;
+            // загруженного состояния, а не поверх пустого конфига. События baseline хранятся
+            // НОРМАЛИЗОВАННЫМИ (restored.Events): для legacy-файлов v2–v4 dc раскладывается
+            // в Status/Certainty, и префиксное сравнение «Продолжить» обязано сравнивать
+            // таблицу с тем же представлением (TASK_legacy_events_normalize_rev1.md).
+            _replayBaseline = snapshot with { Events = restored.Events };
 
-            return LoadResult.Ok(snapshot);
+            return LoadResult.Ok(snapshot, restored.Events);
         }
         catch (Exception ex)
         {
@@ -778,7 +781,7 @@ public sealed class SimulationSession
         _nextEntityId = snapshot.NodeIds.Count > 0 ? snapshot.NodeIds.Max() + 1 : 1;
         _nextActionId = snapshot.Actions.Count > 0 ? snapshot.Actions.Max(a => a.ActionId) + 1 : 1;
         _lastConfig = SessionConfig.Empty;
-        _replayBaseline = snapshot; // baseline replay — загруженное состояние (§7.2.2)
+        _replayBaseline = snapshot with { Events = restored.Events }; // baseline — с нормализованными событиями (см. LoadFromAsync)
     }
 
     /// <summary>Все собранные семплы эмоций (для графика во времени).</summary>
