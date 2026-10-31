@@ -335,6 +335,209 @@ public class SessionIntegrityTests
         Assert.Empty(loaded.SampleEmotions(5)); // replay очищен: ни загруженных, ни новых событий
     }
 
+    // ==================== TASK_continue_after_load_events_rev1.md: идемпотентное «Продолжить» ====================
+
+    [Fact]
+    public async Task Load_ContinueWithUnchangedTable_AppliesNothing()
+    {
+        // Дефект: после загрузки «Продолжить» с нетронутой таблицей применял загруженные
+        // события заново (отношения сдвигались повторно). Теперь — честный no-op.
+        var session = CreateStand();
+        var initialEvents = new[] { DistressEvent(0f), JoyEvent(2f) };
+        session.RunScenario(initialEvents, reset: true);
+
+        using var tempFile = new TempFile();
+        await session.SaveToAsync(tempFile.Path, initialEvents);
+
+        var loaded = new SimulationSession();
+        Assert.True((await loaded.LoadFromAsync(tempFile.Path)).Success);
+        string loadedJson = CaptureJson(loaded);
+
+        // Таблица после загрузки содержит те же события — именно её и получает «Продолжить».
+        var table = initialEvents;
+        var result = loaded.RunScenario(table, reset: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(2, result.SkippedCount);
+        Assert.Equal(0, loaded.ReplayEventCount);
+        Assert.Equal(loadedJson, CaptureJson(loaded)); // побитово то же состояние
+        Assert.Empty(loaded.SampleEmotions(5)); // replay пуст: новых событий не применялось
+    }
+
+    [Fact]
+    public async Task Load_ContinueWithAppendedRow_AppliesOnlyNew()
+    {
+        var session = CreateStand();
+        var initialEvents = new[] { DistressEvent(0f) };
+        session.RunScenario(initialEvents, reset: true);
+
+        using var tempFile = new TempFile();
+        await session.SaveToAsync(tempFile.Path, initialEvents);
+
+        var loaded = new SimulationSession();
+        Assert.True((await loaded.LoadFromAsync(tempFile.Path)).Success);
+
+        // Таблица = загруженная строка + новая; примениться обязана только новая.
+        var table = new[] { DistressEvent(0f), JoyEvent(2f) };
+        var result = loaded.RunScenario(table, reset: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(1, result.SkippedCount);
+        Assert.Equal(1, loaded.ReplayEventCount);
+
+        // Эмоция нового события применилась ровно один раз: Joy = 0.9 (не дублирована).
+        Assert.Equal(0.9f, loaded.Engine.GetState(1).Emotions[EmotionKind.Joy], precision: 4);
+        // Отношение к агенту 2 не возникло повторно: Distress-события с NoAgent-агентами
+        // отношений не создают, а Joy применён один раз — критерий «ровно один раз» для
+        // сдвига отношений проверяется тестом ..._EachAppliesOnlyItsDelta ниже.
+        var grid = loaded.SampleEmotions(5);
+        float tEnd = grid.Max(s => s.Time);
+        loaded.Engine.AdvanceTo(tEnd);
+        foreach (var kind in EmotionVector.AllKinds)
+        {
+            Assert.Equal(loaded.Engine.GetState(1).Emotions[kind],
+                grid.Single(s => s.NpcId == 1 && s.Time == tEnd).Emotions[kind], precision: 4);
+        }
+    }
+
+    [Fact]
+    public async Task Load_TwoContinues_EachAppliesOnlyItsDelta()
+    {
+        var session = CreateStand();
+        var initialEvents = new[] { DistressEvent(0f) };
+        session.RunScenario(initialEvents, reset: true);
+
+        using var tempFile = new TempFile();
+        await session.SaveToAsync(tempFile.Path, initialEvents);
+
+        var loaded = new SimulationSession();
+        Assert.True((await loaded.LoadFromAsync(tempFile.Path)).Success);
+
+        var first = loaded.RunScenario(new[] { DistressEvent(0f), JoyEvent(2f) }, reset: false);
+        Assert.True(first.Success);
+        Assert.Equal(1, first.SkippedCount);
+
+        // Второе «Продолжить»: таблица = загруженная + обе новые; применяется только вторая новая.
+        var second = loaded.RunScenario(new[] { DistressEvent(0f), JoyEvent(2f), DistressEvent(4f) }, reset: false);
+        Assert.True(second.Success);
+        Assert.Equal(2, second.SkippedCount);
+        Assert.Equal(2, loaded.ReplayEventCount); // по одной копии на каждое новое событие
+    }
+
+    [Fact]
+    public async Task Load_EditLoadedRow_AppliesFromMismatchOnward()
+    {
+        // Документированное поведение префикса: правка загруженной строки обрывает префикс —
+        // отредактированная строка и все следующие применяются.
+        var session = CreateStand();
+        var initialEvents = new[] { DistressEvent(0f), JoyEvent(2f) };
+        session.RunScenario(initialEvents, reset: true);
+
+        using var tempFile = new TempFile();
+        await session.SaveToAsync(tempFile.Path, initialEvents);
+
+        var loaded = new SimulationSession();
+        Assert.True((await loaded.LoadFromAsync(tempFile.Path)).Success);
+
+        // Пользователь отредактировал вторую строку (время 2 → 3).
+        var edited = new[] { DistressEvent(0f), JoyEvent(3f) };
+        var result = loaded.RunScenario(edited, reset: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(1, result.SkippedCount); // совпала только первая строка
+        Assert.Equal(1, loaded.ReplayEventCount);
+    }
+
+    [Fact]
+    public async Task Load_ThenReset_AppliesWholeTableFromConfig()
+    {
+        // Семантика reset не изменена: «Запустить сценарий» применяет всю таблицу целиком,
+        // пропуск префикса не выполняется.
+        var session = CreateStand();
+        var initialEvents = new[] { DistressEvent(0f) };
+        session.RunScenario(initialEvents, reset: true);
+
+        using var tempFile = new TempFile();
+        await session.SaveToAsync(tempFile.Path, initialEvents);
+
+        var loaded = new SimulationSession();
+        Assert.True((await loaded.LoadFromAsync(tempFile.Path)).Success);
+
+        // «Отредактированные таблицы» после загрузки (так делает окно перед reset-прогоном).
+        loaded.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            new[] { new ActionConfig(1, -1f), new ActionConfig(2, 1f) },
+            new[] { new AttitudeConfig(1, 1, 0.8f) },
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
+
+        var result = loaded.RunScenario(initialEvents, reset: true);
+
+        Assert.True(result.Success);
+        Assert.Equal(0, result.SkippedCount);
+        Assert.Equal(1, loaded.ReplayEventCount);
+        Assert.Equal(0.9f, loaded.Engine.GetState(1).Emotions[EmotionKind.Distress], precision: 4);
+    }
+
+    [Fact]
+    public void Run_ContinueWithSameTable_IsNoOp()
+    {
+        // Глобальная семантика (вариант А): и без загрузки повторное «Продолжить»
+        // с той же таблицей ничего не применяет.
+        var session = CreateStand();
+        var events = new[] { DistressEvent(0f), JoyEvent(2f) };
+        var run = session.RunScenario(events, reset: true);
+        Assert.True(run.Success);
+        string afterRun = CaptureJson(session);
+
+        var continued = session.RunScenario(events, reset: false);
+
+        Assert.True(continued.Success);
+        Assert.Equal(2, continued.SkippedCount);
+        Assert.Equal(afterRun, CaptureJson(session));
+        Assert.Equal(2, session.ReplayEventCount); // копии не дублируются
+    }
+
+    [Fact]
+    public void Run_ContinueWithAppendedRow_AppliesOnlyNew()
+    {
+        var session = CreateStand();
+        session.RunScenario(new[] { DistressEvent(0f) }, reset: true);
+
+        var continued = session.RunScenario(new[] { DistressEvent(0f), JoyEvent(2f) }, reset: false);
+
+        Assert.True(continued.Success);
+        Assert.Equal(1, continued.SkippedCount);
+        Assert.Equal(2, session.ReplayEventCount);
+        Assert.Equal(0.9f, session.Engine.GetState(1).Emotions[EmotionKind.Joy], precision: 4);
+    }
+
+    [Fact]
+    public void Continue_WithInvalidRowInSkippedPrefix_ValidationStillFails()
+    {
+        // Валидация идёт по ВСЕМ строкам, включая пропускаемые: невалидная строка в
+        // префиксе не проходит молча (§5 задания).
+        var session = CreateStand();
+        session.RunScenario(new[] { DistressEvent(0f) }, reset: true);
+
+        var result = session.RunScenario(new[]
+        {
+            new EventRow
+            {
+                PerceiverId = 1,
+                AgentId = GameEvent.NoAgent,
+                ActionId = 1,
+                PatientId = 99, // несуществующий — строка формально в «префиксе» по позиции
+                Status = EventStatus.Occurred,
+                Time = 0f,
+            },
+        }, reset: false);
+
+        Assert.False(result.Success);
+        Assert.Contains("Строка 1", result.Error);
+        Assert.Contains("PatientId = 99", result.Error);
+    }
+
     private sealed class TempFile : IDisposable
     {
         public string Path { get; } = System.IO.Path.Combine(

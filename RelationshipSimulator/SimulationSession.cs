@@ -331,9 +331,63 @@ public sealed class SimulationSession
     }
 
     /// <summary>
+    /// Длина наибольшего префикса <paramref name="events"/>, совпадающего по значению с уже
+    /// применёнными событиями: события загруженного снапшота (если baseline — снапшот) плюс
+    /// накопленные <see cref="_lastEvents"/>. Совпадение — по всем полям шага, Dc не
+    /// сравнивается (вычисляемое). Правка/удаление/перестановка строки обрывает префикс
+    /// в точке расхождения (идемпотентное «Продолжить»,
+    /// TASK_continue_after_load_events_rev1.md).
+    /// </summary>
+    private int ComputeAppliedPrefixLength(IReadOnlyList<EventRow> events)
+    {
+        int baselineCount = _replayBaseline?.Events?.Count ?? 0;
+        int appliedCount = baselineCount + _lastEvents.Count;
+        int length = Math.Min(events.Count, appliedCount);
+        for (int i = 0; i < length; i++)
+        {
+            bool matches = i < baselineCount
+                ? SameStep(events[i], _replayBaseline!.Events![i])
+                : SameStep(events[i], _lastEvents[i - baselineCount]);
+            if (!matches)
+            {
+                return i;
+            }
+        }
+
+        return length;
+    }
+
+    /// <summary>Один и тот же шаг сценария по всем значимым полям (Kind, участники, статус, уверенность, время).</summary>
+    private static bool SameStep(EventRow row, EventSnapshot snap) =>
+        row.Kind == snap.Kind &&
+        row.PerceiverId == snap.PerceiverId &&
+        row.AgentId == snap.AgentId &&
+        row.ActionId == snap.ActionId &&
+        row.PatientId == snap.PatientId &&
+        row.Status == snap.Status &&
+        row.Certainty == snap.Certainty &&
+        row.Time == snap.Time;
+
+    private static bool SameStep(EventRow a, EventRow b) =>
+        a.Kind == b.Kind &&
+        a.PerceiverId == b.PerceiverId &&
+        a.AgentId == b.AgentId &&
+        a.ActionId == b.ActionId &&
+        a.PatientId == b.PatientId &&
+        a.Status == b.Status &&
+        a.Certainty == b.Certainty &&
+        a.Time == b.Time;
+
+    /// <summary>
     /// Прогоняет события сценария через движок. При reset=true предварительно откатывается к
     /// последнему конфигу (ResetPreservingConfig), обеспечивая идемпотентность повторных запусков.
     /// Возвращает RunResult со сводкой эмоций/отношений; при ошибке — RunResult с Error.
+    ///
+    /// Идемпотентное «Продолжить» (TASK_continue_after_load_events_rev1.md): без reset
+    /// пропускается наибольший префикс таблицы, совпадающий по значению с уже применёнными
+    /// событиями (загруженные события снапшота + накопленные <see cref="_lastEvents"/>) —
+    /// применяются только новые строки, ровно по одному разу. Валидация при этом выполняется
+    /// для ВСЕХ строк, включая пропускаемые.
     ///
     /// Атомарность (§8 TASK_implementation_state_integrity_rev1.md): сначала валидируются ВСЕ
     /// строки, затем прогон идёт на временной копии состояния (снапшот → восстановление), и
@@ -355,12 +409,17 @@ public sealed class SimulationSession
             _lastEvents.Clear();
         }
 
+        // Валидация ВСЕХ строк, включая пропускаемые ниже: невалидная строка не должна
+        // проходить молча только потому, что она попала в уже применённый префикс.
         var validationError = ValidateEvents(Engine, Graph, events);
         if (validationError is not null)
         {
             return new RunResult(string.Empty, reset,
                 $"{validationError}\n\n{UnknownEntityIdHint}");
         }
+
+        int skipCount = reset ? 0 : ComputeAppliedPrefixLength(events);
+        var eventsToApply = skipCount > 0 ? events.Skip(skipCount).ToList() : events;
 
         try
         {
@@ -377,7 +436,7 @@ public sealed class SimulationSession
             // все восприятия момента (обновляют состояния), вторая — все наблюдения (читают уже
             // обновлённые состояния). OrderBy в LINQ стабилен: порядок равновременных шагов
             // на результат не влияет (пункт F аудита).
-            foreach (var moment in events.OrderBy(r => r.Time).GroupBy(r => r.Time))
+            foreach (var moment in eventsToApply.OrderBy(r => r.Time).GroupBy(r => r.Time))
             {
                 workingEngine.BeginInteractionStep();
                 // НЕ finally (§8.4): при исключении внутри момента накопленные _stepDeltas
@@ -425,14 +484,15 @@ public sealed class SimulationSession
             Actions = working.Actions;
             Engine = workingEngine;
             _emotionSamples.AddRange(newSamples);
-            // Ровно одна копия событий, и только после успешного прогона (§8.5).
-            _lastEvents.AddRange(events);
+            // Ровно одна копия применённых событий, и только после успешного прогона (§8.5).
+            // Пропущенный префикс уже учтён в baseline/_lastEvents — дублировать его нельзя.
+            _lastEvents.AddRange(eventsToApply);
 
             var sb = new StringBuilder(BuildResultsSummary(RegisteredNpcIds));
             // Строка режима запуска («сброшено»/«накоплено») дописывается окном: с устранением
             // двойного сброса (Б1) сессия от окна всегда получает reset: false и не знает,
             // какую кнопку нажал пользователь.
-            return new RunResult(sb.ToString(), reset, null, diagnostics);
+            return new RunResult(sb.ToString(), reset, null, diagnostics, skipCount);
         }
         catch (InvalidOperationException ex)
         {

@@ -1042,9 +1042,21 @@ public partial class MainWindow : Window
         // правки таблиц после прогона уходили в объект, которого никто не видит.
         var result = _session.RunScenario(Events, reset: false);
         _lastRunError = result.Error; // показывается на месте графика (§5.1.4)
-        ResultsText.Text = result.Success
+        string text = result.Success
             ? FormatRunResult(result, reset)
             : $"Ошибка: {result.Error}";
+
+        // Идемпотентное «Продолжить» (TASK_continue_after_load_events_rev1.md): сообщаем,
+        // что часть строк пропущена как уже применённые, иначе no-op выглядит как поломка.
+        if (result.Success && result.SkippedCount > 0)
+        {
+            int applied = Events.Count - result.SkippedCount;
+            text += applied == 0
+                ? "\n[Новых событий нет: все строки уже применены — состояние не изменено]"
+                : $"\n[Пропущено уже применённых: {result.SkippedCount}; применено новых: {applied}]";
+        }
+
+        ResultsText.Text = text;
 
         if (result.Success)
         {

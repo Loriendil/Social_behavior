@@ -31,13 +31,20 @@ public sealed record EmotionSample(int NpcId, float Time, EmotionVector Emotions
 /// (почему эмоции нулевые) и подпороговые потенциалы гейта возникновения (ADR-013, п. 8);
 /// пустой список, если диагностировать нечего.
 /// </summary>
-public sealed record RunResult(string Summary, bool ResetBeforeRun, string? Error, IReadOnlyList<string>? Diagnostics = null)
+public sealed record RunResult(string Summary, bool ResetBeforeRun, string? Error, IReadOnlyList<string>? Diagnostics = null, int SkippedCount = 0)
 {
     public bool Success => Error is null;
 
     /// <summary>Диагностика нулевых эмоций; никогда не null (пустой список по умолчанию).</summary>
     public IReadOnlyList<string> Diagnostics { get; } =
         Diagnostics ?? (IReadOnlyList<string>)Array.Empty<string>();
+
+    /// <summary>
+    /// Сколько строк таблицы пропущено как уже применённые (идемпотентное «Продолжить»,
+    /// TASK_continue_after_load_events_rev1.md). 0 при reset-прогоне (он применяет всю
+    /// таблицу) и при ошибке.
+    /// </summary>
+    public int SkippedCount { get; } = SkippedCount;
 }
 
 /// <summary>Результат LoadFrom: успех/ошибка; при успехе — восстановленный снапшот (для заполнения UI-коллекций).</summary>
