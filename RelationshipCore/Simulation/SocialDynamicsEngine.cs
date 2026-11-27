@@ -37,11 +37,30 @@ public sealed class SocialDynamicsEngine
     /// </summary>
     public EmotionThresholds Thresholds { get; set; }
 
+    private int _maxRumorsPerNpc = 256;
+
     /// <summary>
     /// Максимальное количество слухов, которое один NPC может хранить одновременно.
     /// При превышении вытесняются самые старые по <see cref="KnowledgeItem.Time"/>.
+    /// Допустимы 0 («не хранить записей» — вытеснение удаляет каждую принятую запись
+    /// вместе с её ребром знания) и положительные значения; отрицательный лимит
+    /// отклоняется <see cref="ArgumentOutOfRangeException"/>, ранее установленное
+    /// значение при этом сохраняется (C-02).
     /// </summary>
-    public int MaxRumorsPerNpc { get; set; } = 256;
+    public int MaxRumorsPerNpc
+    {
+        get => _maxRumorsPerNpc;
+        set
+        {
+            if (value < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value,
+                    "Лимит слухов не может быть отрицательным; 0 означает «не хранить записи».");
+            }
+
+            _maxRumorsPerNpc = value;
+        }
+    }
 
     /// <summary>
     /// Все зарегистрированные NPC в порядке возрастания EntityId. Метод (не свойство), т.к.

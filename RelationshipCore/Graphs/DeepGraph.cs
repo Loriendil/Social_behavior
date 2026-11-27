@@ -91,11 +91,20 @@ public class DeepGraph : Graph
         AddDirectEdge(new Edge(to, from, reverseRelationship));
     }
 
-    /// <summary>Все рёбра, хранящиеся у узла (и прямые, и косвенные).</summary>
+    /// <summary>
+    /// Все рёбра, хранящиеся у узла (и прямые, и косвенные) — живое read-only представление
+    /// внутреннего списка (A-01): оно отражает последующие изменения через API графа и не
+    /// копирует рёбра, но изменить через него хранилище нельзя — результат не является
+    /// List&lt;IEdge&gt;, а попытка мутации через <see cref="IList{IEdge}"/> бросает
+    /// NotSupportedException и не трогает ни основной словарь рёбер, ни
+    /// <see cref="_edgesByTarget"/>. Для отсутствующего узла возвращает уже готовое пустое
+    /// представление <see cref="Graph.EdgesOf"/>.
+    /// </summary>
     public IReadOnlyList<IEdge> GetEdges(INode node)
     {
         ArgumentNullException.ThrowIfNull(node);
-        return EdgesOf(node);
+        var edges = EdgesOf(node);
+        return edges is List<IEdge> list ? list.AsReadOnly() : edges;
     }
 
     /// <summary>
@@ -199,10 +208,20 @@ public class DeepGraph : Graph
             .ToList();
     }
 
+    /// <summary>
+    /// Удаляет ребро, хранящееся у owner, по ссылке на IEdge. Неизвестный владелец —
+    /// no-op с результатом false (C-01): узел не регистрируется, Count и обратный индекс
+    /// не меняются. Рёбра удаляются только у зарегистрированных владельцев.
+    /// </summary>
     public bool RemoveEdge(INode owner, IEdge edge)
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(edge);
+        if (!IsGraphed(owner))
+        {
+            return false;
+        }
+
         bool removed = MutableEdgesOf(owner).Remove(edge);
         if (removed)
         {

@@ -61,12 +61,18 @@ public sealed class SimulationSession
     /// Добавляет NPC со следующим свободным EntityId; возвращает присвоенный id. AddNodeOrThrow
     /// (E4-K5) — если EntityId случайно занят (напр., не-NPC узлом после загрузки), бросает
     /// ArgumentException вместо молчаливого наследования чужого узла (E6-W3).
+    /// Порядок операций — без rollback (A-02): сначала узел в граф, затем регистрация NPC,
+    /// и только после обеих операций — продвижение _nextEntityId. Единственная операция,
+    /// способная бросить (коллизия id), идёт первой, до любых мутаций: сессия остаётся
+    /// неизменной (реестр движка, граф и счётчик id), и после освобождения id повторный
+    /// AddNpc выдаёт его же.
     /// </summary>
     public int AddNpc()
     {
-        int entityId = _nextEntityId++;
-        Engine.RegisterNpc(entityId);
+        int entityId = _nextEntityId;
         Graph.AddNodeOrThrow(new Node(entityId)); // без узла Perceive бросит исключение
+        Engine.RegisterNpc(entityId);
+        _nextEntityId = entityId + 1;
         return entityId;
     }
 

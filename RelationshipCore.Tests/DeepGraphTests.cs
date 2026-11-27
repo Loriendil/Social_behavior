@@ -320,4 +320,49 @@ public class DeepGraphTests
         Assert.False(graph.RemoveEdge(alice, alice, bob, typeof(SocialRelation)));
         Assert.Equal(0, graph.RemoveEdges(alice, alice, bob));
     }
+
+    [Fact]
+    public void GetEdges_ReturnedView_CannotMutateGraphOrReverseIndex()
+    {
+        // A-01: GetEdges(INode) возвращает живое read-only представление внутреннего списка,
+        // а не сам List<IEdge> — мутация хранилища через приведение результата не проходит:
+        // попытка бросает NotSupportedException и не меняет ни список рёбер, ни _edgesByTarget.
+        var graph = new DeepGraph();
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var edge = new Edge(alice, bob, Friend);
+        graph.AddDirectEdge(edge);
+
+        var view = graph.GetEdges(alice);
+
+        Assert.IsNotType<List<IEdge>>(view);
+        var mutableView = Assert.IsAssignableFrom<IList<IEdge>>(view);
+        Assert.Throws<NotSupportedException>(() => mutableView.Remove(edge));
+
+        // Попытка мутации ничего не изменила: ребро на месте, обратный индекс отвечает.
+        Assert.Single(graph.GetEdges(alice));
+        Assert.Equal(alice.EntityId, Assert.Single(graph.WithRelationshipTo(bob, Friend)).EntityId);
+
+        // Представление живое (без защитной копии): рёбра, добавленные позже через API
+        // графа, видны в ранее выданном view.
+        var carol = new Node(3);
+        graph.AddDirectEdge(new Edge(alice, carol, Enemy));
+        Assert.Equal(2, view.Count);
+    }
+
+    [Fact]
+    public void RemoveEdge_UnknownOwner_DoesNotRegisterOwner()
+    {
+        // C-01: удаление ребра у владельца, которого нет в графе, — no-op: RemoveEdge не
+        // должен побочно регистрировать узел (через MutableEdgesOf), меняя Count графа.
+        var graph = new DeepGraph();
+        var stranger = new Node(1);
+        var edge = new Edge(stranger, new Node(2), Friend);
+
+        bool removed = graph.RemoveEdge(stranger, edge);
+
+        Assert.False(removed);
+        Assert.Equal(0, graph.Count);
+        Assert.Null(graph.GetNode(stranger.EntityId));
+    }
 }

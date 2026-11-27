@@ -110,6 +110,28 @@ public class SessionTests
     }
 
     [Fact]
+    public void AddNpc_GraphIdCollision_LeavesSessionUnchanged()
+    {
+        // A-02: коллизия EntityId в AddNpc бросает ArgumentException (AddNodeOrThrow) и не
+        // оставляет частичной мутации — ни NPC в реестре движка, ни потреблённого _nextEntityId.
+        var session = new SimulationSession();
+        var strangerNode = new Node(1);
+        session.Graph.AddNode(strangerNode); // чужой узел занимает первый свободный id
+
+        Assert.Throws<ArgumentException>(() => session.AddNpc());
+
+        // Сессия не изменилась: реестр пуст, чужой узел цел (по ссылке), число узлов прежнее.
+        Assert.Empty(session.RegisteredNpcIds);
+        Assert.Same(strangerNode, session.Graph.GetNode(1));
+        Assert.Equal(1, session.Graph.Count);
+
+        // Счётчик id не был потреблён ошибкой: после освобождения id следующий AddNpc выдаёт 1.
+        Assert.True(session.Graph.RemoveNode(strangerNode));
+        int retriedId = session.AddNpc();
+        Assert.Equal(1, retriedId);
+    }
+
+    [Fact]
     public void RunScenario_Reset_ProducesIdenticalState()
     {
         // E1-W4: идемпотентный повторный запуск с reset даёт идентичное состояние.

@@ -254,4 +254,35 @@ public class ActionKnowledgeKeyTests
 
         Assert.True(accepted);
     }
+
+    [Fact]
+    public void MaxRumorsPerNpc_NegativeValue_ThrowsAndPreservesLimit()
+    {
+        // C-02: отрицательный лимит запрещён контрактом: ArgumentOutOfRangeException,
+        // ранее установленный лимит сохраняется.
+        var (engine, _) = CreateStand();
+        engine.MaxRumorsPerNpc = 3;
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => engine.MaxRumorsPerNpc = -1);
+        Assert.Equal(3, engine.MaxRumorsPerNpc);
+    }
+
+    [Fact]
+    public void MaxRumorsPerNpc_Zero_StoresNoKnowledgeOrKnowledgeEdge()
+    {
+        // C-02, семантика нуля (существующее поведение, фиксируется стражем): 0 — «не хранить
+        // записей». Знание проходит принятие (ReceiveRumor возвращает true, алгоритм не
+        // меняется), но вытеснение немедленно удаляет и запись хранилища, и ребро знания
+        // в графе — рассинхрон «запись есть, ребра нет» не возникает.
+        var (engine, graph) = CreateStand();
+        engine.MaxRumorsPerNpc = 0;
+
+        var item = new KnowledgeItem(1, 2, new ActionKnowledge(1, Hit.Value, 2), certainty: 1f, sourceId: 1, time: 0f);
+        Assert.True(engine.ReceiveRumor(3, item, time: 0f));
+
+        Assert.Empty(engine.RumorsOf(3));
+        var owner = graph.GetNode(3)!;
+        Assert.DoesNotContain(graph.GetEdges(owner, graph.GetNode(1)!, graph.GetNode(2)!),
+            e => e.Relationship is ActionKnowledge);
+    }
 }
