@@ -100,6 +100,52 @@ public sealed class SimulationSession
         return removed;
     }
 
+    /// <summary>
+    /// Добавляет объект (не-NPC узел графа: предмет, локация — ветвь Attraction этапа B)
+    /// со следующим свободным EntityId; возвращает присвоенный id. Узел добавляется БЕЗ
+    /// регистрации в движке: у объекта нет состояния модели (личность, эмоции, оценки) —
+    /// есть только узел, к которому NPC могут испытывать attitude. Идентификаторы делят
+    /// единое пространство с NPC и не перевыдаются после удаления. Порядок без rollback —
+    /// как в <see cref="AddNpc"/> (A-02): узел первым, продвижение счётчика последним.
+    /// </summary>
+    public int AddObject()
+    {
+        int entityId = _nextEntityId;
+        Graph.AddNodeOrThrow(new Node(entityId));
+        _nextEntityId = entityId + 1;
+        return entityId;
+    }
+
+    /// <summary>
+    /// Удаляет объект из движка и графа (каскад — по образцу <see cref="RemoveNpc"/>: у
+    /// остальных владельцев удаляются рёбра и записи знаний, где объект участвует) и
+    /// вычищает его из последнего конфига, чтобы RunScenario(reset: true) не воскрешал
+    /// удалённый объект. Идентификатор не перевыдаётся. Возвращает false, если узла нет.
+    /// </summary>
+    public bool RemoveObject(int entityId)
+    {
+        bool removed = Engine.RemoveObject(entityId);
+        if (removed)
+        {
+            _lastConfig = _lastConfig with
+            {
+                Objects = (_lastConfig.Objects ?? Array.Empty<int>())
+                    .Where(id => id != entityId)
+                    .ToList(),
+            };
+        }
+
+        return removed;
+    }
+
+    /// <summary>Идентификаторы всех не-NPC узлов графа (объектов) в порядке возрастания.</summary>
+    public IReadOnlyList<int> Objects =>
+        Graph.Nodes
+            .Select(node => node.EntityId)
+            .Where(id => !Engine.TryGetState(id, out _))
+            .OrderBy(id => id)
+            .ToList();
+
     /// <summary>Добавляет действие со следующим свободным ActionId (effect=0); возвращает id.</summary>
     public int AddAction()
     {
@@ -172,13 +218,17 @@ public sealed class SimulationSession
     /// последний применённый конфиг (основа для RunScenario(reset=true)). Сэмплы эмоций чистятся.
     /// Baseline replay возвращается к конфигурации таблиц (§7.2.1): загруженный ранее снапшот
     /// больше не является отправной точкой графика.
+    /// Объекты (не-NPC узлы, этап B) передаются списком идентификаторов и пересоздаются
+    /// обычными узлами графа — без регистрации в движке; аддитивный параметр с умолчанием
+    /// «пусто», существующие вызовы не меняются.
     /// </summary>
     public void ResetPreservingConfig(
         IReadOnlyList<NpcConfig> npcs,
         IReadOnlyList<ActionConfig> actions,
         IReadOnlyList<AttitudeConfig> attitudes,
         IReadOnlyList<PraiseConfig> praises,
-        IReadOnlyList<InitialRelationConfig> initialRelations)
+        IReadOnlyList<InitialRelationConfig> initialRelations,
+        IReadOnlyList<int>? objects = null)
     {
         Graph = new DeepGraph();
         Actions = new ActionDictionary();
@@ -187,6 +237,8 @@ public sealed class SimulationSession
         _lastEvents.Clear();
         _replayBaseline = null;
 
+        var objectIds = objects ?? Array.Empty<int>();
+
         var npcIds = new HashSet<int>();
         foreach (var npc in npcs)
         {
@@ -194,6 +246,14 @@ public sealed class SimulationSession
             state.Personality = new Personality(npc.Extraversion, npc.Neuroticism);
             Graph.AddNodeOrThrow(new Node(npc.EntityId));
             npcIds.Add(npc.EntityId);
+        }
+
+        // Объекты — узлы без NpcState: attitude к ним задаётся таблицей «Субъективные оценки»,
+        // встреча с ними — шагом ObjectPerception. Конфликт id с NPC — ошибка конфигурации
+        // (AddNodeOrThrow), а не молчаливое переиспользование чужого узла (E4-K5/E6-W3).
+        foreach (int objectId in objectIds)
+        {
+            Graph.AddNodeOrThrow(new Node(objectId));
         }
 
         foreach (var action in actions)
@@ -234,7 +294,7 @@ public sealed class SimulationSession
                 new SocialRelation(relation.Liking, relation.Dominance, relation.Familiarity, relation.Solidarity));
         }
 
-        _lastConfig = new SessionConfig(npcs, actions, attitudes, praises, initialRelations);
+        _lastConfig = new SessionConfig(npcs, actions, attitudes, praises, initialRelations, objectIds);
     }
 
     /// <summary>
@@ -330,6 +390,17 @@ public sealed class SimulationSession
                     }
 
                     break;
+
+                case StepKind.ObjectPerception:
+                    // Цель встречи — любой узел графа (NPC, включая самого воспринимающего,
+                    // или объект); AgentId/ActionId/Status/Certainty шагом игнорируются и
+                    // не валидируются (по образцу Observation).
+                    if (graph.GetNode(row.PatientId) is null)
+                    {
+                        errors.Add($"Строка {line}: поле PatientId = {row.PatientId} — объект встречи отсутствует в графе (нет такого узла).");
+                    }
+
+                    break;
             }
         }
 
@@ -407,10 +478,11 @@ public sealed class SimulationSession
         if (reset)
         {
             // Откат к конфигу — отдельная запрошенная операция; валидация строк идёт против
-            // свежего состояния, т.к. состав NPC после отката мог измениться.
+            // свежего состояния, т.к. состав NPC после отката мог измениться. Объекты (этап B)
+            // передаются конфигом — иначе reset/replay терял бы узлы не-NPC сущностей.
             ResetPreservingConfig(
                 _lastConfig.Npcs, _lastConfig.Actions, _lastConfig.Attitudes,
-                _lastConfig.Praises, _lastConfig.InitialRelations);
+                _lastConfig.Praises, _lastConfig.InitialRelations, _lastConfig.Objects);
             _emotionSamples.Clear();
             _lastEvents.Clear();
         }
@@ -471,6 +543,14 @@ public sealed class SimulationSession
 
                         case StepKind.InformationTransfer:
                             workingEngine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
+                            break;
+
+                        case StepKind.ObjectPerception:
+                            // Ветвь Attraction (этап B): встреча/фокус на объекте — первая фаза
+                            // момента, наравне с восприятиями (ADR-015); AgentId/ActionId/Status/
+                            // Certainty игнорируются, цель встречи — PatientId.
+                            workingEngine.PerceiveObject(row.PerceiverId, row.PatientId, row.Time);
+                            newSamples.Add(new EmotionSample(row.PerceiverId, row.Time, workingEngine.GetState(row.PerceiverId).Emotions));
                             break;
                     }
                 }
@@ -899,6 +979,13 @@ public sealed class SimulationSession
             graph.AddNodeOrThrow(new Node(npc.EntityId));
         }
 
+        // Объекты (этап B): те же узлы, что и в ResetPreservingConfig, — без NpcState, иначе
+        // replay-движок потерял бы их и шаги ObjectPerception падали на проверке узла.
+        foreach (int objectId in config.Objects ?? Array.Empty<int>())
+        {
+            graph.AddNodeOrThrow(new Node(objectId));
+        }
+
         foreach (var action in config.Actions)
         {
             actions.SetEffect(new ActionId(action.ActionId), action.Effect);
@@ -964,6 +1051,12 @@ public sealed class SimulationSession
 
                     case StepKind.InformationTransfer:
                         engine.TransferInformation(row.PerceiverId, row.PatientId, row.Certainty, row.Time);
+                        break;
+
+                    case StepKind.ObjectPerception:
+                        // Ветвь Attraction (этап B): та же первая фаза, что и в RunScenario, —
+                        // иначе график replay расходился бы с результатами прогона.
+                        engine.PerceiveObject(row.PerceiverId, row.PatientId, row.Time);
                         break;
                 }
             }
@@ -1062,13 +1155,15 @@ public sealed class SimulationSession
         IReadOnlyList<ActionConfig> Actions,
         IReadOnlyList<AttitudeConfig> Attitudes,
         IReadOnlyList<PraiseConfig> Praises,
-        IReadOnlyList<InitialRelationConfig> InitialRelations)
+        IReadOnlyList<InitialRelationConfig> InitialRelations,
+        IReadOnlyList<int>? Objects = null)
     {
         public static SessionConfig Empty { get; } = new(
             Array.Empty<NpcConfig>(),
             Array.Empty<ActionConfig>(),
             Array.Empty<AttitudeConfig>(),
             Array.Empty<PraiseConfig>(),
-            Array.Empty<InitialRelationConfig>());
+            Array.Empty<InitialRelationConfig>(),
+            Array.Empty<int>());
     }
 }

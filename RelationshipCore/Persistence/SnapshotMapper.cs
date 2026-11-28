@@ -14,8 +14,14 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>
-    /// Текущая версия формата снапшота. Версия 9 (TASK_implementation_state_integrity_rev1.md,
-    /// §9): <see cref="EdgeSnapshot"/> получил <c>initial</c> — неизменное начальное значение
+    /// Текущая версия формата снапшота. Версия 10 (этап B, ADR-018): новых СЕКЦИЙ нет —
+    /// не-NPC узлы и attitude к ним сериализуются с первых версий, а шаг сценария
+    /// <see cref="StepKind.ObjectPerception"/> (встреча/фокус на объекте) появился именно в
+    /// этой версии: снапшоты версий 1–9 с таким шагом отклоняются
+    /// <see cref="SnapshotValidator"/> как данные, противоречащие своей версии (ворота по
+    /// образцу <c>version &lt; 5 &amp;&amp; kind != Event</c>).
+    /// Версия 9 (TASK_implementation_state_integrity_rev1.md, §9):
+    /// <see cref="EdgeSnapshot"/> получил <c>initial</c> — неизменное начальное значение
     /// ребра истории (<see cref="HistoryEdge.InitialRelationship"/>), не вытесняемое кольцевым
     /// буфером, — и <c>maxHistory</c> — фактическую границу окна истории. Миграция версий 1–8:
     /// начальное значение = самая старая доступная запись истории, maxHistory = 1024.
@@ -26,7 +32,7 @@ public static class SnapshotMapper
     /// Версия 7 (R6-A1): новых полей нет, но секция <c>rumors</c> содержит и знание из первых
     /// рук (записи очевидцев событий с <c>sourceId == ownerId</c> и <c>certainty == 1</c>).
     /// </summary>
-    public const int CurrentVersion = 9;
+    public const int CurrentVersion = 10;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.

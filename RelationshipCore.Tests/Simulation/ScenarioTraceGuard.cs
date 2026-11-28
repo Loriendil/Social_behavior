@@ -32,6 +32,9 @@ public class ScenarioTraceGuard
     [Fact]
     public void CompoundScenario_MatchesBaseline() => Check("compound", BuildCompoundTrace);
 
+    [Fact]
+    public void AttractionScenario_MatchesBaseline() => Check("attraction", BuildAttractionTrace);
+
     private static void Check(string scenarioName, Func<StringBuilder> buildTrace)
     {
         string actual = buildTrace().ToString();
@@ -218,6 +221,72 @@ public class ScenarioTraceGuard
             DumpStep(sb, "perceive t=0", engine, 1, Rel());
         }
 
+        return sb;
+    }
+
+    /// <summary>
+    /// Сценарий B-1 этапа Attraction (AttractionScenarioTests, TASK_stageB_core_attraction_rev1.md):
+    /// встречи с симпатичным/несимпатичным, отсутствие ребра, подпороговый потенциал,
+    /// предательства с последующей встречей, двухфазный момент «событие + встреча» и
+    /// самовосприятие. Страж этапа B на будущее: замороженный трейс побитово воспроизводим.
+    /// </summary>
+    private static StringBuilder BuildAttractionTrace()
+    {
+        var betray = new ActionId(1);
+        var help = new ActionId(2);
+        var graph = new DeepGraph();
+        var actions = new ActionDictionary();
+        actions.SetEffect(betray, -1f);
+        actions.SetEffect(help, 0.6f);
+        var engine = new SocialDynamicsEngine(graph, actions);
+        engine.RegisterNpc(1);
+        foreach (var id in new[] { 2, 3, 4, 5 })
+        {
+            graph.AddNode(new Node(id));
+            engine.RegisterNpc(id);
+        }
+
+        graph.AddNode(new Node(1));
+        engine.SetInitialRelation(1, 2, new SocialRelation(liking: 0.50f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        engine.SetInitialRelation(1, 3, new SocialRelation(liking: -0.60f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        engine.SetInitialRelation(1, 5, new SocialRelation(liking: 0.15f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        // NPC 4 — узел без ребра (ADR-011).
+        engine.GetState(1).Appraisal.SetAttitude(1, 0.90f);
+        engine.GetState(1).Appraisal.SetPraise(betray, -1f);
+
+        SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+
+        var sb = new StringBuilder();
+        DumpStep(sb, "init", engine, 1, Rel());
+        engine.PerceiveObject(1, 2, 0f);
+        DumpStep(sb, "object-2 t=0", engine, 1, Rel());
+        engine.PerceiveObject(1, 2, 1f);
+        DumpStep(sb, "object-2-again t=1", engine, 1, Rel());
+        engine.PerceiveObject(1, 3, 1f);
+        DumpStep(sb, "object-3 t=1", engine, 1, Rel());
+        engine.PerceiveObject(1, 4, 2f);
+        DumpStep(sb, "object-4-noedge t=2", engine, 1, Rel());
+        engine.PerceiveObject(1, 5, 2f);
+        DumpStep(sb, "object-5-subthreshold t=2", engine, 1, Rel());
+        engine.Perceive(1, GameEvent.Occurred(2, betray, 1), 3f);
+        DumpStep(sb, "betray-1 t=3", engine, 1, Rel());
+        engine.Perceive(1, GameEvent.Occurred(2, betray, 1), 4f);
+        DumpStep(sb, "betray-2 t=4", engine, 1, Rel());
+        engine.AdvanceTo(25f);
+        DumpStep(sb, "advance t=25", engine, 1, Rel());
+        engine.PerceiveObject(1, 2, 25f);
+        DumpStep(sb, "object-2-after-betrayals t=25", engine, 1, Rel());
+        engine.BeginInteractionStep();
+        engine.Perceive(1, GameEvent.Occurred(3, help, 1), 30f);
+        engine.PerceiveObject(1, 3, 30f);
+        engine.EndInteractionStep();
+        DumpStep(sb, "step-help-and-object-3 t=30", engine, 1, Rel());
+        engine.GetState(1).Appraisal.SetAttitude(1, 0.50f);
+        engine.PerceiveObject(1, 1, 31f);
+        DumpStep(sb, "object-self-positive t=31", engine, 1, Rel());
+        engine.GetState(1).Appraisal.SetAttitude(1, -0.50f);
+        engine.PerceiveObject(1, 1, 32f);
+        DumpStep(sb, "object-self-negative t=32", engine, 1, Rel());
         return sb;
     }
 

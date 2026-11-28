@@ -337,6 +337,13 @@ internal static class SnapshotValidator
             {
                 throw Section("events", $"{where}: поле kind появилось в версии 5, но файл помечен версией {version}.");
             }
+
+            // Этап B (ADR-018): шаг ObjectPerception появился в версии 10 — снапшоты 1–9 с таким
+            // шагом противоречат своей версии и не читаются молча (по образцу ворот kind выше).
+            if (version < 10 && evt.Kind == StepKind.ObjectPerception)
+            {
+                throw Section("events", $"{where}: шаг ObjectPerception (ветвь Attraction) появился в версии 10, но файл помечен версией {version}.");
+            }
         }
     }
 

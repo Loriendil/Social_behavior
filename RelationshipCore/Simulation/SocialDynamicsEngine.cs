@@ -319,11 +319,47 @@ public sealed class SocialDynamicsEngine
         _npcs.Remove(entityId);
         _rumors.Remove(entityId);
 
+        RemoveEntityReferences(entityId);
+        return true;
+    }
+
+    /// <summary>
+    /// Удаляет не-NPC узел (объект этапа B: предмет, локация) из графа с каскадом знаний —
+    /// по образцу <see cref="RemoveNpc"/>: у ОСТАЛЬНЫХ владельцев удаляются записи хранилища
+    /// слухов и рёбра, где <paramref name="entityId"/> участвует как FromId/ToId, затем узел
+    /// покидает граф. Возвращает false, если узла нет. Для зарегистрированного NPC бросает
+    /// <see cref="InvalidOperationException"/> — у NPC есть состояние модели, и удалять его
+    /// обязан <see cref="RemoveNpc"/>.
+    /// </summary>
+    public bool RemoveObject(int entityId)
+    {
+        if (_npcs.ContainsKey(entityId))
+        {
+            throw new InvalidOperationException(
+                $"Сущность {entityId} зарегистрирована как NPC — используйте RemoveNpc.");
+        }
+
+        if (Graph.GetNode(entityId) is null)
+        {
+            return false;
+        }
+
+        RemoveEntityReferences(entityId);
+        return true;
+    }
+
+    /// <summary>
+    /// Каскад удаления сущности из графа — общий хвост <see cref="RemoveNpc"/> и
+    /// <see cref="RemoveObject"/>: записи хранилища слухов у остальных владельцев, где
+    /// сущность участвует как FromId/ToId (для ActionKnowledge это согласовано с фактом:
+    /// конструктор KnowledgeItem гарантирует AgentId == FromId и PatientId == ToId), рёбра
+    /// других узлов, ссылающиеся на сущность, и сам узел.
+    /// </summary>
+    private void RemoveEntityReferences(int entityId)
+    {
         // Каскад знаний об удалённом (§11 TASK_implementation_state_integrity_rev1.md):
-        // у ОСТАЛЬНЫХ владельцев удаляются записи, где entityId участвует как FromId/ToId
-        // (для ActionKnowledge это согласовано с фактом: конструктор KnowledgeItem гарантирует
-        // AgentId == FromId и PatientId == ToId). Без этого чужие знания о несуществующем
-        // персонаже переживали удаление и оставались доступны для ретрансляции.
+        // без этого чужие знания о несуществующей сущности переживали удаление
+        // и оставались доступны для ретрансляции.
         foreach (var ownerId in _rumors.Keys.ToList())
         {
             var list = _rumors[ownerId];
@@ -357,8 +393,6 @@ public sealed class SocialDynamicsEngine
 
             Graph.RemoveNode(removed);
         }
-
-        return true;
     }
 
     /// <summary>
@@ -753,6 +787,91 @@ public sealed class SocialDynamicsEngine
         }
 
         return triggered;
+    }
+
+    /// <summary>
+    /// Ветвь объектов OCC-2e (Attraction, гл. 8): встреча воспринимающего с сущностью или фокус
+    /// на ней порождает моментальное liking — <see cref="EmotionKind.Affection"/>/
+    /// <see cref="EmotionKind.Enmity"/> к эмоционально-способной цели (зарегистрированный NPC,
+    /// включая самого воспринимающего — «ourselves», OCC-2e, гл. 8, с. 178) либо
+    /// <see cref="EmotionKind.Appreciation"/>/<see cref="EmotionKind.Distaste"/> к не-NPC узлу
+    /// (предмет, локация). Это отдельная операция, а не автоматический запуск из
+    /// <see cref="Perceive(int, GameEvent, float)"/>: эмоция возникает потому, что персонаж
+    /// ВСТРЕТИЛ объект («encountered something that resonates with our tastes», OCC-2e, гл. 3,
+    /// с. 53), а событие ⟨агент, действие, пациент⟩ о встрече ничего не сообщает.
+    /// Appealingness (диспозиционное liking, OCC-2e, гл. 8) читается существующим
+    /// источником оценок: к NPC — <see cref="SocialRelation.Liking"/> прямого ребра, к себе и
+    /// к не-NPC сущностям — <see cref="Appraisal"/>. Отдельного хранилища вкусов нет.
+    /// Не порождает дельт отношений (моментальная эмоция не обязана менять схему, OCC-2e,
+    /// гл. 8, с. 193), не модулируется личностью, не порождает составных и не создаёт
+    /// знаний — встреча не является событием «кто-то что-то сделал» (ADR-018).
+    /// </summary>
+    public void PerceiveObject(int perceiverId, int targetEntityId, float time)
+    {
+        PerceiveObject(perceiverId, targetEntityId, time, out _);
+    }
+
+    /// <summary>
+    /// Тот же <see cref="PerceiveObject(int, int, float)"/> с перехватом потенциала (по образцу
+    /// <see cref="Perceive(int, GameEvent, float, out EmotionVector)"/>): <paramref name="potential"/>
+    /// получает негейтованный вектор встречи — одну компоненту <see cref="EmotionKind.Affection"/>,
+    /// <see cref="EmotionKind.Enmity"/>, <see cref="EmotionKind.Appreciation"/> или
+    /// <see cref="EmotionKind.Distaste"/> либо нулевой вектор.
+    /// </summary>
+    public void PerceiveObject(int perceiverId, int targetEntityId, float time, out EmotionVector potential)
+    {
+        var perceiver = GetState(perceiverId);
+        if (Graph.GetNode(targetEntityId) is null)
+        {
+            throw new InvalidOperationException($"Узел {targetEntityId} отсутствует в графе.");
+        }
+
+        DecayToTime(perceiver, time);
+
+        // Appealingness цели тем же источником, что и у событий (EngineAttitudeSource): к NPC —
+        // Liking ребра, к себе и не-NPC — Appraisal. OCC-familiarity НЕ вводится (этап B
+        // отклонил немонотонность Вундта), отдельного хранилища вкусов нет.
+        var attitudeSource = new EngineAttitudeSource(this, perceiverId, perceiver.Appraisal);
+        float appealingness = attitudeSource.GetAttitude(targetEntityId);
+
+        // Формула [П] (ADR-018): нулевая appealingness — нулевой вектор; иначе потенциал = |appealingness|.
+        // Выбор типа по (способность цели испытывать эмоции, знак): критерий способности —
+        // наличие targetEntityId в реестре NPC, а НЕ то, откуда прочитана appealingness
+        // (OCC-2e, гл. 8: и себя, и другого персонажа встречаем как «наших»).
+        var builder = new EmotionVector.Builder();
+        if (appealingness != 0f)
+        {
+            bool targetIsEmotionCapable = _npcs.ContainsKey(targetEntityId);
+            var kind = (targetIsEmotionCapable, appealingness > 0f) switch
+            {
+                (true, true) => EmotionKind.Affection,
+                (true, false) => EmotionKind.Enmity,
+                (false, true) => EmotionKind.Appreciation,
+                (false, false) => EmotionKind.Distaste,
+            };
+
+            builder.Set(kind, MathF.Abs(appealingness));
+        }
+
+        potential = builder.Build();
+
+        // Конвейер единообразен с Perceive (ADR-018): гейт возникновения со строгим сравнением
+        // (ADR-013) → слияние → покомпонентная причина (ADR-016). Модуляции личностью и
+        // составных здесь нет по определению ветви.
+        var experienced = EmotionRules.GateActivation(potential, Thresholds, perceiver.Personality);
+        var decayedOld = perceiver.Emotions;
+        perceiver.Emotions = DecayRules.Merge(perceiver.Emotions, experienced);
+
+        // Причина моментальной эмоции — сам объект встречи, тем же правилом перебития остатка,
+        // что и у событий (ADR-016): подпороговая встреча остаток не перебивает и причину
+        // не перезаписывает.
+        for (int i = 0; i < EmotionVector.Count; i++)
+        {
+            if (experienced[(EmotionKind)i] > decayedOld[(EmotionKind)i])
+            {
+                perceiver.EmotionCauses[i] = targetEntityId;
+            }
+        }
     }
 
     /// <summary>
