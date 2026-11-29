@@ -34,6 +34,7 @@
             <persistence:StepKind>Event</persistence:StepKind>
             <persistence:StepKind>Observation</persistence:StepKind>
             <persistence:StepKind>InformationTransfer</persistence:StepKind>
+            <persistence:StepKind>ObjectPerception</persistence:StepKind>
         </x:Array>
         <x:Array x:Key="KnowledgeKindValues" Type="local:KnowledgeKind">
             <local:KnowledgeKind>Action</local:KnowledgeKind>
@@ -94,6 +95,24 @@
                                     </Binding>
                                 </DataGridTextColumn.Binding>
                             </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <!-- Этап B (ветвь Attraction): объекты — не-NPC узлы графа (предметы, локации).
+                 Только идентификаторы: имена/иконки/категории вне этапа B. -->
+            <TabItem Header="Объекты">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+                        <Button Content="Добавить объект" Padding="8,4" Click="AddObject_Click" />
+                        <Button Content="Удалить выделенный объект" Padding="8,4" Margin="8,0,0,0" Click="DeleteObject_Click" />
+                    </StackPanel>
+                    <TextBlock DockPanel.Dock="Bottom" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
+                               Text="Объект — не-NPC сущность (предмет, локация): узел графа без состояния модели (личность, эмоции, оценки отсутствуют). Attitude к объекту задаётся на вкладке «Субъективные оценки» (цель помечена «(объект)»), встреча NPC с объектом — шагом «Встреча с объектом» на вкладке «Сценарий». Идентификаторы делят единое пространство с персонажами и после удаления не перевыдаются." />
+                    <DataGrid x:Name="ObjectGrid" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
+                              ItemsSource="{Binding Objects}" CanUserAddRows="False" IsReadOnly="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="EntityId" Binding="{Binding EntityId}" IsReadOnly="True" Width="80" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -161,8 +180,9 @@
                             <DataGridTemplateColumn Header="Цель (TargetEntityId)" Width="150">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                        <!-- Общий список целей (этап B): NPC + объекты с пометкой «(объект)». -->
+                                        <ComboBox ItemsSource="{Binding DataContext.TargetOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="Display" SelectedValuePath="Id"
                                                   SelectedValue="{Binding TargetEntityId, UpdateSourceTrigger=PropertyChanged}"
                                                   VerticalAlignment="Center" />
                                     </DataTemplate>
@@ -377,8 +397,10 @@
                             <DataGridTemplateColumn Header="Объект" Width="110">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                        <!-- Общий список целей (этап B): для шага «Встреча с объектом»
+                                             здесь выбирается объект (или NPC), для события — пациент. -->
+                                        <ComboBox ItemsSource="{Binding DataContext.TargetOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="Display" SelectedValuePath="Id"
                                                   SelectedValue="{Binding PatientId, UpdateSourceTrigger=PropertyChanged}"
                                                   VerticalAlignment="Center" />
                                     </DataTemplate>
@@ -428,7 +450,7 @@
                     <TextBox x:Name="ResultsText" Grid.Row="3" Margin="8" IsReadOnly="True" TextWrapping="Wrap"
                              VerticalScrollBarVisibility="Auto" FontFamily="Consolas" />
                     <TextBlock Grid.Row="4" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
-                               Text="«Запустить сценарий» прогоняет ВЕСЬ список событий как единый сценарий, сбрасывая состояние движка перед прогоном (идемпотентность); выделение строки на прогон не влияет. Колонка «Время» задаёт порядок шагов внутри прогона и момент события (для затухания эмоций), а не отдельные независимые сценарии. «Продолжить с текущего состояния» прогоняет весь список поверх накопленного состояния. dc — достоверность события [0..1]: 1 (очевидец), 0..1 (ожидание), 0 (не произошло). Эмоция у воспринимающего возникает, только если у него ненулевой attitude к объекту события (вкладка «Начальные отношения» — для персонажей, «Субъективные оценки» — для прочих сущностей) либо ненулевой praise действия (вкладка «Субъективные оценки»); иначе прогон законно даёт нули — см. раздел «Диагностика» в блоке «Результат»." />
+                               Text="«Запустить сценарий» прогоняет ВЕСЬ список событий как единый сценарий, сбрасывая состояние движка перед прогоном (идемпотентность); выделение строки на прогон не влияет. Колонка «Время» задаёт порядок шагов внутри прогона и момент события (для затухания эмоций), а не отдельные независимые сценарии. «Продолжить с текущего состояния» прогоняет весь список поверх накопленного состояния. dc — достоверность события [0..1]: 1 (очевидец), 0..1 (ожидание), 0 (не произошло). Эмоция у воспринимающего возникает, только если у него ненулевой attitude к объекту события (вкладка «Начальные отношения» — для персонажей, «Субъективные оценки» — для прочих сущностей) либо ненулевой praise действия (вкладка «Субъективные оценки»); иначе прогон законно даёт нули — см. раздел «Диагностика» в блоке «Результат». Шаг «Встреча с объектом» (ObjectPerception, ветвь Attraction): воспринимающий встречается с целью из колонки «Объект» (NPC, включая самого себя, или объект вкладки «Объекты»); Агент/Действие/Статус/Уверенность этим шагом игнорируются. Потенциал эмоции равен |attitude| к цели: к NPC возникают Affection/Enmity, к не-NPC — Appreciation/Distaste; порог возникновения строгий (&gt; 0.2), отношения и знания шагом не меняются." />
                 </Grid>
             </TabItem>
             <TabItem Header="Слухи">
@@ -514,8 +536,9 @@
                             <DataGridTemplateColumn Header="Пациент" Width="80">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                        <!-- Общий список целей (этап B): NPC + объекты с пометкой «(объект)». -->
+                                        <ComboBox ItemsSource="{Binding DataContext.TargetOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="Display" SelectedValuePath="Id"
                                                   SelectedValue="{Binding PatientId, UpdateSourceTrigger=PropertyChanged}"
                                                   IsEnabled="{Binding IsActionKnowledge}" VerticalAlignment="Center" />
                                     </DataTemplate>

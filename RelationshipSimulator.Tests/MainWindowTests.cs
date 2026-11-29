@@ -588,8 +588,7 @@ public class MainWindowTests
             window.RestoreCollectionsFromSnapshot(snapshot);
 
             // Грид живёт на вкладке «Сценарий» — без её выбора строки не материализуются.
-            var tabs = (System.Windows.Controls.TabControl)GetPrivateField(window, "MainTabControl");
-            tabs.SelectedIndex = 4;
+            SelectTab(window, "Сценарий");
 
             var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "EventGrid");
             grid.UpdateLayout();
@@ -620,8 +619,7 @@ public class MainWindowTests
 
             window.Events.Add(new EventRow { PerceiverId = 2, AgentId = 1, ActionId = 1, PatientId = 2, Status = EventStatus.Occurred });
 
-            var tabs = (System.Windows.Controls.TabControl)GetPrivateField(window, "MainTabControl");
-            tabs.SelectedIndex = 4; // «Сценарий»
+            SelectTab(window, "Сценарий");
             var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "EventGrid");
             grid.UpdateLayout();
 
@@ -659,8 +657,7 @@ public class MainWindowTests
 
             window.Rumors.Add(new RumorRow { SourceId = 1, ListenerId = 2, AgentId = 1, ActionId = 1, PatientId = 2, Certainty = 1f });
 
-            var tabs = (System.Windows.Controls.TabControl)GetPrivateField(window, "MainTabControl");
-            tabs.SelectedIndex = 5; // «Слухи»
+            SelectTab(window, "Слухи");
             var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "RumorGrid");
             grid.UpdateLayout();
 
@@ -778,8 +775,7 @@ public class MainWindowTests
             window.Attitudes.Add(new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.8f });
             window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 0f });
 
-            var tabs = (System.Windows.Controls.TabControl)GetPrivateField(window, "MainTabControl");
-            tabs.SelectedIndex = 4; // «Сценарий»
+            SelectTab(window, "Сценарий");
             var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "EventGrid");
             // Материализуем ячейки ДО прогона: дефект R6-A2 проявляется, только когда
             // ComboBox уже существуют в момент очистки Npcs (пользователь на вкладке «Сценарий»).
@@ -2807,6 +2803,559 @@ public class MainWindowTests
             Assert.Equal(3, continued.SkippedCount);
             string afterJson = SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine));
             Assert.Equal(beforeJson, afterJson);
+        });
+    }
+
+    // ====================================================================
+    // TASK_stageB_ui_attraction_rev1.md §4: вкладка «Объекты», общий список
+    // целей (NPC + объекты), шаг «Встреча с объектом» (ObjectPerception),
+    // восстановление объектов из снапшота, сквозной B-2, Save/Load,
+    // идемпотентное «Продолжить» и валидация.
+    // ====================================================================
+
+    /// <summary>Проверяет, что ComboBox ячейки принимает ItemsSource из общего списка целей окна.</summary>
+    private static void AssertCellComboUsesTargetOptions(
+        MainWindow window, System.Windows.Controls.DataGrid grid, System.Windows.Controls.DataGridRow row, string header)
+    {
+        var column = grid.Columns.Single(c => Equals(c.Header, header));
+        var combo = FindVisualChild<System.Windows.Controls.ComboBox>((System.Windows.DependencyObject?)column.GetCellContent(row));
+        Assert.NotNull(combo);
+        Assert.Same(window.TargetOptions, combo!.ItemsSource);
+    }
+
+    [Fact]
+    public void ObjectsTab_AddObject_CreatesGraphNodeWithoutNpcState()
+    {
+        // §2.1: «Добавить объект» создаёт не-NPC узел графа в едином пространстве
+        // идентификаторов с NPC; строка появляется в таблице вкладки «Объекты».
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");    // NPC 1
+            InvokePrivate(window, "AddObject_Click"); // объект 2
+
+            var row = Assert.Single(window.Objects);
+            Assert.Equal(2, row.EntityId);
+            Assert.NotNull(window.Session.Graph.GetNode(2));
+            Assert.False(window.Session.Engine.TryGetState(2, out _)); // объект — не NPC
+            Assert.Equal(new[] { 2 }, window.Session.Objects);
+        });
+    }
+
+    [Fact]
+    public void DeleteObject_RemovesNodeAndCascadesReferencingRows()
+    {
+        // §2.1: «Удалить объект» (каскад — как у NPC): узел покидает граф, строки других
+        // таблиц, ссылающиеся на объект, удаляются; не затронутые строки и NPC целы.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");    // NPC 1
+            InvokePrivate(window, "AddNpc_Click");    // NPC 2
+            InvokePrivate(window, "AddObject_Click"); // объект 3
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+
+            var engine = window.Session.Engine;
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 3, (_, _, _) => false) { Attitude = 0.8f });
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 1, (_, _, _) => false) { Attitude = 0.5f }); // к себе — не затронута
+            window.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 3, Time = 0f });
+            window.Events.Add(new EventRow { PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 1, Status = EventStatus.Occurred, Time = 1f });
+            window.Rumors.Add(new RumorRow { SourceId = 1, ListenerId = 2, AgentId = 1, ActionId = 1, PatientId = 3, Certainty = 1f });
+
+            InvokePrivate(window, "DeleteObject", new[] { typeof(int) }, new object?[] { 3 });
+
+            Assert.Null(window.Session.Graph.GetNode(3));
+            Assert.Empty(window.Session.Objects);
+            Assert.Empty(window.Objects);
+
+            // Каскад: attitude к объекту, шаг встречи и слух с пациентом-объектом удалены.
+            var attitude = Assert.Single(window.Attitudes);
+            Assert.Equal(1, attitude.TargetEntityId);
+            var evt = Assert.Single(window.Events);
+            Assert.Equal(StepKind.Event, evt.Kind);
+            Assert.Empty(window.Rumors);
+
+            // Общий список целей без объекта; оба NPC и их строки целы.
+            Assert.DoesNotContain(window.TargetOptions, o => o.Id == 3);
+            Assert.Equal(2, window.Npcs.Count);
+            Assert.Equal(2, window.InitialRelations.Count);
+        });
+    }
+
+    [Fact]
+    public void TargetOptions_ContainsNpcsThenObjectsWithMarker()
+    {
+        // §2.2: общий список целей = NPC + объекты; не-NPC помечены «(объект)».
+        // Список агентов не меняется: объект не может быть агентом события/слуха.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");    // 1
+            InvokePrivate(window, "AddNpc_Click");    // 2
+            InvokePrivate(window, "AddObject_Click"); // 3
+            InvokePrivate(window, "AddObject_Click"); // 4
+
+            Assert.Equal(new[] { 1, 2, 3, 4 }, window.TargetOptions.Select(o => o.Id));
+            Assert.Equal("1", window.TargetOptions[0].Display);
+            Assert.Equal("2", window.TargetOptions[1].Display);
+            Assert.Equal("3 (объект)", window.TargetOptions[2].Display);
+            Assert.Equal("4 (объект)", window.TargetOptions[3].Display);
+
+            Assert.Equal(
+                new[] { GameEvent.NoAgent, GameEvent.UnknownAgent, 1, 2 },
+                window.AgentOptions.Select(o => o.Id));
+        });
+    }
+
+    [Fact]
+    public void TargetCombos_BoundToSharedTargetOptions_AndShowObjectValue()
+    {
+        // §2.2: колонки «Цель» (attitudes), «Объект» (сценарий) и «Пациент» (слухи)
+        // берут пункты из общего списка целей и показывают значение-объект.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");    // NPC 1
+            InvokePrivate(window, "AddObject_Click"); // объект 2
+
+            var engine = window.Session.Engine;
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 2, (_, _, _) => false));
+            window.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 2, Time = 0f });
+            window.Rumors.Add(new RumorRow { SourceId = 1, ListenerId = 1, AgentId = 1, ActionId = 1, PatientId = 2, Certainty = 1f });
+
+            SelectTab(window, "Субъективные оценки");
+            var attitudeGrid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "AttitudeGrid");
+            attitudeGrid.UpdateLayout();
+            var attitudeRow = (System.Windows.Controls.DataGridRow?)attitudeGrid.ItemContainerGenerator.ContainerFromIndex(0);
+            Assert.NotNull(attitudeRow);
+            AssertCellComboShowsValue(attitudeGrid, attitudeRow!, "Цель (TargetEntityId)", 2);
+            AssertCellComboUsesTargetOptions(window, attitudeGrid, attitudeRow!, "Цель (TargetEntityId)");
+
+            SelectTab(window, "Сценарий");
+            var eventGrid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "EventGrid");
+            eventGrid.UpdateLayout();
+            var eventRow = (System.Windows.Controls.DataGridRow?)eventGrid.ItemContainerGenerator.ContainerFromIndex(0);
+            Assert.NotNull(eventRow);
+            AssertCellComboShowsValue(eventGrid, eventRow!, "Объект", 2);
+            AssertCellComboUsesTargetOptions(window, eventGrid, eventRow!, "Объект");
+
+            SelectTab(window, "Слухи");
+            var rumorGrid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "RumorGrid");
+            rumorGrid.UpdateLayout();
+            var rumorRow = (System.Windows.Controls.DataGridRow?)rumorGrid.ItemContainerGenerator.ContainerFromIndex(0);
+            Assert.NotNull(rumorRow);
+            AssertCellComboShowsValue(rumorGrid, rumorRow!, "Пациент", 2);
+            AssertCellComboUsesTargetOptions(window, rumorGrid, rumorRow!, "Пациент");
+        });
+    }
+
+    [Fact]
+    public void StepKindConverter_ObjectPerception_MapsBothWays()
+    {
+        // §2.3: шаг «Встреча с объектом» отображается локализованно и читается обратно.
+        var converter = new StepKindConverter();
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+
+        Assert.Equal("Встреча с объектом", converter.Convert(StepKind.ObjectPerception, typeof(string), null, culture));
+        Assert.Equal(StepKind.ObjectPerception, converter.ConvertBack("Встреча с объектом", typeof(StepKind), null, culture));
+    }
+
+    [Fact]
+    public void StepKindValuesResource_ContainsObjectPerception()
+    {
+        // §2.3: ObjectPerception доступен для выбора в ComboBox колонки «Тип шага».
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var values = Assert.IsType<StepKind[]>(host.Window.Resources["StepKindValues"]);
+            Assert.Contains(StepKind.ObjectPerception, values);
+        });
+    }
+
+    [Fact]
+    public void InitialRelations_ObjectsAreNotIncluded()
+    {
+        // §2.6: вкладка «Начальные отношения» остаётся только про пары NPC —
+        // объекты в таблицу отношений не попадают.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");    // 1
+            InvokePrivate(window, "AddNpc_Click");    // 2
+            InvokePrivate(window, "AddObject_Click"); // 3
+            InvokePrivate(window, "AddObject_Click"); // 4
+
+            Assert.Equal(2, window.InitialRelations.Count); // только 1→2 и 2→1
+            Assert.All(window.InitialRelations, r =>
+            {
+                Assert.InRange(r.FromId, 1, 2);
+                Assert.InRange(r.ToId, 1, 2);
+            });
+        });
+    }
+
+    [Fact]
+    public void RunScenario_Reset_PreservesObjectsAndRunsObjectPerception()
+    {
+        // §4: RunScenario(reset: true) не теряет объекты при сбросе — узлы пересоздаются
+        // конфигом, шаг встречи даёт Appreciation = |attitude| (формула [П], порог > 0.2).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");    // NPC 1
+            InvokePrivate(window, "AddObject_Click"); // объект 2
+
+            window.Attitudes.Add(new AttitudeRow(window.Session.Engine, 1, 2, (_, _, _) => false) { Attitude = 0.8f });
+            window.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 2, Time = 0f });
+
+            InvokePrivate(window, "RunScenario_Click"); // reset: true
+
+            Assert.Equal(new[] { 2 }, window.Session.Objects);
+            Assert.Single(window.Objects);
+            Assert.Equal(0.8f, window.Session.Engine.GetState(1).Emotions[EmotionKind.Appreciation], precision: 4);
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.DoesNotContain("Ошибка", resultsText.Text);
+
+            // Повторный запуск идемпотентен: объекты и результат те же.
+            InvokePrivate(window, "RunScenario_Click");
+            Assert.Equal(new[] { 2 }, window.Session.Objects);
+            Assert.Equal(0.8f, window.Session.Engine.GetState(1).Emotions[EmotionKind.Appreciation], precision: 4);
+        });
+    }
+
+    [Fact]
+    public void RunScenario_B2ReferenceScenario_AttractionNumbersThroughUi()
+    {
+        // §4, эталон B-2: NPC 1–2 + объекты 100–103 (attitudes +0.80/−0.65/0.00/+0.20).
+        // Встречи дают Appreciation = 0.8000 / Distaste = 0.6500; 102 — нулевой потенциал;
+        // 103 — подпороговый потенциал 0.20 без пережитого (строгий гейт > 0.2: иначе
+        // noisy-OR поднял бы Appreciation до 0.84). Событие ⟨2, Destroy(−0.8), 100⟩ даёт
+        // Distress = 0.8000 и НЕ запускает Attraction (Affection/Enmity нулевые).
+        // Личность (1,0)/(0,1) на числа не влияет (модуляции личностью в ветви нет).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            window.Npcs[0].Extraversion = 1f;
+            window.Npcs[0].Neuroticism = 0f;
+            window.Npcs[1].Extraversion = 0f;
+            window.Npcs[1].Neuroticism = 1f;
+
+            // Эталонные идентификаторы B-2: узлы добавляются в граф напрямую, строки —
+            // в таблицу вкладки «Объекты» (AddObject_Click выдаёт последовательные id,
+            // а нумерология 100–103 приходит из согласованной спецификации ядра).
+            foreach (int id in new[] { 100, 101, 102, 103 })
+            {
+                window.Session.Graph.AddNodeOrThrow(new RelationshipCore.Nodes.Node(id));
+                window.Objects.Add(new ObjectRow(id));
+            }
+
+            var engine = window.Session.Engine;
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 100, (_, _, _) => false) { Attitude = 0.80f });
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 101, (_, _, _) => false) { Attitude = -0.65f });
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 102, (_, _, _) => false)); // 0.00 — записи нет, потенциал нулевой
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 103, (_, _, _) => false) { Attitude = 0.20f });
+
+            InvokePrivate(window, "AddAction_Click"); // действие 1 = Destroy
+            window.Actions[0].Effect = -0.8f;
+
+            window.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 100, Time = 0f });
+            window.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 101, Time = 0f });
+            window.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 102, Time = 0f });
+            window.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 103, Time = 0f });
+            window.Events.Add(new EventRow
+            {
+                Kind = StepKind.Event, PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 100,
+                Status = EventStatus.Occurred, Certainty = 1f, Time = 0f,
+            });
+
+            InvokePrivate(window, "RunScenario_Click");
+
+            var state = window.Session.Engine.GetState(1);
+            Assert.Equal(0.80f, state.Emotions[EmotionKind.Appreciation], precision: 4);
+            Assert.Equal(0.65f, state.Emotions[EmotionKind.Distaste], precision: 4);
+            Assert.Equal(0.80f, state.Emotions[EmotionKind.Distress], precision: 4);
+            // Событие на объекте не запускает ветвь Attraction; к NPC-агенту 2 встречи не было.
+            Assert.Equal(0f, state.Emotions[EmotionKind.Affection], precision: 4);
+            Assert.Equal(0f, state.Emotions[EmotionKind.Enmity], precision: 4);
+            Assert.Equal(new[] { 100, 101, 102, 103 }, window.Session.Objects);
+        });
+    }
+
+    [Fact]
+    public void SaveLoad_ObjectsAndObjectPerceptionSteps_RoundTripThroughUi()
+    {
+        // §4 Save/Load: объекты, attitudes к ним и шаги ObjectPerception переживают
+        // Save → Load → RestoreCollections → RunScenario(reset: true); replay графика
+        // показывает Appreciation/Distaste/Distress с затуханием (decay 0.1).
+        RunInSta(() =>
+        {
+            using var hostA = new WindowHost();
+            var windowA = hostA.Window;
+            windowA.Show();
+
+            InvokePrivate(windowA, "AddNpc_Click");    // NPC 1
+            InvokePrivate(windowA, "AddNpc_Click");    // NPC 2
+            InvokePrivate(windowA, "AddObject_Click"); // объект 3
+            InvokePrivate(windowA, "AddObject_Click"); // объект 4
+            InvokePrivate(windowA, "AddAction_Click"); // действие 1 = Destroy
+            windowA.Actions[0].Effect = -0.8f;
+
+            var engineA = windowA.Session.Engine;
+            windowA.Attitudes.Add(new AttitudeRow(engineA, 1, 3, (_, _, _) => false) { Attitude = 0.80f });
+            windowA.Attitudes.Add(new AttitudeRow(engineA, 1, 4, (_, _, _) => false) { Attitude = -0.65f });
+
+            // Шаги разнесены по времени, чтобы затухание было наблюдаемо на сетке replay.
+            windowA.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 3, Time = 0f });
+            windowA.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 4, Time = 2f });
+            windowA.Events.Add(new EventRow
+            {
+                Kind = StepKind.Event, PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 3,
+                Status = EventStatus.Occurred, Certainty = 1f, Time = 4f,
+            });
+
+            InvokePrivate(windowA, "RunScenario_Click");
+
+            using var tempFile = new TempFile();
+            windowA.Session.SaveToAsync(tempFile.Path, windowA.Events).GetAwaiter().GetResult();
+
+            using var hostB = new WindowHost();
+            var windowB = hostB.Window;
+            windowB.Show();
+
+            var result = windowB.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            windowB.RestoreCollectionsFromSnapshot(result.Snapshot!, result.Events);
+
+            // Объекты, их attitude и шаги восстановлены; снапшот записан версией 10.
+            Assert.Equal(new[] { 3, 4 }, windowB.Objects.Select(o => o.EntityId));
+            Assert.Equal(0.80f, windowB.Attitudes.Single(a => a.TargetEntityId == 3).Attitude, precision: 4);
+            Assert.Equal(-0.65f, windowB.Attitudes.Single(a => a.TargetEntityId == 4).Attitude, precision: 4);
+            Assert.Equal(2, windowB.Events.Count(e => e.Kind == StepKind.ObjectPerception));
+            Assert.Contains(windowB.TargetOptions, o => o.Id == 3 && o.Display == "3 (объект)");
+
+            // Reset-прогон после загрузки: объекты не потеряны, числа эталона B-2
+            // с затуханием (decay 0.1): Distaste возник в t=2 и к t=4 затух (0.65·e^(-0.2)),
+            // Distress возник в t=4 (0.8), Appreciation затух от t=0 до t=4 (0.8·e^(-0.4)).
+            InvokePrivate(windowB, "RunScenario_Click");
+            Assert.Equal(new[] { 3, 4 }, windowB.Session.Objects);
+            var state = windowB.Session.Engine.GetState(1);
+            Assert.Equal(0.65f * MathF.Exp(-0.2f), state.Emotions[EmotionKind.Distaste], precision: 3);
+            Assert.Equal(0.80f, state.Emotions[EmotionKind.Distress], precision: 4);
+            Assert.Equal(0.80f * MathF.Exp(-0.4f), state.Emotions[EmotionKind.Appreciation], precision: 3);
+
+            // Replay графика: те же эмоции на регулярной сетке [0..4] с затуханием.
+            var grid = windowB.Session.SampleEmotions(100)
+                .Where(s => s.NpcId == 1)
+                .OrderBy(s => s.Time)
+                .ToList();
+            Assert.Equal(0f, grid[0].Time, precision: 4);
+            Assert.Equal(4f, grid[^1].Time, precision: 4);
+            Assert.Equal(0.80f, grid[0].Emotions[EmotionKind.Appreciation], precision: 3);
+            Assert.True(grid[^1].Emotions[EmotionKind.Appreciation] < grid[0].Emotions[EmotionKind.Appreciation],
+                "Appreciation обязан затухать к концу сетки replay.");
+            Assert.True(grid[^1].Emotions[EmotionKind.Distaste] > 0f);
+            Assert.True(grid[^1].Emotions[EmotionKind.Distress] > 0f);
+        });
+    }
+
+    [Fact]
+    public void LoadLegacyV9_NonNpcNodesRestoredIntoObjectsTab()
+    {
+        // §2.4: снапшот v9 (до ворот ObjectPerception) читается: не-NPC узлы и attitude
+        // к ним сериализовались и в v9, поэтому узел 100 восстанавливается в таблицу
+        // «Объекты» и в общий список целей.
+        const string json = """
+        {
+          "version": 9,
+          "nodeIds": [1, 100],
+          "edges": [],
+          "npcs": [
+            {
+              "entityId": 1,
+              "extraversion": 0,
+              "neuroticism": 0,
+              "emotions": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+              "lastUpdateTime": 0,
+              "attitudes": [ { "targetEntityId": 100, "value": 0.8 } ],
+              "praises": []
+            }
+          ],
+          "actions": [],
+          "rumors": [],
+          "events": []
+        }
+        """;
+
+        RunInSta(() =>
+        {
+            using var tempFile = new TempFile();
+            File.WriteAllText(tempFile.Path, json);
+
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            var result = window.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            window.RestoreCollectionsFromSnapshot(result.Snapshot!, result.Events);
+
+            Assert.Equal(new[] { 100 }, window.Objects.Select(o => o.EntityId));
+            Assert.Contains(window.TargetOptions, o => o.Id == 100 && o.Display == "100 (объект)");
+            Assert.Equal(0.8f, window.Attitudes.Single(a => a.TargetEntityId == 100).Attitude, precision: 4);
+            Assert.Empty(window.InitialRelations); // единственный NPC — пар нет
+        });
+    }
+
+    [Fact]
+    public void ContinueAfterLoad_ObjectPerceptionPrefixRecognizedAsNoOp()
+    {
+        // §4: идемпотентное «Продолжить» после загрузки — префикс распознаёт шаги
+        // ObjectPerception так же, как остальные: таблица не тронута → ничего не
+        // применяется повторно (иначе повторная встреча изменила бы эмоцию).
+        RunInSta(() =>
+        {
+            using var hostA = new WindowHost();
+            var windowA = hostA.Window;
+            windowA.Show();
+
+            InvokePrivate(windowA, "AddNpc_Click");    // NPC 1
+            InvokePrivate(windowA, "AddObject_Click"); // объект 2
+            windowA.Attitudes.Add(new AttitudeRow(windowA.Session.Engine, 1, 2, (_, _, _) => false) { Attitude = 0.8f });
+            windowA.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 2, Time = 0f });
+            windowA.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 2, Time = 1f });
+
+            InvokePrivate(windowA, "RunScenario_Click");
+
+            using var tempFile = new TempFile();
+            windowA.Session.SaveToAsync(tempFile.Path, windowA.Events).GetAwaiter().GetResult();
+
+            using var hostB = new WindowHost();
+            var windowB = hostB.Window;
+            windowB.Show();
+
+            var result = windowB.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            windowB.RestoreCollectionsFromSnapshot(result.Snapshot!, result.Events);
+
+            string beforeJson = SnapshotJson.Serialize(SnapshotMapper.Capture(windowB.Session.Engine));
+            InvokePrivate(windowB, "ContinueScenario_Click");
+
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(windowB, "ResultsText");
+            Assert.Contains("[Новых событий нет: все строки уже применены — состояние не изменено]", resultsText.Text);
+            Assert.Equal(0, windowB.Session.ReplayEventCount); // новых применений не было
+            string afterJson = SnapshotJson.Serialize(SnapshotMapper.Capture(windowB.Session.Engine));
+            Assert.Equal(beforeJson, afterJson);
+        });
+    }
+
+    [Fact]
+    public void RunScenario_ObjectPerceptionUnknownPatient_ErrorWithLineNumberAndStateUnchanged()
+    {
+        // §4 Валидация: ObjectPerception с несуществующим patientId — понятная ошибка
+        // с номером строки; прогон не применён (атомарность §8): эмоций нет, узлы и
+        // attitude на месте, список накопленных событий пуст.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");    // NPC 1
+            InvokePrivate(window, "AddObject_Click"); // объект 2
+            window.Attitudes.Add(new AttitudeRow(window.Session.Engine, 1, 2, (_, _, _) => false) { Attitude = 0.8f });
+            window.Events.Add(new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 999, Time = 0f });
+
+            InvokePrivate(window, "RunScenario_Click");
+
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.StartsWith("Ошибка", resultsText.Text);
+            Assert.Contains("Строка 1", resultsText.Text);
+            Assert.Contains("999", resultsText.Text);
+            Assert.Contains("объект встречи отсутствует", resultsText.Text);
+
+            var state = window.Session.Engine.GetState(1);
+            Assert.Equal(0f, state.Emotions[EmotionKind.Appreciation], precision: 4);
+            Assert.NotNull(window.Session.Graph.GetNode(2));
+            Assert.Equal(0.8f, state.Appraisal.GetAttitude(2), precision: 4);
+            Assert.Equal(0, window.Session.ReplayEventCount);
+        });
+    }
+
+    [Fact]
+    public void RefreshGraph_ObjectsGetDistinctNodeStyle()
+    {
+        // §2.5: не-NPC узлы отображаются отдельным стилем (ромб со стальной заливкой),
+        // персонажи — стилем по умолчанию; существующие рёбра не меняются.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");    // NPC 1
+            InvokePrivate(window, "AddObject_Click"); // объект 2
+
+            InvokePrivate(window, "RefreshGraph");
+
+            var viewer = (Microsoft.Msagl.WpfGraphControl.GraphViewer)GetPrivateField(window, "_graphViewer");
+            Assert.NotNull(viewer.Graph);
+
+            var npcNode = viewer.Graph.FindNode("1");
+            Assert.NotNull(npcNode);
+            Assert.NotEqual(Microsoft.Msagl.Drawing.Shape.Diamond, npcNode!.Attr.Shape);
+
+            var objectNode = viewer.Graph.FindNode("2");
+            Assert.NotNull(objectNode);
+            Assert.Equal(Microsoft.Msagl.Drawing.Shape.Diamond, objectNode!.Attr.Shape);
+            Assert.Equal(Microsoft.Msagl.Drawing.Color.LightSteelBlue, objectNode.Attr.FillColor);
+
+            // Рёбер нет: ни отношений, ни знаний — стиль объектов не добавляет их сам.
+            Assert.Empty(viewer.Graph.Edges);
+        });
+    }
+
+    [Fact]
+    public void NewSimulation_ClearsObjectsTableAndTargetOptions()
+    {
+        // §2.1: «Новая симуляция» очищает таблицу объектов и общий список целей.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddObject_Click");
+            InvokePrivate(window, "AddObject_Click");
+
+            InvokePrivate(window, "NewSimulation_Click");
+
+            Assert.Empty(window.Objects);
+            Assert.Empty(window.Session.Objects);
+            Assert.Empty(window.TargetOptions);
         });
     }
 }

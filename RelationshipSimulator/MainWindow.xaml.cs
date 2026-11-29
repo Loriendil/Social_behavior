@@ -82,6 +82,13 @@ public partial class MainWindow : Window
 
     public ObservableCollection<NpcRow> Npcs { get; } = new();
 
+    /// <summary>
+    /// Объекты вкладки «Объекты» (этап B, ветвь Attraction): не-NPC узлы графа без состояния
+    /// модели. Таблица — только идентификаторы; attitude к ним задаётся на вкладке
+    /// «Субъективные оценки», встреча — шагом ObjectPerception на вкладке «Сценарий».
+    /// </summary>
+    public ObservableCollection<ObjectRow> Objects { get; } = new();
+
     public ObservableCollection<ActionRow> Actions { get; } = new();
 
     public ObservableCollection<EventRow> Events { get; } = new();
@@ -102,18 +109,28 @@ public partial class MainWindow : Window
     /// </summary>
     public ObservableCollection<AgentOption> AgentOptions { get; } = new();
 
+    /// <summary>
+    /// Общий список целей для комбобоксов (этап B): NPC + объекты с пометкой «(объект)».
+    /// Используется колонками «Цель» (AttitudeGrid.TargetEntityId), «Объект»
+    /// (EventGrid.PatientId) и «Пациент» (RumorGrid.PatientId) — attitude к не-NPC сущности
+    /// и встреча с ней (ObjectPerception) требуют выбирать не только персонажей.
+    /// </summary>
+    public ObservableCollection<TargetOption> TargetOptions { get; } = new();
+
     public MainWindow()
     {
         InitializeComponent();
         DataContext = this;
 
         RebuildAgentOptions();
+        RebuildTargetOptions();
         UpdateFileIndicator();
 
         // Устаревание результата (шаг 5): структурные изменения входных таблиц ловим по
         // CollectionChanged, правки ячеек — по CellEditEnding гридов. Пороги эмоций в UI
         // не редактируются, поэтому отдельного источника для них нет.
         Npcs.CollectionChanged += (_, _) => MarkResultsStale();
+        Objects.CollectionChanged += (_, _) => MarkResultsStale();
         Actions.CollectionChanged += (_, _) => MarkResultsStale();
         Events.CollectionChanged += (_, _) => MarkResultsStale();
         Attitudes.CollectionChanged += (_, _) => MarkResultsStale();
@@ -145,6 +162,27 @@ public partial class MainWindow : Window
         // колонку «Агент» (ComboBox в CellTemplate терял SelectedItem).
         SyncRows(AgentOptions, options, o => o.Id, o => o.Id, o => o, (_, _) => { });
     }
+
+    /// <summary>
+    /// Перестраивает общий список целей <see cref="TargetOptions"/> (этап B) при изменении
+    /// состава персонажей или объектов: сначала NPC, затем объекты с пометкой «(объект)»,
+    /// чтобы не-NPC цель была отличима от персонажа в комбобоксе. Обновление на месте
+    /// через <see cref="SyncRows"/> — как у <see cref="RebuildAgentOptions"/> (R5-A1/R6-A2:
+    /// Clear() ломает выделение ComboBox в CellTemplate).
+    /// </summary>
+    private void RebuildTargetOptions()
+    {
+        var options = Npcs
+            .Select(n => new TargetOption(n.EntityId, n.EntityId.ToString(CultureInfo.InvariantCulture)))
+            .Concat(Objects.Select(o => new TargetOption(o.EntityId, FormatObjectDisplay(o.EntityId))))
+            .ToList();
+
+        SyncRows(TargetOptions, options, o => o.Id, o => o.Id, o => o, (_, _) => { });
+    }
+
+    /// <summary>Отображение объекта в общем списке целей — с явной пометкой не-NPC сущности (§2.2 задания этапа B).</summary>
+    private static string FormatObjectDisplay(int entityId) =>
+        entityId.ToString(CultureInfo.InvariantCulture) + " (объект)";
 
     /// <summary>
     /// Обновляет коллекцию строк на месте, сохраняя существующие экземпляры по ключу.
@@ -190,6 +228,7 @@ public partial class MainWindow : Window
         int entityId = _session.AddNpc();
         Npcs.Add(new NpcRow(_engine.GetState(entityId)));
         RebuildAgentOptions();
+        RebuildTargetOptions();
         RebuildInitialRelationRows();
     }
 
@@ -307,7 +346,92 @@ public partial class MainWindow : Window
 
         RefreshStoredRumors();
         RebuildAgentOptions();
+        RebuildTargetOptions();
         RebuildInitialRelationRows();
+        RebuildChart();
+        RefreshGraph();
+    }
+
+    private void AddObject_Click(object sender, RoutedEventArgs e)
+    {
+        // Session.AddObject выдаёт следующий свободный EntityId единого пространства с NPC
+        // и добавляет узел графа БЕЗ регистрации в движке (у объекта нет состояния модели).
+        int entityId = _session.AddObject();
+        Objects.Add(new ObjectRow(entityId));
+        RebuildTargetOptions();
+    }
+
+    private void DeleteObject_Click(object sender, RoutedEventArgs e)
+    {
+        if (ObjectGrid.SelectedItem is not ObjectRow row)
+        {
+            return;
+        }
+
+        int id = row.EntityId;
+        int affectedRows =
+            Attitudes.Count(r => r.TargetEntityId == id) +
+            Events.Count(r => r.PerceiverId == id || r.AgentId == id || r.PatientId == id) +
+            Rumors.Count(r => r.AgentId == id || r.PatientId == id);
+
+        string message = affectedRows > 0
+            ? $"Удалить объект {id}? Это затронет {affectedRows} строк в других таблицах (оценки, события, слухи)."
+            : $"Удалить объект {id}?";
+
+        if (MessageBox.Show(message, "Подтверждение удаления", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        DeleteObject(id);
+    }
+
+    /// <summary>
+    /// Удаляет объект из графа/движка (каскад рёбер и записей знаний — в Engine.RemoveObject)
+    /// и из всех UI-коллекций, ссылающихся на него: строки-цели attitude, шаги сценария
+    /// (воспринимающий/агент/пациент — после удаления узла они невалидны) и исходящие слухи
+    /// с его участием. Начальные отношения не затрагиваются: таблица — только про пары NPC.
+    /// </summary>
+    private void DeleteObject(int entityId)
+    {
+        _session.RemoveObject(entityId);
+
+        var row = Objects.FirstOrDefault(r => r.EntityId == entityId);
+        if (row is not null)
+        {
+            Objects.Remove(row);
+        }
+
+        for (int i = Attitudes.Count - 1; i >= 0; i--)
+        {
+            if (Attitudes[i].TargetEntityId == entityId)
+            {
+                Attitudes.RemoveAt(i);
+            }
+        }
+
+        for (int i = Events.Count - 1; i >= 0; i--)
+        {
+            var evt = Events[i];
+            if (evt.PerceiverId == entityId || evt.AgentId == entityId || evt.PatientId == entityId)
+            {
+                Events.RemoveAt(i);
+            }
+        }
+
+        for (int i = Rumors.Count - 1; i >= 0; i--)
+        {
+            var rumor = Rumors[i];
+            if (rumor.AgentId == entityId || rumor.PatientId == entityId)
+            {
+                Rumors.RemoveAt(i);
+            }
+        }
+
+        // Знания остальных владельцев о парах с объектом вычищены каскадом движка —
+        // панель принятых слухов обязана это отразить.
+        RefreshStoredRumors();
+        RebuildTargetOptions();
         RebuildChart();
         RefreshGraph();
     }
@@ -746,6 +870,7 @@ public partial class MainWindow : Window
     private void NewSimulation_Click(object sender, RoutedEventArgs e)
     {
         Npcs.Clear();
+        Objects.Clear();
         Actions.Clear();
         Events.Clear();
         Attitudes.Clear();
@@ -761,6 +886,7 @@ public partial class MainWindow : Window
         ChartNpcSelector.SelectedItem = null;
         RumorNpcSelector.SelectedItem = null;
         RebuildAgentOptions();
+        RebuildTargetOptions();
         RebuildChart();
         UpdateFileIndicator();
     }
@@ -786,8 +912,12 @@ public partial class MainWindow : Window
             .Where(r => r.Exists)
             .Select(r => new InitialRelationConfig(r.FromId, r.ToId, r.Liking, r.Dominance, r.Familiarity, r.Solidarity))
             .ToList();
+        // Объекты (этап B): без них reset/replay потерял бы узлы не-NPC сущностей, и шаги
+        // ObjectPerception падали бы на проверке узла. Таблица «Начальные отношения» остаётся
+        // только про пары NPC — объекты в конфиг отношений не попадают.
+        var objectIds = Objects.Select(o => o.EntityId).OrderBy(id => id).ToList();
 
-        _session.ResetPreservingConfig(npcs, actions, attitudes, praises, initialRelations);
+        _session.ResetPreservingConfig(npcs, actions, attitudes, praises, initialRelations, objectIds);
 
         RebindRowsToSession(npcs, actions, attitudes, praises, rebuildInitialRelations: true);
     }
@@ -861,6 +991,7 @@ public partial class MainWindow : Window
         // очевидцев, R6-A1).
         RefreshStoredRumors();
         RebuildAgentOptions();
+        RebuildTargetOptions();
     }
 
     /// <summary>
@@ -877,6 +1008,7 @@ public partial class MainWindow : Window
         // переход на вкладки результата сразу после загрузки запускал бы reset-пересчёт
         // из таблиц и уничтожал восстановленные слухи, эмоции, отношения и историю.
         Npcs.Clear();
+        Objects.Clear();
         Actions.Clear();
         Events.Clear();
         Attitudes.Clear();
@@ -890,6 +1022,18 @@ public partial class MainWindow : Window
         {
             var state = _engine.GetState(npc.EntityId);
             Npcs.Add(new NpcRow(state));
+        }
+
+        // Объекты (этап B, §2.4 задания UI): все не-NPC узлы снапшота. Служебные
+        // идентификаторы NoAgent/UnknownAgent узлами графа не бывают (SnapshotValidator
+        // их отклоняет), но защита явная — список целей не должен показать «агента-призрака».
+        var snapshotNpcIds = snapshot.Npcs.Select(n => n.EntityId).ToHashSet();
+        foreach (int nodeId in snapshot.NodeIds
+                     .Where(id => !snapshotNpcIds.Contains(id) &&
+                                  id != GameEvent.NoAgent && id != GameEvent.UnknownAgent)
+                     .OrderBy(id => id))
+        {
+            Objects.Add(new ObjectRow(nodeId));
         }
 
         foreach (var action in snapshot.Actions.OrderBy(a => a.ActionId))
@@ -945,6 +1089,7 @@ public partial class MainWindow : Window
         // а панель слухов очищена. Npcs уже заполнены, поэтому summary строится корректно.
         ResultsText.Text = _session.BuildEmptyResultsSummary(_session.RegisteredNpcIds);
         RebuildAgentOptions();
+        RebuildTargetOptions();
     }
 
     /// <summary>
@@ -1302,6 +1447,18 @@ public partial class MainWindow : Window
         foreach (var npc in Npcs)
         {
             graph.AddNode(npc.EntityId.ToString());
+        }
+
+        // Объекты (этап B, ветвь Attraction): не-NPC узлы — отдельный стиль (ромб,
+        // стальная заливка; у узлов-персонажей стиль MSAGL по умолчанию), чтобы персонаж
+        // и предмет/локация различались на графе. Узлы добавляются ДО рёбер: концы
+        // indirect-рёбер знаний могут ссылаться на объект, и MSAGL не должен создавать их
+        // автоматически без стиля. Существующие рёбра (прямые и косвенные) не меняются (§2.5).
+        foreach (var obj in Objects)
+        {
+            var objectNode = graph.AddNode(obj.EntityId.ToString());
+            objectNode.Attr.Shape = Microsoft.Msagl.Drawing.Shape.Diamond;
+            objectNode.Attr.FillColor = Microsoft.Msagl.Drawing.Color.LightSteelBlue;
         }
 
         foreach (var from in Npcs)

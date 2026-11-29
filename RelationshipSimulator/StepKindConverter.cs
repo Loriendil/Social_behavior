@@ -16,6 +16,7 @@ public sealed class StepKindConverter : IValueConverter
                 StepKind.Event => "Событие",
                 StepKind.Observation => "Наблюдение",
                 StepKind.InformationTransfer => "Передача информации",
+                StepKind.ObjectPerception => "Встреча с объектом",
                 _ => value,
             }
             : DependencyProperty.UnsetValue;
@@ -27,6 +28,7 @@ public sealed class StepKindConverter : IValueConverter
                 "Событие" => StepKind.Event,
                 "Наблюдение" => StepKind.Observation,
                 "Передача информации" => StepKind.InformationTransfer,
+                "Встреча с объектом" => StepKind.ObjectPerception,
                 _ => DependencyProperty.UnsetValue,
             }
             : DependencyProperty.UnsetValue;
