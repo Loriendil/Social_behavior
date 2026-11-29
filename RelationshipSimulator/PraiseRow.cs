@@ -91,7 +91,7 @@ public sealed class PraiseRow : INotifyPropertyChanged
     }
 
     /// <summary>Удаляет запись praise по текущему ключу (владелец, действие) из Appraisal владельца.</summary>
-    private void RemoveOwnedPraise()
+    internal void RemoveOwnedPraise()
     {
         // Ключ может принадлежать нескольким строкам сразу (исторически новая строка
         // создавалась с ключом по умолчанию без проверки дублей). Удалять запись можно,
@@ -129,7 +129,7 @@ public sealed class PraiseRow : INotifyPropertyChanged
         }
     }
 
-    private bool TryGetOwner(out NpcState owner) => _engine.TryGetState(_ownerId, out owner);
+    private bool TryGetOwner([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out NpcState? owner) => _engine.TryGetState(_ownerId, out owner);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

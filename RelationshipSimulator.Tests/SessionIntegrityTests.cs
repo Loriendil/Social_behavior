@@ -222,8 +222,130 @@ public class SessionIntegrityTests
         Assert.Contains("наблюдаемый", result.Error);
     }
 
-    // ==================== §7.2: baseline replay после загрузки ====================
+    // ==================== TASK_pre_stageC_hardening_rev1.md ====================
 
+    [Fact]
+    public void RunScenario_ObjectPerceptionZeroAttitude_ProducesDiagnostic()
+    {
+        // C5 аудита: нулевое attitude при встрече с объектом должно объясняться диагностикой,
+        // а не показывать нули без причины (ADR-013, п. 8).
+        var session = CreateStand();
+
+        var result = session.RunScenario(new[]
+        {
+            new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 2, Time = 0f },
+        }, reset: false);
+
+        Assert.True(result.Success);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Contains("attitude(1→2) = 0", diagnostic);
+        Assert.Contains("не отреагировал", diagnostic);
+    }
+
+    [Fact]
+    public void RunScenario_ObjectPerceptionSubthreshold_ProducesGateDiagnostic()
+    {
+        // C5 аудита: подпороговый потенциал Attraction виден в диагностике с порогом.
+        var session = CreateStand();
+        session.Engine.SetInitialRelation(1, 2, new SocialRelation(liking: 0.15f, 0f, 0f, 0f));
+
+        var result = session.RunScenario(new[]
+        {
+            new EventRow { Kind = StepKind.ObjectPerception, PerceiverId = 1, PatientId = 2, Time = 0f },
+        }, reset: false);
+
+        Assert.True(result.Success);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Contains("порог", diagnostic);
+        Assert.Contains("0.15", diagnostic);
+    }
+
+    [Fact]
+    public void RemoveNpc_TargetAttitude_DoesNotResurrectOnResetRun()
+    {
+        // C6 аудита: attitude к удалённому NPC вычищается не только из движка, но и из конфига.
+        var session = CreateStand();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            new[] { new ActionConfig(1, -1f) },
+            new[] { new AttitudeConfig(1, 2, 0.8f) },
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
+
+        Assert.True(session.RemoveNpc(2));
+        var result = session.RunScenario(Array.Empty<EventRow>(), reset: true);
+
+        Assert.True(result.Success);
+        Assert.Equal(0f, session.Engine.GetState(1).Appraisal.GetAttitude(2));
+    }
+
+    [Fact]
+    public void RemoveObject_TargetAttitude_DoesNotResurrectOnResetRun()
+    {
+        // C6 аудита: reset-прогон не восстанавливает attitude к удалённому объекту.
+        var session = CreateStand();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f) },
+            new[] { new ActionConfig(1, -1f) },
+            new[] { new AttitudeConfig(1, 100, 0.8f) },
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>(),
+            objects: new[] { 100 });
+
+        Assert.True(session.RemoveObject(100));
+        var result = session.RunScenario(Array.Empty<EventRow>(), reset: true);
+
+        Assert.True(result.Success);
+        Assert.Equal(0f, session.Engine.GetState(1).Appraisal.GetAttitude(100));
+    }
+
+    [Fact]
+    public void ResetPreservingConfig_PreservesThresholdsMaxRumorsAndExpressionFilter()
+    {
+        // C7 аудита: Thresholds, MaxRumorsPerNpc и ExpressionFilter — параметры движка,
+        // а не таблиц, поэтому ResetPreservingConfig их не стирает.
+        var session = CreateStand();
+        session.Engine.Thresholds = new EmotionThresholds(activation: 0.35f, saturation: 0.8f);
+        session.Engine.MaxRumorsPerNpc = 7;
+        session.Engine.GetState(1).ExpressionFilter = ExpressionFilters.Suppress(EmotionKind.Fear);
+
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            new[] { new ActionConfig(1, -1f), new ActionConfig(2, 1f) },
+            new[] { new AttitudeConfig(1, 1, 0.8f) },
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
+
+        Assert.Equal(0.35f, session.Engine.Thresholds.Activation, precision: 5);
+        Assert.Equal(0.8f, session.Engine.Thresholds.Saturation, precision: 5);
+        Assert.Equal(7, session.Engine.MaxRumorsPerNpc);
+        var filter = Assert.IsType<SuppressExpressionFilter>(session.Engine.GetState(1).ExpressionFilter);
+        Assert.Equal(new[] { EmotionKind.Fear }, filter.Kinds);
+    }
+
+    [Fact]
+    public void ReplayEvents_BuildFromConfig_PreservesEngineThresholds()
+    {
+        // C7 аудита: replay из конфигурации использует тот же порог, что и живой движок.
+        var session = CreateStand();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f) },
+            new[] { new ActionConfig(1, -1f) },
+            new[] { new AttitudeConfig(1, 1, 0.5f) },
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
+        session.Engine.Thresholds = new EmotionThresholds(activation: 0.8f, saturation: 1f);
+        var events = new[] { DistressEvent(0f) };
+        Assert.True(session.RunScenario(events, reset: false).Success);
+        Assert.Equal(0f, session.Engine.GetState(1).Emotions[EmotionKind.Distress]);
+
+        var grid = session.SampleEmotions(5);
+
+        var sample = Assert.Single(grid, s => s.NpcId == 1 && s.Time == 0f);
+        Assert.Equal(0f, sample.Emotions[EmotionKind.Distress]);
+    }
+
+    // ==================== §7.2: baseline replay после загрузки ====================
     [Fact]
     public async Task Load_ThenContinue_ThenSampleEmotions_MatchesLiveEngine()
     {

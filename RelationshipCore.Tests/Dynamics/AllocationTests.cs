@@ -1,4 +1,5 @@
 using RelationshipCore.Dynamics;
+using RelationshipCore.Dynamics.Rules;
 using RelationshipCore.Graphs;
 using RelationshipCore.Nodes;
 using RelationshipCore.Simulation;
@@ -118,6 +119,29 @@ public class AllocationTests
         Assert.True(
             total < TotalRunBudgetBytes,
             $"128 вызовов Perceive аллоцируют {total} байт суммарно, что больше бюджета {TotalRunBudgetBytes}.");
+    }
+
+    [Fact]
+    public void FromOwnEmotion_WithAnger_DoesNotAllocateExcessively()
+    {
+        // C9 аудита: ветка Anger > 0 в FromOwnEmotion не должна создавать массивы на вызов —
+        // подмена конфликтной пары делается арифметически, без массивов и LINQ.
+        var emotions = EmotionRules.AddCompounds(EmotionVector.Zero
+            .With(EmotionKind.Reproach, 0.8f)
+            .With(EmotionKind.Distress, 0.85f));
+
+        SocialRelationRules.FromOwnEmotion(emotions); // прогрев JIT
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            SocialRelationRules.FromOwnEmotion(emotions);
+        }
+        long perCall = (GC.GetAllocatedBytesForCurrentThread() - before) / 100;
+
+        // Откаченная версия с двумя массивами даёт 64 байта/вызов; бюджет 32 ловит её,
+        // а исправленная арифметическая версия не аллоцирует ничего.
+        Assert.True(perCall < 32L, $"FromOwnEmotion с Anger аллоцирует {perCall} байт/вызов, ожидалось < 32 (без массивов и LINQ).");
     }
 
     // Минимальный движок: два NPC с узлами графа, действие с положительным эффектом,

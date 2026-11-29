@@ -104,7 +104,7 @@ public sealed class AttitudeRow : INotifyPropertyChanged
     /// если такая запись вообще принадлежит строке: attitude к ДРУГОМУ NPC живёт в Liking
     /// ребра графа, а не в Appraisal, и удалять там нечего.
     /// </summary>
-    private void RemoveOwnedAttitude()
+    internal void RemoveOwnedAttitude()
     {
         // По ключу непривязанной строки (цель 0) записей быть не должно: сеттер Attitude
         // их не создаёт. AttitudeWouldDuplicate такой ключ не покрывает (при цели 0
@@ -179,7 +179,7 @@ public sealed class AttitudeRow : INotifyPropertyChanged
         }
     }
 
-    private bool TryGetOwner(out NpcState owner) => _engine.TryGetState(_ownerId, out owner);
+    private bool TryGetOwner([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out NpcState? owner) => _engine.TryGetState(_ownerId, out owner);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

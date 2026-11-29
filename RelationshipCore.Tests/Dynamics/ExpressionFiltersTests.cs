@@ -5,6 +5,45 @@ namespace RelationshipCore.Tests.Dynamics;
 public class ExpressionFiltersTests
 {
     [Fact]
+    public void MaskExpressionFilter_IntensityAboveOne_IsClampedToOne()
+    {
+        // C4 аудита: Intensity фильтра mask клампится в [0,1] наравне с остальными
+        // типами-значениями — иначе Capture сохранял бы 1.5, а Restore падал.
+        var filter = new MaskExpressionFilter(EmotionKind.Fear, EmotionKind.Joy, 1.5f);
+        Assert.Equal(1f, filter.Intensity);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MaskExpressionFilter_UndefinedEmotionKind_Throws(bool invalidHidden)
+    {
+        var hidden = invalidHidden ? (EmotionKind)999 : EmotionKind.Fear;
+        var shown = invalidHidden ? EmotionKind.Joy : (EmotionKind)999;
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new MaskExpressionFilter(hidden, shown, 0.5f));
+    }
+
+    [Fact]
+    public void SuppressExpressionFilter_NullKinds_Throws() =>
+        Assert.Throws<ArgumentNullException>(() => new SuppressExpressionFilter(null!));
+
+    [Fact]
+    public void SuppressExpressionFilter_UndefinedEmotionKind_Throws() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SuppressExpressionFilter(new[] { (EmotionKind)999 }));
+
+    [Fact]
+    public void SuppressExpressionFilter_KindsAreImmutableAfterExternalMutation()
+    {
+        // C4 аудита: внешняя мутация исходного массива не влияет на фильтр (защитная копия).
+        var kinds = new[] { EmotionKind.Fear };
+        var filter = new SuppressExpressionFilter(kinds);
+        kinds[0] = EmotionKind.Joy;
+
+        Assert.Equal(EmotionKind.Fear, Assert.Single(filter.Kinds));
+    }
+
+    [Fact]
     public void Suppress_RemovesSpecifiedEmotions()
     {
         var vector = EmotionVector.Zero

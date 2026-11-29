@@ -38,6 +38,146 @@ public class SnapshotVersion11Tests
     }
 
     [Fact]
+    public void RoundTrip_MaxRumorsPerNpcZero_Works()
+    {
+        // C1 аудита: MaxRumorsPerNpc = 0 легален у движка (вытеснение каждой записи);
+        // валидатор должен пропускать его, а не падать.
+        var engine = CreateStand();
+        engine.MaxRumorsPerNpc = 0;
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(
+            SnapshotJson.Serialize(SnapshotMapper.Capture(engine))));
+
+        Assert.Equal(0, restored.Engine.MaxRumorsPerNpc);
+    }
+
+    [Fact]
+    public void RoundTrip_InformationTransferWithZeroCertainty_Works()
+    {
+        // C2 аудита: у InformationTransfer в Certainty хранится конфиденциальность ∈ [0,1],
+        // поэтому 0 (публичная информация) — валидное значение, а не ошибка.
+        var engine = CreateStand();
+        var step = new EventSnapshot(
+            PerceiverId: 1, AgentId: 0, ActionId: 0, PatientId: 1, Dc: 0f, Time: 0f,
+            Status: EventStatus.Occurred, Certainty: 0f, Kind: StepKind.InformationTransfer);
+        var snapshot = SnapshotMapper.Capture(engine, new[] { step });
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(SnapshotJson.Serialize(snapshot)));
+
+        Assert.Single(restored.Events);
+        Assert.Equal(StepKind.InformationTransfer, restored.Events[0].Kind);
+        Assert.Equal(0f, restored.Events[0].Certainty);
+    }
+
+    [Fact]
+    public void RoundTrip_ObjectPerceptionWithZeroCertainty_Works()
+    {
+        // C2 аудита: у ObjectPerception поле Certainty игнорируется, 0 — валидно.
+        var engine = CreateStand();
+        var step = new EventSnapshot(
+            PerceiverId: 1, AgentId: 0, ActionId: 0, PatientId: 1, Dc: 0f, Time: 0f,
+            Status: EventStatus.Occurred, Certainty: 0f, Kind: StepKind.ObjectPerception);
+        var snapshot = SnapshotMapper.Capture(engine, new[] { step });
+
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(SnapshotJson.Serialize(snapshot)));
+
+        Assert.Single(restored.Events);
+        Assert.Equal(StepKind.ObjectPerception, restored.Events[0].Kind);
+    }
+
+    [Theory]
+    [InlineData(999, 1)]
+    [InlineData(0, -1)]
+    public void Deserialize_MaskWithOutOfRangeHiddenOrShown_Rejected(int hidden, int shown)
+    {
+        // C3 аудита: hidden/shown вне [0, EmotionVector.Count) — явная ошибка валидатора,
+        // а не IndexOutOfRangeException позже в ExpressedEmotions. Поля проверяются независимо.
+        string json = $$"""
+        {
+          "version": 11,
+          "nodeIds": [1],
+          "edges": [],
+          "npcs": [
+            {
+              "entityId": 1, "extraversion": 0, "neuroticism": 0,
+              "emotions": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+              "lastUpdateTime": 0, "attitudes": [], "praises": [],
+              "expressionFilter": { "kind": "mask", "hidden": {{hidden}}, "shown": {{shown}}, "intensity": 0.5 }
+            }
+          ],
+          "actions": []
+        }
+        """;
+
+        Assert.Throws<System.IO.InvalidDataException>(() => SnapshotJson.Deserialize(json));
+    }
+
+    [Theory]
+    [InlineData(99, 0)]
+    [InlineData(0, 99)]
+    public void Deserialize_UnknownStepKindOrStatus_Rejected(int kind, int status)
+    {
+        // C3 аудита: неизвестные kind и status независимо дают явную ошибку, а не молчаливый приём.
+        string json = $$"""
+        {
+          "version": 11,
+          "nodeIds": [],
+          "edges": [],
+          "npcs": [],
+          "actions": [],
+          "events": [
+            { "perceiverId": 1, "agentId": 1, "actionId": 1, "patientId": 1, "dc": 1, "time": 0, "status": {{status}}, "certainty": 1, "kind": {{kind}} }
+          ]
+        }
+        """;
+
+        Assert.Throws<System.IO.InvalidDataException>(() => SnapshotJson.Deserialize(json));
+    }
+
+    [Fact]
+    public void RoundTrip_EventKindOrder_DoesNotDependOnInputOrder()
+    {
+        var eventStep = BaseEventStep();
+        AssertEventOrderIndependent(eventStep, eventStep with { Kind = StepKind.ObjectPerception });
+    }
+
+    [Fact]
+    public void RoundTrip_EventStatusOrder_DoesNotDependOnInputOrder()
+    {
+        // Occurred и Prospective(certainty=1) оба нормализуются в Dc=1.
+        AssertEventOrderIndependent(
+            BaseEventStep() with { Certainty = 0.5f },
+            BaseEventStep() with { Status = EventStatus.Prospective });
+    }
+
+    [Fact]
+    public void RoundTrip_EventCertaintyOrder_DoesNotDependOnInputOrder()
+    {
+        // У Occurred любое certainty нормализуется в Dc=1.
+        AssertEventOrderIndependent(
+            BaseEventStep() with { Certainty = 0.25f },
+            BaseEventStep() with { Certainty = 0.75f });
+    }
+
+    private static EventSnapshot BaseEventStep() => new(
+        PerceiverId: 1, AgentId: 0, ActionId: 0, PatientId: 1, Dc: 0f, Time: 0f,
+        Status: EventStatus.Occurred, Certainty: 1f, Kind: StepKind.Event);
+
+    private static void AssertEventOrderIndependent(EventSnapshot first, EventSnapshot second)
+    {
+        // C11 аудита: Kind/Status/Certainty входят в ключ сортировки, поэтому шаги с
+        // одинаковыми участниками, временем и Dc сериализуются детерминированно.
+        var engine = CreateStand();
+        var forward = SnapshotMapper.Capture(engine, new[] { first, second });
+        var reverse = SnapshotMapper.Capture(engine, new[] { second, first });
+
+        Assert.Equal(SnapshotJson.Serialize(forward), SnapshotJson.Serialize(reverse));
+        var restoredForward = SnapshotMapper.Restore(forward);
+        var restoredReverse = SnapshotMapper.Restore(reverse);
+        Assert.Equal(restoredForward.Events, restoredReverse.Events);
+    }
+
+    [Fact]
     public void Restore_AbsentMaxRumorsPerNpc_UsesDefault()
     {
         var engine = CreateStand();

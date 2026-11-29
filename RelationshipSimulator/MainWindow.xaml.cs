@@ -531,6 +531,9 @@ public partial class MainWindow : Window
     {
         if (AttitudeGrid.SelectedItem is AttitudeRow row)
         {
+            // C6 аудита: удаление строки должно удалять и запись из Appraisal владельца —
+            // иначе удалённая оценка продолжает работать и воскресает после save/load.
+            row.RemoveOwnedAttitude();
             Attitudes.Remove(row);
         }
     }
@@ -571,6 +574,7 @@ public partial class MainWindow : Window
     {
         if (PraiseGrid.SelectedItem is PraiseRow row)
         {
+            row.RemoveOwnedPraise(); // C6: очистка записи в Appraisal, не только строки
             Praises.Remove(row);
         }
     }

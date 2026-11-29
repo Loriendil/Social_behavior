@@ -102,6 +102,10 @@ public static class SnapshotMapper
             .ThenBy(e => e.ActionId)
             .ThenBy(e => e.PatientId)
             .ThenBy(e => e.Dc)
+            // Полный ключ детерминизма событий (C11 аудита): kind, status, certainty.
+            .ThenBy(e => e.Kind)
+            .ThenBy(e => e.Status)
+            .ThenBy(e => e.Certainty)
             .ToList();
 
         return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions, rumors, orderedEvents, engine.Thresholds, engine.MaxRumorsPerNpc);
@@ -267,6 +271,10 @@ public static class SnapshotMapper
                 .ThenBy(e => e.ActionId)
                 .ThenBy(e => e.PatientId)
                 .ThenBy(e => e.Dc)
+                // Полный ключ детерминизма событий (C11 аудита): kind, status, certainty.
+                .ThenBy(e => e.Kind)
+                .ThenBy(e => e.Status)
+                .ThenBy(e => e.Certainty)
                 .ToList()
             : Array.Empty<EventSnapshot>();
 

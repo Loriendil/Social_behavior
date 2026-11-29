@@ -3305,6 +3305,59 @@ public class MainWindowTests
     }
 
     [Fact]
+    public void DeleteAttitude_RemovesAppraisalEntry_NotJustRow()
+    {
+        // C6 аудита: DeleteAttitude_Click удаляет и запись из Appraisal владельца,
+        // а не только строку UI — иначе удалённая оценка воскресла бы после save/load.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            window.Attitudes.Add(new AttitudeRow(window.Session.Engine, 1, 5, (_, _, _) => false) { Attitude = 0.8f });
+            Assert.Equal(0.8f, window.Session.Engine.GetState(1).Appraisal.GetAttitude(5));
+            window.AttitudeGrid.SelectedItem = window.Attitudes[0];
+
+            InvokePrivate(window, "DeleteAttitude_Click");
+
+            Assert.Empty(window.Attitudes);
+            Assert.Equal(0f, window.Session.Engine.GetState(1).Appraisal.GetAttitude(5));
+
+            var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(
+                SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine))));
+            Assert.Equal(0f, restored.Engine.GetState(1).Appraisal.GetAttitude(5));
+        });
+    }
+
+    [Fact]
+    public void DeletePraise_RemovesAppraisalEntry_NotJustRow()
+    {
+        // C6 аудита: DeletePraise_Click удаляет и запись из Appraisal владельца.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            window.Praises.Add(new PraiseRow(window.Session.Engine, 1, 1) { Praise = -0.7f });
+            Assert.Equal(-0.7f, window.Session.Engine.GetState(1).Appraisal.GetPraise(new ActionId(1)));
+            window.PraiseGrid.SelectedItem = window.Praises[0];
+
+            InvokePrivate(window, "DeletePraise_Click");
+
+            Assert.Empty(window.Praises);
+            Assert.Equal(0f, window.Session.Engine.GetState(1).Appraisal.GetPraise(new ActionId(1)));
+            var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(
+                SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine))));
+            Assert.Equal(0f, restored.Engine.GetState(1).Appraisal.GetPraise(new ActionId(1)));
+        });
+    }
+
+    [Fact]
     public void RefreshGraph_TwoActionKnowledgeSamePair_SingleEdgeWithJoinedLabel()
     {
         // TASK_cleanup_pre_stageC_rev1.md, §2.6 (MSAGL): два знания-действия одной пары

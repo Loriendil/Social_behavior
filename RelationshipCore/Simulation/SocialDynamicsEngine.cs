@@ -72,6 +72,14 @@ public sealed class SocialDynamicsEngine
     /// <summary>Регистрирует NPC в реестре движка. Повторная регистрация того же EntityId возвращает уже существующее состояние (как Graph.AddNode).</summary>
     public NpcState RegisterNpc(int entityId, Personality personality = default)
     {
+        // C11 аудита: служебные идентификаторы NoAgent/UnknownAgent не бывают узлами
+        // графа — отклоняем на входе (симметрично SnapshotMapper.Capture).
+        if (entityId is GameEvent.NoAgent or GameEvent.UnknownAgent)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(entityId), entityId, "Служебный идентификатор (NoAgent/UnknownAgent) не может быть EntityId NPC.");
+        }
+
         if (_npcs.TryGetValue(entityId, out var existing))
         {
             return existing;
@@ -367,6 +375,20 @@ public sealed class SocialDynamicsEngine
             if (list.Count == 0)
             {
                 _rumors.Remove(ownerId);
+            }
+        }
+
+        // C6 аудита: зомби-оценки и причины у оставшихся NPC — иначе удалённые attitude
+        // продолжали работать в расчёте и воскресали после save/load.
+        foreach (var state in _npcs.Values)
+        {
+            state.Appraisal.RemoveAttitude(entityId);
+            for (int i = 0; i < state.EmotionCauses.Length; i++)
+            {
+                if (state.EmotionCauses[i] == entityId)
+                {
+                    state.EmotionCauses[i] = null;
+                }
             }
         }
 
@@ -1005,6 +1027,12 @@ public sealed class SocialDynamicsEngine
 
     private static void DecayToTime(NpcState state, float time)
     {
+        // C11 аудита: нефинитное время (NaN, ±∞) отклоняется явно, а не молча игнорируется.
+        if (!float.IsFinite(time))
+        {
+            throw new ArgumentOutOfRangeException(nameof(time), time, "Время должно быть конечным числом.");
+        }
+
         // LastUpdateTime продвигается только вперёд: если вызывающий передаст time из
         // прошлого (например, события пришли не по порядку), dt <= 0 и мы просто ничего не
         // делаем, вместо того чтобы отмотать часы назад — иначе следующий вызов посчитал бы

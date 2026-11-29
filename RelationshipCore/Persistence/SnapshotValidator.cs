@@ -67,9 +67,9 @@ internal static class SnapshotValidator
             throw Section("maxRumorsPerNpc", $"поле появилось в версии 11, но файл помечен версией {version}.");
         }
 
-        if (snapshot.MaxRumorsPerNpc is <= 0)
+        if (snapshot.MaxRumorsPerNpc is < 0)
         {
-            throw Section("maxRumorsPerNpc", "лимит слухов должен быть строго положительным.");
+            throw Section("maxRumorsPerNpc", "лимит слухов не может быть отрицательным.");
         }
 
         // §10.7: служебные идентификаторы недопустимы как реальные узлы (симметрично Capture).
@@ -329,6 +329,17 @@ internal static class SnapshotValidator
             var evt = events[i];
             string where = $"запись {i} (perceiver={evt.PerceiverId}, agent={evt.AgentId}, patient={evt.PatientId}, time={evt.Time})";
 
+            // Неизвестные значения enum — явная ошибка (C3 аудита).
+            if (!Enum.IsDefined(evt.Kind))
+            {
+                throw Section("events", $"{where}: неизвестный тип шага kind={(int)evt.Kind}.");
+            }
+
+            if (!Enum.IsDefined(evt.Status))
+            {
+                throw Section("events", $"{where}: неизвестный статус события status={(int)evt.Status}.");
+            }
+
             ValidateFinite(evt.Time, "events", $"{where}, поле time");
             if (evt.Time < 0f)
             {
@@ -339,7 +350,10 @@ internal static class SnapshotValidator
             ValidateFinite(evt.Certainty, "events", $"{where}, поле certainty");
 
             // §10.6: свершившееся событие с нулевой уверенностью противоречит контракту GameEvent.
-            if (evt.Status == EventStatus.Occurred && evt.Certainty <= 0f)
+            // Ограничение — только для StepKind.Event: у InformationTransfer в Certainty хранится
+            // конфиденциальность (0 — публичная информация, валидна), у Observation/ObjectPerception
+            // поле Certainty игнорируется.
+            if (evt.Kind == StepKind.Event && evt.Status == EventStatus.Occurred && evt.Certainty <= 0f)
             {
                 throw Section("events", $"{where}: статус Occurred требует certainty > 0, получено {evt.Certainty} (ноль — это Disconfirmed).");
             }
@@ -458,6 +472,12 @@ internal static class SnapshotValidator
                 if (filter.Hidden is null || filter.Shown is null || filter.Intensity is null)
                 {
                     throw Section("npcs", $"{where}: фильтр mask требует hidden, shown и intensity.");
+                }
+
+                if (filter.Hidden < 0 || filter.Hidden >= EmotionVector.Count ||
+                    filter.Shown < 0 || filter.Shown >= EmotionVector.Count)
+                {
+                    throw Section("npcs", $"{where}: hidden/shown фильтра mask вне диапазона [0, {EmotionVector.Count}).");
                 }
 
                 if (!float.IsFinite(filter.Intensity.Value) || filter.Intensity is < 0f or > 1f)

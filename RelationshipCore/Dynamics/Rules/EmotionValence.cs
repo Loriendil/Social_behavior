@@ -88,16 +88,11 @@ internal static class EmotionValence
         (EmotionKind.Fear, EmotionKind.Hope),
     };
 
-    public static float Sum(EmotionVector emotions, EmotionKind[] kinds, EmotionKind[]? except = null)
+    public static float Sum(EmotionVector emotions, EmotionKind[] kinds)
     {
         float total = 0f;
         foreach (var kind in kinds)
         {
-            if (except is not null && except.Contains(kind))
-            {
-                continue;
-            }
-
             total += emotions[kind];
         }
 

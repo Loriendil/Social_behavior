@@ -23,22 +23,16 @@ public static class SocialRelationRules
 
     public static SocialRelationDelta FromOwnEmotion(EmotionVector ownEmotion)
     {
-        float dominance;
+        // Базовые суммы: Reproach и Distress взаимно гасятся при вычитании ниже,
+        // поэтому составная Anger в Dominance ЗАМЕЩАЕТ конфликтную пару Reproach − Distress
+        // (аудит П1) — иначе Reproach засчитывался бы дважды. Без аллокаций и LINQ (C9).
+        float dominance = EmotionValence.Sum(ownEmotion, EmotionValence.DominancePositive)
+            - EmotionValence.Sum(ownEmotion, EmotionValence.DominanceNegative);
         if (ownEmotion[EmotionKind.Anger] > 0f)
         {
-            // Аудит П1 (ADR-010): составная Anger в Dominance ЗАМЕЩАЕТ конфликтную пару
-            // Reproach − Distress, иначе Reproach засчитывался бы дважды — скачок ΔDominance
-            // в 2 раза при Distress → 0+. При Distress = 0 Anger == Reproach, поэтому подмена
-            // непрерывна. Остальные компоненты наборов (Pride, Fear, Admiration, SelfReproach)
-            // сохраняют вклад.
-            dominance = ownEmotion[EmotionKind.Anger]
-                + EmotionValence.Sum(ownEmotion, EmotionValence.DominancePositive, except: new[] { EmotionKind.Reproach, EmotionKind.Anger })
-                - EmotionValence.Sum(ownEmotion, EmotionValence.DominanceNegative, except: new[] { EmotionKind.Distress });
-        }
-        else
-        {
-            dominance = EmotionValence.Sum(ownEmotion, EmotionValence.DominancePositive)
-                - EmotionValence.Sum(ownEmotion, EmotionValence.DominanceNegative);
+            // Замещаем конфликтную пару (Reproach − Distress) на +Anger
+            // (Anger уже входит в DominancePositive).
+            dominance = dominance - ownEmotion[EmotionKind.Reproach] + ownEmotion[EmotionKind.Distress];
         }
 
         return new SocialRelationDelta(

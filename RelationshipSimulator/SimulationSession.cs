@@ -89,7 +89,8 @@ public sealed class SimulationSession
             _lastConfig = _lastConfig with
             {
                 Npcs = _lastConfig.Npcs.Where(n => n.EntityId != entityId).ToList(),
-                Attitudes = _lastConfig.Attitudes.Where(a => a.OwnerId != entityId).ToList(),
+                Attitudes = _lastConfig.Attitudes
+                    .Where(a => a.OwnerId != entityId && a.TargetEntityId != entityId).ToList(),
                 Praises = _lastConfig.Praises.Where(p => p.OwnerId != entityId).ToList(),
                 InitialRelations = _lastConfig.InitialRelations
                     .Where(r => r.FromId != entityId && r.ToId != entityId)
@@ -131,6 +132,11 @@ public sealed class SimulationSession
             {
                 Objects = (_lastConfig.Objects ?? Array.Empty<int>())
                     .Where(id => id != entityId)
+                    .ToList(),
+                // C6 аудита: записи attitude к удалённому объекту тоже вычищаем —
+                // иначе они воскресли бы при следующем reset-прогоне.
+                Attitudes = _lastConfig.Attitudes
+                    .Where(a => a.TargetEntityId != entityId)
                     .ToList(),
             };
         }
@@ -230,9 +236,19 @@ public sealed class SimulationSession
         IReadOnlyList<InitialRelationConfig> initialRelations,
         IReadOnlyList<int>? objects = null)
     {
+        // C7 аудита: параметры движка (не таблиц) переносим с текущего движка —
+        // Thresholds, MaxRumorsPerNpc и ExpressionFilter Reset не должен стирать.
+        var thresholds = Engine.Thresholds;
+        int maxRumorsPerNpc = Engine.MaxRumorsPerNpc;
+        var filters = Engine.GetNpcsOrdered().ToDictionary(n => n.EntityId, n => n.ExpressionFilter);
+
         Graph = new DeepGraph();
         Actions = new ActionDictionary();
-        Engine = new SocialDynamicsEngine(Graph, Actions);
+        Engine = new SocialDynamicsEngine(Graph, Actions)
+        {
+            Thresholds = thresholds,
+            MaxRumorsPerNpc = maxRumorsPerNpc,
+        };
         _emotionSamples.Clear();
         _lastEvents.Clear();
         _replayBaseline = null;
@@ -244,6 +260,11 @@ public sealed class SimulationSession
         {
             var state = Engine.RegisterNpc(npc.EntityId);
             state.Personality = new Personality(npc.Extraversion, npc.Neuroticism);
+            if (filters.TryGetValue(npc.EntityId, out var filter))
+            {
+                state.ExpressionFilter = filter;
+            }
+
             Graph.AddNodeOrThrow(new Node(npc.EntityId));
             npcIds.Add(npc.EntityId);
         }
@@ -503,7 +524,8 @@ public sealed class SimulationSession
         {
             var working = SnapshotMapper.Restore(SnapshotMapper.Capture(Engine));
             var workingEngine = working.Engine;
-            // MaxRumorsPerNpc — свойство движка, а не часть снапшота: переносим явно.
+            // MaxRumorsPerNpc переносится самим SnapshotMapper.Capture/Restore (снапшот v11);
+            // отдельного присваивания не требуется, но оставлено для явности контракта.
             workingEngine.MaxRumorsPerNpc = Engine.MaxRumorsPerNpc;
 
             var diagnostics = new List<string>();
@@ -549,7 +571,8 @@ public sealed class SimulationSession
                             // Ветвь Attraction (этап B): встреча/фокус на объекте — первая фаза
                             // момента, наравне с восприятиями (ADR-015); AgentId/ActionId/Status/
                             // Certainty игнорируются, цель встречи — PatientId.
-                            workingEngine.PerceiveObject(row.PerceiverId, row.PatientId, row.Time);
+                            workingEngine.PerceiveObject(row.PerceiverId, row.PatientId, row.Time, out var objectPotential);
+                            AddObjectGateDiagnostics(workingEngine, working.Graph, diagnostics, stepNumber, row, objectPotential);
                             newSamples.Add(new EmotionSample(row.PerceiverId, row.Time, workingEngine.GetState(row.PerceiverId).Emotions));
                             break;
                     }
@@ -675,6 +698,37 @@ public sealed class SimulationSession
 
         sb.Append('.');
         diagnostics.Add(sb.ToString());
+    }
+
+    /// <summary>
+    /// Диагностика шага встречи с объектом (ADR-013, п. 8): нулевое attitude и подпороговый
+    /// потенциал Attraction не должны происходить молча.
+    /// </summary>
+    private static void AddObjectGateDiagnostics(
+        SocialDynamicsEngine engine, DeepGraph graph, List<string> diagnostics, int stepNumber,
+        EventRow row, EmotionVector potential)
+    {
+        string time = row.Time.ToString(CultureInfo.InvariantCulture);
+        float attitude = GetAttitudeForDiagnostics(engine, graph, row.PerceiverId, row.PatientId);
+        if (attitude == 0f)
+        {
+            diagnostics.Add(
+                $"Шаг {stepNumber} (t={time}): персонаж {row.PerceiverId} не отреагировал на объект встречи {row.PatientId} — " +
+                $"attitude({row.PerceiverId}→{row.PatientId}) = 0. Моментальная эмоция Attraction не возникает при нулевой оценке.");
+            return;
+        }
+
+        float threshold = engine.Thresholds.Activation;
+        foreach (var kind in EmotionVector.AllKinds)
+        {
+            float p = potential[kind];
+            if (p > 0f && p <= threshold)
+            {
+                diagnostics.Add(string.Format(CultureInfo.InvariantCulture,
+                    "Шаг {0} (t={1}): {2} {3:F2} — потенциал не превысил порог {4:F2}, эмоция Attraction не возникла (дельт отношений нет).",
+                    stepNumber, time, kind, p, threshold));
+            }
+        }
     }
 
     /// <summary>Фактический сдвиг отношения по измерениям, где он ненулевой (familiarity от Perceive не меняется никогда).</summary>
@@ -966,16 +1020,28 @@ public sealed class SimulationSession
     }
 
     /// <summary>Создаёт новый движок из конфигурации таблиц, не меняя текущий Session.</summary>
-    private static SocialDynamicsEngine BuildEngineFromConfig(SessionConfig config)
+    private SocialDynamicsEngine BuildEngineFromConfig(SessionConfig config)
     {
         var graph = new DeepGraph();
         var actions = new ActionDictionary();
-        var engine = new SocialDynamicsEngine(graph, actions);
+        // C7: параметры движка переносим и сюда — replay после reset не должен
+        // отличаться от живого движка (Thresholds, MaxRumorsPerNpc, ExpressionFilter).
+        var engine = new SocialDynamicsEngine(graph, actions)
+        {
+            Thresholds = Engine.Thresholds,
+            MaxRumorsPerNpc = Engine.MaxRumorsPerNpc,
+        };
+        var filters = Engine.GetNpcsOrdered().ToDictionary(n => n.EntityId, n => n.ExpressionFilter);
 
         foreach (var npc in config.Npcs)
         {
             var state = engine.RegisterNpc(npc.EntityId);
             state.Personality = new Personality(npc.Extraversion, npc.Neuroticism);
+            if (filters.TryGetValue(npc.EntityId, out var filter))
+            {
+                state.ExpressionFilter = filter;
+            }
+
             graph.AddNodeOrThrow(new Node(npc.EntityId));
         }
 

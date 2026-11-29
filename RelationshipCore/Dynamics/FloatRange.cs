@@ -9,6 +9,18 @@ public readonly struct FloatRange
 {
     public FloatRange(float min, float max)
     {
+        // Нефинитные границы (NaN, ±∞) отклоняются явно: NaN-сравнения всегда false,
+        // поэтому min > max их бы пропустил молча (C10 аудита).
+        if (!float.IsFinite(min))
+        {
+            throw new ArgumentOutOfRangeException(nameof(min), min, "Граница min должна быть конечным числом.");
+        }
+
+        if (!float.IsFinite(max))
+        {
+            throw new ArgumentOutOfRangeException(nameof(max), max, "Граница max должна быть конечным числом.");
+        }
+
         if (min > max)
         {
             throw new ArgumentException($"Пустой диапазон: min={min} > max={max}.", nameof(min));

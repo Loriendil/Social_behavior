@@ -11,6 +11,18 @@ public class FloatRangeTests
         Assert.Throws<ArgumentException>(() => new FloatRange(0.5f, -0.5f));
     }
 
+    [Theory]
+    [InlineData(float.NaN, 1f)]
+    [InlineData(0f, float.NaN)]
+    [InlineData(float.NegativeInfinity, 1f)]
+    [InlineData(0f, float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity, float.PositiveInfinity)]
+    public void Constructor_NonFiniteBoundary_Throws(float min, float max)
+    {
+        // C10 аудита: NaN и ±∞ отклоняются до сравнения границ, а не проходят молча.
+        Assert.Throws<ArgumentOutOfRangeException>(() => new FloatRange(min, max));
+    }
+
     [Fact]
     public void Constructor_ValidRange_Works()
     {

@@ -69,6 +69,35 @@ public class RemoveNpcKnowledgeCascadeTests
     }
 
     [Fact]
+    public void RemoveNpc_ClearsOthersAppraisalAndEmotionCauses()
+    {
+        // C6 аудита: после удаления сущности attitude к ней и причины эмоций у оставшихся
+        // NPC вычищаются — иначе удалённые оценки продолжали бы работать и воскресали.
+        var graph = new DeepGraph();
+        var actions = new ActionDictionary();
+        actions.SetEffect(new ActionId(1), -0.8f);
+        var engine = new SocialDynamicsEngine(graph, actions);
+        foreach (var id in new[] { 1, 3, 4 })
+        {
+            graph.AddNode(new Node(id));
+            engine.RegisterNpc(id);
+        }
+
+        engine.GetState(3).Appraisal.SetAttitude(1, 0.9f);
+        engine.GetState(3).Appraisal.SetAttitude(3, 0.8f);
+        engine.GetState(4).Appraisal.SetAttitude(2, 0.5f);
+        engine.Perceive(3, GameEvent.Occurred(agentId: 1, new ActionId(1), patientId: 3), time: 0f);
+        Assert.Equal(1, engine.GetState(3).CauseOf(EmotionKind.Distress));
+
+        Assert.True(engine.RemoveNpc(1));
+
+        Assert.Equal(0f, engine.GetState(3).Appraisal.GetAttitude(1));
+        Assert.Null(engine.GetState(3).CauseOf(EmotionKind.Distress));
+        // Запись к ДРУГОМУ персонажу (2) не затронута.
+        Assert.Equal(0.5f, engine.GetState(4).Appraisal.GetAttitude(2), precision: 5);
+    }
+
+    [Fact]
     public void RemoveNpc_ReverseDirectionRelationKnowledge_AlsoPurged()
     {
         // Удаляемый участвует как ToId (пациент): знание «4 совершил действие 2 над 1».

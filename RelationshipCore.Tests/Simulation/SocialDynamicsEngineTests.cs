@@ -1337,4 +1337,29 @@ public class SocialDynamicsEngineTests
 
         Assert.Equal(0f, perceiver.Emotions[inertKind]);
     }
+
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    public void AdvanceTo_NonFiniteTime_Throws(float time)
+    {
+        // C11 аудита: нефинитное время отклоняется явно, а не молча игнорируется.
+        var graph = new DeepGraph();
+        var engine = new SocialDynamicsEngine(graph, new ActionDictionary());
+        graph.AddNode(new Node(1));
+        engine.RegisterNpc(1);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => engine.AdvanceTo(time));
+    }
+
+    [Fact]
+    public void RegisterNpc_NoAgentSentinel_Throws()
+    {
+        // C11 аудита: служебные идентификаторы NoAgent/UnknownAgent не бывают узлами.
+        var engine = new SocialDynamicsEngine(new DeepGraph(), new ActionDictionary());
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => engine.RegisterNpc(GameEvent.NoAgent));
+        Assert.Throws<ArgumentOutOfRangeException>(() => engine.RegisterNpc(GameEvent.UnknownAgent));
+    }
 }

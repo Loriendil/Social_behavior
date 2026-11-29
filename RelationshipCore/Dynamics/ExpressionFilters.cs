@@ -19,16 +19,28 @@ public sealed class SuppressExpressionFilter : ExpressionFilter
 {
     public SuppressExpressionFilter(EmotionKind[] kinds)
     {
-        Kinds = kinds;
+        ArgumentNullException.ThrowIfNull(kinds);
+        foreach (var kind in kinds)
+        {
+            if (!Enum.IsDefined(kind))
+            {
+                throw new ArgumentOutOfRangeException(nameof(kinds), kind, "Неизвестный тип эмоции в фильтре suppress.");
+            }
+        }
+
+        // Защитная копия: фильтр иммутабелен, внешняя мутация массива не влияет на него.
+        _kinds = (EmotionKind[])kinds.Clone();
     }
 
+    private readonly EmotionKind[] _kinds;
+
     /// <summary>Типы эмоций, скрываемые в выражении.</summary>
-    public EmotionKind[] Kinds { get; }
+    public IReadOnlyList<EmotionKind> Kinds => _kinds;
 
     public override EmotionVector Apply(EmotionVector emotions)
     {
         var result = emotions;
-        foreach (var kind in Kinds)
+        foreach (var kind in _kinds)
         {
             result = result.With(kind, 0f);
         }
@@ -50,9 +62,20 @@ public sealed class MaskExpressionFilter : ExpressionFilter
             throw new ArgumentOutOfRangeException(nameof(intensity), intensity, "Интенсивность маски должна быть конечным числом.");
         }
 
+        if (!Enum.IsDefined(hidden))
+        {
+            throw new ArgumentOutOfRangeException(nameof(hidden), hidden, "Скрываемый тип эмоции вне EmotionKind.");
+        }
+
+        if (!Enum.IsDefined(shown))
+        {
+            throw new ArgumentOutOfRangeException(nameof(shown), shown, "Показываемый тип эмоции вне EmotionKind.");
+        }
+
         Hidden = hidden;
         Shown = shown;
-        Intensity = intensity;
+        // Политика диапазона едина с остальными типами-значениями: кламп конечных в [0,1].
+        Intensity = Math.Clamp(intensity, 0f, 1f);
     }
 
     public EmotionKind Hidden { get; }
