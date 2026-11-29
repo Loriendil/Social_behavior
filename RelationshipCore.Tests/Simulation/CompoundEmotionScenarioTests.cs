@@ -64,10 +64,12 @@ public class CompoundEmotionScenarioTests(ITestOutputHelper output)
         FloatAssert.Approximately(0.7f, emotions[EmotionKind.Reproach]);
         FloatAssert.Approximately(0.955f, emotions[EmotionKind.Anger]);
 
-        // Утверждение 2: вклад anger в DominancePositive (шаг 4) переворачивает знак дельты
-        // dominance: без него дельта = reproach(+0.7) − distress(0.85) = −0.15, с ним +0.805.
+        // Утверждение 2 (обновлено по аудиту П1, TASK_audit_fixes_pre_stageC_rev1.md):
+        // вклад anger в DominancePositive ЗАМЕЩАЕТ конфликтную пару reproach − distress,
+        // поэтому дельта dominance = +Anger = +0.955 (а не reproach − distress + anger = +0.805,
+        // где reproach засчитывался дважды). Знак дельты остаётся положительным.
         Assert.True(relation.Dominance > 0f);
-        FloatAssert.Approximately(0.2415f, relation.Dominance);
+        FloatAssert.Approximately(0.2865f, relation.Dominance);
 
         // Утверждение 3: liking НЕ изменился вкладом составной (конфликт родителей только
         // по dominance, §4.6): значение равно этому же сценарию без шага 4 (−1.55 × 0.3).

@@ -100,22 +100,34 @@ public class EmotionRulesTests
         FloatAssert.Approximately(MathF.Abs(praise), stimulus[expectedKind]);
     }
 
-    [Theory]
-    [InlineData(GameEvent.NoAgent)]
-    [InlineData(GameEvent.UnknownAgent)]
-    public void ComputeStimulus_NoIdentifiedAgent_NoAttributionEmotions(int agentId)
+    [Fact]
+    public void ComputeStimulus_NoAgent_NoAttributionEmotions()
     {
-        // Astra I (TASK_cleanup_pre_stageC_rev1.md): похвала/порицание действия при
-        // NoAgent/UnknownAgent — «к никому» и не порождает ни Admiration/Reproach,
-        // ни составных эмоций.
+        // Astra I: NoAgent (∅) — действия агента нет, атрибуции быть не может.
         var actions = new ActionDictionary();
         var appraisal = new Appraisal();
         appraisal.SetPraise(Action, -0.7f);
 
         var stimulus = EmotionRules.ComputeStimulus(
-            new GameEvent(agentId, Action, PatientId, dc: 1f), actions, appraisal, appraisal, PerceiverId);
+            new GameEvent(GameEvent.NoAgent, Action, PatientId, dc: 1f), actions, appraisal, appraisal, PerceiverId);
 
         Assert.Equal(EmotionVector.Zero, stimulus);
+    }
+
+    [Fact]
+    public void ComputeStimulus_UnknownAgent_AllowsAttribution()
+    {
+        // П5 аудита (TASK_audit_fixes_pre_stageC_rev1.md): UnknownAgent (⊥) — агент есть,
+        // но неизвестен. Моральная оценка чужого действия законна: Reproach и составная
+        // Anger порождаются (OCC-2e, гл. 7, с. 154).
+        var actions = new ActionDictionary();
+        var appraisal = new Appraisal();
+        appraisal.SetPraise(Action, -0.7f);
+
+        var stimulus = EmotionRules.ComputeStimulus(
+            new GameEvent(GameEvent.UnknownAgent, Action, PatientId, dc: 1f), actions, appraisal, appraisal, PerceiverId);
+
+        FloatAssert.Approximately(0.7f, stimulus[EmotionKind.Reproach]);
     }
 
     [Theory]

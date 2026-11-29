@@ -330,4 +330,34 @@ public class SocialRelationRulesTests
         Assert.True(deltaNearZero < deltaNearCenter);
         Assert.True(deltaNearOne < deltaNearCenter);
     }
+
+    [Fact]
+    public void FromOwnEmotion_AngerPresent_SubstitutesConflictingPair_Continuous()
+    {
+        // Аудит П1 (TASK_audit_fixes_pre_stageC_rev1.md, §2.1): при наличии составной Anger
+        // вклад Reproach − Distress в Dominance замещается на +Anger — Reproach не
+        // засчитывается дважды. При Distress = 0 Anger == Reproach, поэтому функция
+        // непрерывна при Distress → 0+ (0.8 → 0.8002, а не 1.5992).
+        var withoutDistress = EmotionRules.AddCompounds(EmotionVector.Single(EmotionKind.Reproach, 0.8f));
+        FloatAssert.Approximately(0.8f, SocialRelationRules.FromOwnEmotion(withoutDistress).Dominance);
+
+        var withTinyDistress = EmotionRules.AddCompounds(withoutDistress.With(EmotionKind.Distress, 0.001f));
+        FloatAssert.Approximately(0.8002f, SocialRelationRules.FromOwnEmotion(withTinyDistress).Dominance);
+
+        // Сценарий 3 этапа A: Reproach = 0.7, Distress = 0.85 → +noisy-OR(0.7, 0.85) = +0.955.
+        var scenario = EmotionRules.AddCompounds(EmotionVector.Zero
+            .With(EmotionKind.Reproach, 0.7f)
+            .With(EmotionKind.Distress, 0.85f));
+        FloatAssert.Approximately(0.955f, SocialRelationRules.FromOwnEmotion(scenario).Dominance);
+    }
+
+    [Fact]
+    public void FromOwnEmotion_AngerAbsent_KeepsPreviousSums()
+    {
+        // При Anger == 0 поведение прежнее: суммы DominancePositive − DominanceNegative.
+        var emotions = EmotionVector.Zero
+            .With(EmotionKind.Reproach, 0.8f)
+            .With(EmotionKind.Fear, 0.2f);
+        FloatAssert.Approximately(0.6f, SocialRelationRules.FromOwnEmotion(emotions).Dominance);
+    }
 }

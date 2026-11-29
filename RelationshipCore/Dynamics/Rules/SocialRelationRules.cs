@@ -21,12 +21,32 @@ public static class SocialRelationRules
 {
     public const float DefaultGain = 0.3f;
 
-    public static SocialRelationDelta FromOwnEmotion(EmotionVector ownEmotion) => new(
-        liking: EmotionValence.Sum(ownEmotion, EmotionValence.LikingPositive)
-            - EmotionValence.Sum(ownEmotion, EmotionValence.LikingNegative),
-        dominance: EmotionValence.Sum(ownEmotion, EmotionValence.DominancePositive)
-            - EmotionValence.Sum(ownEmotion, EmotionValence.DominanceNegative),
-        solidarity: -EmotionValence.Sum(ownEmotion, EmotionValence.SolidarityNegative));
+    public static SocialRelationDelta FromOwnEmotion(EmotionVector ownEmotion)
+    {
+        float dominance;
+        if (ownEmotion[EmotionKind.Anger] > 0f)
+        {
+            // Аудит П1 (ADR-010): составная Anger в Dominance ЗАМЕЩАЕТ конфликтную пару
+            // Reproach − Distress, иначе Reproach засчитывался бы дважды — скачок ΔDominance
+            // в 2 раза при Distress → 0+. При Distress = 0 Anger == Reproach, поэтому подмена
+            // непрерывна. Остальные компоненты наборов (Pride, Fear, Admiration, SelfReproach)
+            // сохраняют вклад.
+            dominance = ownEmotion[EmotionKind.Anger]
+                + EmotionValence.Sum(ownEmotion, EmotionValence.DominancePositive, except: new[] { EmotionKind.Reproach, EmotionKind.Anger })
+                - EmotionValence.Sum(ownEmotion, EmotionValence.DominanceNegative, except: new[] { EmotionKind.Distress });
+        }
+        else
+        {
+            dominance = EmotionValence.Sum(ownEmotion, EmotionValence.DominancePositive)
+                - EmotionValence.Sum(ownEmotion, EmotionValence.DominanceNegative);
+        }
+
+        return new SocialRelationDelta(
+            liking: EmotionValence.Sum(ownEmotion, EmotionValence.LikingPositive)
+                - EmotionValence.Sum(ownEmotion, EmotionValence.LikingNegative),
+            dominance: dominance,
+            solidarity: -EmotionValence.Sum(ownEmotion, EmotionValence.SolidarityNegative));
+    }
 
     public static SocialRelationDelta FromObservedExpression(EmotionVector expresserEmotion) => new(
         dominance: EmotionValence.Sum(expresserEmotion, EmotionValence.DominanceExpressedPositive));
