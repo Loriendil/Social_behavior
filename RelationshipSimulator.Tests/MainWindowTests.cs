@@ -3305,6 +3305,29 @@ public class MainWindowTests
     }
 
     [Fact]
+    public void DeleteAction_RemovesAppraisalPraise_BeforeReset()
+    {
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            window.Praises.Add(new PraiseRow(window.Session.Engine, 1, 1) { Praise = -0.7f });
+
+            InvokePrivate(window, "DeleteAction", new[] { typeof(int) }, new object?[] { 1 });
+
+            Assert.Empty(window.Praises);
+            Assert.Equal(0f, window.Session.Engine.GetState(1).Appraisal.GetPraise(new ActionId(1)));
+            var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(
+                SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine))));
+            Assert.Equal(0f, restored.Engine.GetState(1).Appraisal.GetPraise(new ActionId(1)));
+        });
+    }
+
+    [Fact]
     public void DeleteAttitude_RemovesAppraisalEntry_NotJustRow()
     {
         // C6 аудита: DeleteAttitude_Click удаляет и запись из Appraisal владельца,

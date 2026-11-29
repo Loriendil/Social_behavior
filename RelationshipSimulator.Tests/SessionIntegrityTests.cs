@@ -261,6 +261,20 @@ public class SessionIntegrityTests
     }
 
     [Fact]
+    public void RemoveAction_ClearsLiveNpcAppraisalPraise_NotJustConfig()
+    {
+        var session = CreateStand();
+        session.Engine.GetState(1).Appraisal.SetPraise(new ActionId(1), -0.7f);
+
+        Assert.True(session.RemoveAction(1));
+
+        Assert.Equal(0f, session.Engine.GetState(1).Appraisal.GetPraise(new ActionId(1)));
+        var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(
+            SnapshotJson.Serialize(SnapshotMapper.Capture(session.Engine))));
+        Assert.Equal(0f, restored.Engine.GetState(1).Appraisal.GetPraise(new ActionId(1)));
+    }
+
+    [Fact]
     public void RemoveNpc_TargetAttitude_DoesNotResurrectOnResetRun()
     {
         // C6 аудита: attitude к удалённому NPC вычищается не только из движка, но и из конфига.

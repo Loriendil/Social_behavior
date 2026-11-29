@@ -44,6 +44,16 @@ public class ExpressionFiltersTests
     }
 
     [Fact]
+    public void SuppressExpressionFilter_Kinds_RejectsCastAndMutation()
+    {
+        var filter = new SuppressExpressionFilter(new[] { EmotionKind.Fear });
+
+        Assert.IsNotType<EmotionKind[]>(filter.Kinds);
+        Assert.Throws<NotSupportedException>(() => ((IList<EmotionKind>)filter.Kinds)[0] = EmotionKind.Joy);
+        Assert.Equal(EmotionKind.Fear, Assert.Single(filter.Kinds));
+    }
+
+    [Fact]
     public void Suppress_RemovesSpecifiedEmotions()
     {
         var vector = EmotionVector.Zero

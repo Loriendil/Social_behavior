@@ -30,12 +30,14 @@ public sealed class SuppressExpressionFilter : ExpressionFilter
 
         // Защитная копия: фильтр иммутабелен, внешняя мутация массива не влияет на него.
         _kinds = (EmotionKind[])kinds.Clone();
+        _kindsView = Array.AsReadOnly(_kinds);
     }
 
     private readonly EmotionKind[] _kinds;
+    private readonly IReadOnlyList<EmotionKind> _kindsView;
 
     /// <summary>Типы эмоций, скрываемые в выражении.</summary>
-    public IReadOnlyList<EmotionKind> Kinds => _kinds;
+    public IReadOnlyList<EmotionKind> Kinds => _kindsView;
 
     public override EmotionVector Apply(EmotionVector emotions)
     {

@@ -471,6 +471,7 @@ public partial class MainWindow : Window
         {
             if (Praises[i].ActionId == actionId)
             {
+                Praises[i].RemoveOwnedPraise();
                 Praises.RemoveAt(i);
             }
         }

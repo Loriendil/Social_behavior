@@ -160,12 +160,18 @@ public sealed class SimulationSession
         return actionId;
     }
 
-    /// <summary>Удаляет действие из словаря и из последнего конфига (включая praises на него).</summary>
+    /// <summary>Удаляет действие из словаря, живых оценок NPC и последнего конфига (включая praises на него).</summary>
     public bool RemoveAction(int actionId)
     {
-        bool removed = Actions.Remove(new ActionId(actionId));
+        var id = new ActionId(actionId);
+        bool removed = Actions.Remove(id);
         if (removed)
         {
+            foreach (var state in Engine.GetNpcsOrdered())
+            {
+                state.Appraisal.RemovePraise(id);
+            }
+
             _lastConfig = _lastConfig with
             {
                 Actions = _lastConfig.Actions.Where(a => a.ActionId != actionId).ToList(),
