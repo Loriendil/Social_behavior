@@ -88,7 +88,7 @@ public sealed class SocialDynamicsEngine
             : throw new InvalidOperationException($"NPC {entityId} не зарегистрирован в SocialDynamicsEngine.");
 
     /// <summary>Пытается получить состояние зарегистрированного NPC.</summary>
-    public bool TryGetState(int entityId, out NpcState state)
+    public bool TryGetState(int entityId, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out NpcState? state)
     {
         if (_npcs.TryGetValue(entityId, out var value))
         {
@@ -96,7 +96,7 @@ public sealed class SocialDynamicsEngine
             return true;
         }
 
-        state = null!;
+        state = null;
         return false;
     }
 
@@ -779,9 +779,11 @@ public sealed class SocialDynamicsEngine
         // Восприятие события из первых рук делает воспринимающего носителем знания о действии
         // с уверенностью 1.0 (KnowledgeItem: «очевидец события имеет 1.0»). Без этого цепочка
         // «событие → знание → слух» разорвана: знание могло появиться только ручной закладкой.
-        // Записывается только при опознанном агенте: ActionKnowledge адресуется парой агент-пациент,
-        // и для ∅/⊥ (GameEvent.NoAgent / UnknownAgent) такая пара не определена.
-        if (recordKnowledge && evt.HasIdentifiedAgent)
+        // Записывается только при опознанном агенте И статусе Occurred (Astra B):
+        // Prospective/Disconfirmed не описывают свершившийся факт — знание «Боб собирается
+        // украсть» нельзя пересказывать как «Боб украл». Для NoAgent/UnknownAgent пара
+        // агент–пациент не определена.
+        if (recordKnowledge && evt.HasIdentifiedAgent && evt.Status == EventStatus.Occurred)
         {
             RecordFirsthandKnowledge(perceiverId, evt, time);
         }

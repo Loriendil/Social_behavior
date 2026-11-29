@@ -64,6 +64,9 @@ public sealed class HistoryEdge : IEdge
     // Единственный экземпляр вида истории: обращение к History не выделяет память.
     private readonly HistoryView _historyView;
 
+    // Счётчик версии для fail-fast при перечислении истории во время записи (Hunyuan B2).
+    private int _version;
+
     public HistoryEdge(INode from, INode to, IRelationship relationship)
     {
         From = from;
@@ -99,6 +102,8 @@ public sealed class HistoryEdge : IEdge
         get => _count > 0 ? _buffer[(_start + _count - 1) % Capacity] : null!;
         set
         {
+            _version++; // fail-fast: перечисление истории во время записи запрещено (B2)
+
             // Инвариант MaxHistory > 0 обеспечивается при конструировании (init-аксессор, Г3),
             // поэтому отдельной ветки «история не ведётся» здесь нет.
             int capacity = Capacity;
@@ -179,9 +184,17 @@ public sealed class HistoryEdge : IEdge
 
         public IEnumerator<IRelationship> GetEnumerator()
         {
+            // Стандартный .NET fail-fast (Hunyuan B2): запись в историю во время обхода
+            // меняла бы читаемые значения молча — теперь это явная ошибка.
+            int version = _edge._version;
             int capacity = _edge.Capacity;
             for (int i = 0; i < _edge._count; i++)
             {
+                if (_edge._version != version)
+                {
+                    throw new InvalidOperationException("История ребра изменена во время перечисления.");
+                }
+
                 yield return _edge._buffer[(_edge._start + i) % capacity];
             }
         }

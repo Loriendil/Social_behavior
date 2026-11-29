@@ -48,8 +48,10 @@ public sealed class NpcState
     /// <summary>
     /// Фильтр выражения эмоций (статья, III-B): персонаж может выражать не то, что чувствует.
     /// null — выражается всё, что переживается (после порога активации).
+    /// Типизированный <see cref="ExpressionFilter"/> (не Func), чтобы состояние фильтра
+    /// сериализовалось в снапшот (TASK_cleanup_pre_stageC_rev1.md, §2.3).
     /// </summary>
-    public Func<EmotionVector, EmotionVector>? ExpressionFilter { get; set; }
+    public ExpressionFilter? ExpressionFilter { get; set; }
 
     /// <summary>
     /// Выражаемые эмоции: переживаемые, прошедшие порог активации, и затем фильтр
@@ -58,7 +60,7 @@ public sealed class NpcState
     public EmotionVector ExpressedEmotions(EmotionThresholds thresholds) =>
         ExpressionFilter is null
             ? Emotions.Gate(thresholds.Activation)
-            : ExpressionFilter(Emotions.Gate(thresholds.Activation));
+            : ExpressionFilter.Apply(Emotions.Gate(thresholds.Activation));
 
     /// <summary>Момент времени, к которому уже применено затухание Emotions — опора для ленивого decay при следующем обращении.</summary>
     public float LastUpdateTime { get; set; }

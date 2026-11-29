@@ -162,4 +162,23 @@ public class HistoryEdgeTests
 
         Assert.Equal(1024, edge.MaxHistory);
     }
+
+    [Fact]
+    public void HistoryEdge_WriteDuringEnumeration_ThrowsFailFast()
+    {
+        // Hunyuan B2 (TASK_cleanup_pre_stageC_rev1.md, §2.4): запись в историю во время
+        // перечисления — явная ошибка, а не молчаливое чтение меняющегося буфера.
+        var alice = new Node(1);
+        var bob = new Node(2);
+        var edge = new HistoryEdge(alice, bob, Friend);
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+        {
+            foreach (var _ in edge.History)
+            {
+                edge.Relationship = Friend; // запись во время обхода
+            }
+        });
+        Assert.Contains("изменена", ex.Message);
+    }
 }

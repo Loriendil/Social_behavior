@@ -72,6 +72,8 @@ public class SnapshotEmotionCausesTests
             Version = 7,
             Npcs = current.Npcs.Select(n => n with { EmotionCauses = null }).ToList(),
             Edges = current.Edges.Select(e => e with { Initial = null, MaxHistory = null }).ToList(),
+            // Поля версии 11 тоже снимаются: валидатор отклоняет данные вопреки версии (§10.8).
+            MaxRumorsPerNpc = null,
         };
 
         var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(SnapshotJson.Serialize(legacy)));

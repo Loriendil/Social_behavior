@@ -14,12 +14,15 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>
-    /// Текущая версия формата снапшота. Версия 10 (этап B, ADR-018): новых СЕКЦИЙ нет —
-    /// не-NPC узлы и attitude к ним сериализуются с первых версий, а шаг сценария
-    /// <see cref="StepKind.ObjectPerception"/> (встреча/фокус на объекте) появился именно в
-    /// этой версии: снапшоты версий 1–9 с таким шагом отклоняются
-    /// <see cref="SnapshotValidator"/> как данные, противоречащие своей версии (ворота по
-    /// образцу <c>version &lt; 5 &amp;&amp; kind != Event</c>).
+    /// Текущая версия формата снапшота. Версия 11 (TASK_cleanup_pre_stageC_rev1.md, §2.3):
+    /// <c>maxRumorsPerNpc</c> — лимит хранилища слухов движка, и <c>expressionFilter</c> у
+    /// NPC (типизированный фильтр выражения, см. ExpressionFilterSnapshot). Миграция версий
+    /// 1–10: лимит = 256, фильтр отсутствует.
+    /// Версия 10 (этап B, ADR-018): новых СЕКЦИЙ нет — не-NPC узлы и attitude к ним
+    /// сериализуются с первых версий, а шаг сценария <see cref="StepKind.ObjectPerception"/>
+    /// (встреча/фокус на объекте) появился именно в этой версии: снапшоты версий 1–9 с таким
+    /// шагом отклоняются <see cref="SnapshotValidator"/> как данные, противоречащие своей
+    /// версии (ворота по образцу <c>version &lt; 5 &amp;&amp; kind != Event</c>).
     /// Версия 9 (TASK_implementation_state_integrity_rev1.md, §9):
     /// <see cref="EdgeSnapshot"/> получил <c>initial</c> — неизменное начальное значение
     /// ребра истории (<see cref="HistoryEdge.InitialRelationship"/>), не вытесняемое кольцевым
@@ -32,7 +35,7 @@ public static class SnapshotMapper
     /// Версия 7 (R6-A1): новых полей нет, но секция <c>rumors</c> содержит и знание из первых
     /// рук (записи очевидцев событий с <c>sourceId == ownerId</c> и <c>certainty == 1</c>).
     /// </summary>
-    public const int CurrentVersion = 10;
+    public const int CurrentVersion = 11;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -101,7 +104,7 @@ public static class SnapshotMapper
             .ThenBy(e => e.Dc)
             .ToList();
 
-        return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions, rumors, orderedEvents, engine.Thresholds);
+        return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions, rumors, orderedEvents, engine.Thresholds, engine.MaxRumorsPerNpc);
     }
 
     /// <summary>
@@ -201,6 +204,12 @@ public static class SnapshotMapper
             engine.Thresholds = snapshot.Thresholds;
         }
 
+        // Снапшот v11: лимит слухов движка; в версиях 1–10 поля нет — умолчание 256.
+        if (snapshot.MaxRumorsPerNpc is int maxRumors)
+        {
+            engine.MaxRumorsPerNpc = maxRumors;
+        }
+
         foreach (var npc in snapshot.Npcs.OrderBy(n => n.EntityId))
         {
             var state = engine.RegisterNpc(npc.EntityId, new Personality(npc.Extraversion, npc.Neuroticism));
@@ -232,6 +241,12 @@ public static class SnapshotMapper
             foreach (var praise in npc.Praises)
             {
                 state.Appraisal.SetPraise(new ActionId(praise.ActionId), praise.Value);
+            }
+
+            // Снапшот v11: фильтр выражения NPC (типизированный, встроенные семейства).
+            if (npc.ExpressionFilter is not null)
+            {
+                state.ExpressionFilter = RestoreExpressionFilter(npc.ExpressionFilter);
             }
         }
 
@@ -265,24 +280,11 @@ public static class SnapshotMapper
         if (e.Status == EventStatus.Occurred && e.Certainty == 1f && MathF.Abs(e.Dc - 1f) > 1e-6f)
         {
             var (status, certainty) = GameEvent.MapLegacyDc(e.Dc);
-            float normalizedDc = status switch
-            {
-                EventStatus.Occurred => 1f,
-                EventStatus.Prospective => certainty,
-                EventStatus.Disconfirmed => 0f,
-                _ => e.Dc,
-            };
-            return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, normalizedDc, e.Time, status, certainty, e.Kind);
+            // Единая формула Dc — GameEvent.ComputeDc (Hunyuan: дублирование в 4 местах).
+            return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, GameEvent.ComputeDc(status, certainty), e.Time, status, certainty, e.Kind);
         }
 
-        float computedDc = e.Status switch
-        {
-            EventStatus.Occurred => 1f,
-            EventStatus.Prospective => e.Certainty,
-            EventStatus.Disconfirmed => 0f,
-            _ => e.Dc,
-        };
-        return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, computedDc, e.Time, e.Status, e.Certainty, e.Kind);
+        return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, GameEvent.ComputeDc(e.Status, e.Certainty), e.Time, e.Status, e.Certainty, e.Kind);
     }
 
     private static RumorSnapshot ToRumorSnapshot(int ownerId, KnowledgeItem item) =>
@@ -362,7 +364,8 @@ public static class SnapshotMapper
                 .Select(kv => new PraiseSnapshot(kv.Key, kv.Value))
                 .OrderBy(p => p.ActionId)
                 .ToList(),
-            causes);
+            causes,
+            CaptureExpressionFilter(state.ExpressionFilter));
     }
 
     private static EmotionVector ToEmotionVector(IReadOnlyList<float> values)
@@ -388,6 +391,32 @@ public static class SnapshotMapper
 
         return EmotionVector.FromBuffer(buffer);
     }
+
+    /// <summary>
+    /// Сериализует фильтр выражения NPC (снапшот v11). Поддерживаются только встроенные
+    /// семейства Suppress/Mask; пользовательский подкласс <see cref="ExpressionFilter"/>
+    /// при захвате — понятная ошибка, а не молчаливая потеря состояния.
+    /// </summary>
+    private static ExpressionFilterSnapshot? CaptureExpressionFilter(ExpressionFilter? filter) =>
+        filter switch
+        {
+            null => null,
+            SuppressExpressionFilter suppress => new ExpressionFilterSnapshot(
+                "suppress", Kinds: suppress.Kinds.Select(k => (int)k).ToList()),
+            MaskExpressionFilter mask => new ExpressionFilterSnapshot(
+                "mask", Hidden: (int)mask.Hidden, Shown: (int)mask.Shown, Intensity: mask.Intensity),
+            _ => throw new InvalidOperationException(
+                $"Тип фильтра выражения {filter.GetType().Name} не поддерживается снапшотом; " +
+                "используйте встроенные ExpressionFilters.Suppress/Mask."),
+        };
+
+    private static ExpressionFilter RestoreExpressionFilter(ExpressionFilterSnapshot snapshot) =>
+        snapshot.Kind switch
+        {
+            "suppress" => ExpressionFilters.Suppress(snapshot.Kinds!.Select(k => (EmotionKind)k).ToArray()),
+            "mask" => ExpressionFilters.Mask((EmotionKind)snapshot.Hidden!.Value, (EmotionKind)snapshot.Shown!.Value, snapshot.Intensity!.Value),
+            _ => throw new InvalidOperationException($"Неизвестный вид фильтра выражения «{snapshot.Kind}»."),
+        };
 
     private static Node ResolveNode(Dictionary<int, Node> nodes, int entityId, string role)
     {

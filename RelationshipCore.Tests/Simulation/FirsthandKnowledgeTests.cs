@@ -70,6 +70,31 @@ public class FirsthandKnowledgeTests
     }
 
     [Fact]
+    public void Perceive_Prospective_RecordsNoKnowledge()
+    {
+        // Astra B (TASK_cleanup_pre_stageC_rev1.md): ожидаемое событие — не факт:
+        // знание «Боб собирается украсть» нельзя записывать и пересказывать как «украл».
+        var (engine, graph) = CreateStand();
+
+        engine.Perceive(3, GameEvent.Prospective(agentId: 1, Action, patientId: 2, certainty: 0.5f), time: 0f);
+
+        Assert.Empty(engine.RumorsOf(3));
+        Assert.Empty(graph.GetIndirectEdges(graph.GetNode(3)!));
+    }
+
+    [Fact]
+    public void Perceive_Disconfirmed_RecordsNoKnowledge()
+    {
+        // Astra B: несбывшееся ожидание — тоже не факт для пересказа.
+        var (engine, graph) = CreateStand();
+
+        engine.Perceive(3, GameEvent.Disconfirmed(agentId: 1, Action, patientId: 2), time: 0f);
+
+        Assert.Empty(engine.RumorsOf(3));
+        Assert.Empty(graph.GetIndirectEdges(graph.GetNode(3)!));
+    }
+
+    [Fact]
     public void Perceive_NoAgent_RecordsNoKnowledge()
     {
         var (engine, _) = CreateStand();

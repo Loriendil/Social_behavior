@@ -61,6 +61,17 @@ internal static class SnapshotValidator
             throw Section("thresholds", $"секция появилась в версии 3, но файл помечен версией {version}.");
         }
 
+        // §10.8: поля версии 11 (TASK_cleanup_pre_stageC_rev1.md) в файле более ранней версии.
+        if (snapshot.MaxRumorsPerNpc is not null && version < 11)
+        {
+            throw Section("maxRumorsPerNpc", $"поле появилось в версии 11, но файл помечен версией {version}.");
+        }
+
+        if (snapshot.MaxRumorsPerNpc is <= 0)
+        {
+            throw Section("maxRumorsPerNpc", "лимит слухов должен быть строго положительным.");
+        }
+
         // §10.7: служебные идентификаторы недопустимы как реальные узлы (симметрично Capture).
         ValidateNodeIds(snapshot.NodeIds);
 
@@ -211,6 +222,17 @@ internal static class SnapshotValidator
                 {
                     throw Section("npcs", $"{where}: ожидался массив из {EmotionVector.Count} причин эмоций, получено {npc.EmotionCauses.Count}.");
                 }
+            }
+
+            // Ворота и структура фильтра выражения (версия 11).
+            if (npc.ExpressionFilter is not null)
+            {
+                if (version < 11)
+                {
+                    throw Section("npcs", $"{where}: поле expressionFilter появилось в версии 11, но файл помечен версией {version}.");
+                }
+
+                ValidateExpressionFilter(npc.ExpressionFilter, where);
             }
 
             ValidateSigned(npc.Extraversion, "npcs", $"{where}, поле extraversion");
@@ -409,6 +431,44 @@ internal static class SnapshotValidator
         if (!float.IsFinite(value))
         {
             throw Section(section, $"{where}: значение не конечно (NaN или бесконечность).");
+        }
+    }
+
+    private static void ValidateExpressionFilter(ExpressionFilterSnapshot filter, string where)
+    {
+        switch (filter.Kind)
+        {
+            case "suppress":
+                if (filter.Kinds is null)
+                {
+                    throw Section("npcs", $"{where}: фильтр suppress требует список kinds.");
+                }
+
+                foreach (int kind in filter.Kinds)
+                {
+                    if (kind < 0 || kind >= EmotionVector.Count)
+                    {
+                        throw Section("npcs", $"{where}: фильтр suppress содержит недопустимый EmotionKind {kind}.");
+                    }
+                }
+
+                break;
+
+            case "mask":
+                if (filter.Hidden is null || filter.Shown is null || filter.Intensity is null)
+                {
+                    throw Section("npcs", $"{where}: фильтр mask требует hidden, shown и intensity.");
+                }
+
+                if (!float.IsFinite(filter.Intensity.Value) || filter.Intensity is < 0f or > 1f)
+                {
+                    throw Section("npcs", $"{where}: intensity фильтра mask вне [0,1] или не конечна.");
+                }
+
+                break;
+
+            default:
+                throw Section("npcs", $"{where}: неизвестный вид фильтра выражения «{filter.Kind}» (поддерживаются suppress и mask).");
         }
     }
 

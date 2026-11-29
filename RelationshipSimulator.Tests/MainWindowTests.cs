@@ -3305,8 +3305,38 @@ public class MainWindowTests
     }
 
     [Fact]
-    public void RefreshGraph_ObjectsGetDistinctNodeStyle()
+    public void RefreshGraph_TwoActionKnowledgeSamePair_SingleEdgeWithJoinedLabel()
     {
+        // TASK_cleanup_pre_stageC_rev1.md, §2.6 (MSAGL): два знания-действия одной пары
+        // рисуются ОДНИМ ребром с объединённой подписью, а не накладываются.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddNpc_Click"); // NPC 3 — очевидец
+            InvokePrivate(window, "AddAction_Click"); // действие 1
+            InvokePrivate(window, "AddAction_Click"); // действие 2
+
+            window.Session.Engine.Perceive(3, GameEvent.Occurred(1, new ActionId(1), 2), time: 0f);
+            window.Session.Engine.Perceive(3, GameEvent.Occurred(1, new ActionId(2), 2), time: 1f);
+            Assert.Equal(2, window.Session.Engine.RumorsOf(3).Count);
+
+            InvokePrivate(window, "RefreshGraph");
+
+            var viewer = (Microsoft.Msagl.WpfGraphControl.GraphViewer)GetPrivateField(window, "_graphViewer");
+            Assert.NotNull(viewer.Graph);
+            var edge = Assert.Single(viewer.Graph.Edges); // одно ребро на пару, не два
+            Assert.Contains(" | ", edge.LabelText);
+            Assert.Equal(2, edge.LabelText.Split("certainty=").Length - 1);
+        });
+    }
+
+    [Fact]
+    public void RefreshGraph_ObjectsGetDistinctNodeStyle()    {
         // §2.5: не-NPC узлы отображаются отдельным стилем (ромб со стальной заливкой),
         // персонажи — стилем по умолчанию; существующие рёбра не меняются.
         RunInSta(() =>

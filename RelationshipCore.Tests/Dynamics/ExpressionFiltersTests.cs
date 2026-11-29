@@ -12,7 +12,7 @@ public class ExpressionFiltersTests
             .With(EmotionKind.Fear, 0.6f);
 
         var filter = ExpressionFilters.Suppress(EmotionKind.Fear);
-        var result = filter(vector);
+        var result = filter.Apply(vector);
 
         Assert.Equal(0.8f, result[EmotionKind.Joy], precision: 5);
         Assert.Equal(0f, result[EmotionKind.Fear], precision: 5);
@@ -26,7 +26,7 @@ public class ExpressionFiltersTests
             .With(EmotionKind.Joy, 0.2f);
 
         var filter = ExpressionFilters.Mask(EmotionKind.Fear, EmotionKind.Joy, 0.9f);
-        var result = filter(vector);
+        var result = filter.Apply(vector);
 
         Assert.Equal(0f, result[EmotionKind.Fear], precision: 5);
         Assert.Equal(0.9f, result[EmotionKind.Joy], precision: 5);
@@ -39,7 +39,7 @@ public class ExpressionFiltersTests
             .With(EmotionKind.Joy, 0.8f);
 
         var filter = ExpressionFilters.Mask(EmotionKind.Fear, EmotionKind.Joy, 0.9f);
-        var result = filter(vector);
+        var result = filter.Apply(vector);
 
         Assert.Equal(0f, result[EmotionKind.Fear], precision: 5);
         Assert.Equal(0.8f, result[EmotionKind.Joy], precision: 5);
@@ -56,7 +56,7 @@ public class ExpressionFiltersTests
             .With(EmotionKind.Joy, 0f);
 
         var mask = ExpressionFilters.Mask(EmotionKind.Distress, EmotionKind.Joy, 0.8f);
-        var expressed = mask(felt.Gate(0.05f));
+        var expressed = mask.Apply(felt.Gate(0.05f));
 
         Assert.Equal(0f, expressed[EmotionKind.Distress], precision: 5);
         Assert.Equal(0.8f, expressed[EmotionKind.Joy], precision: 5);

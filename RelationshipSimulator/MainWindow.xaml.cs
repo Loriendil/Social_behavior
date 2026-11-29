@@ -1514,15 +1514,18 @@ public partial class MainWindow : Window
                 ownerRumors = new Dictionary<KnowledgeKey, KnowledgeItem>();
             }
 
-            foreach (var indirect in _graph.GetIndirectEdges(ownerNode))
+            // Группировка по паре: несколько знаний одной пары (разные ActionKnowledge)
+            // рисуются одним ребром с объединённой подписью — иначе подписи накладываются
+            // (замечание из отчёта TASK_implementation_state_integrity_rev1.md).
+            foreach (var pair in _graph.GetIndirectEdges(ownerNode).GroupBy(e => (e.From.EntityId, e.To.EntityId)))
             {
-                int fromId = indirect.From.EntityId;
-                int toId = indirect.To.EntityId;
-                Type relationshipType = indirect.Relationship.GetType();
+                int fromId = pair.Key.Item1;
+                int toId = pair.Key.Item2;
+                bool anyActionKnowledge = pair.Any(e => e.Relationship is ActionKnowledge);
 
                 var edge = graph.AddEdge(fromId.ToString(), toId.ToString());
 
-                if (relationshipType == typeof(ActionKnowledge))
+                if (anyActionKnowledge)
                 {
                     edge.Attr.Color = Microsoft.Msagl.Drawing.Color.Orange;
                     edge.Attr.AddStyle(Microsoft.Msagl.Drawing.Style.Dotted);
@@ -1533,9 +1536,13 @@ public partial class MainWindow : Window
                     edge.Attr.AddStyle(Microsoft.Msagl.Drawing.Style.Dashed);
                 }
 
-                string certaintyText = ownerRumors.TryGetValue(KnowledgeKey.Of(fromId, toId, indirect.Relationship), out var rumor)
-                    ? $", certainty={rumor.Certainty:F2}"
-                    : string.Empty;
+                var certaintyParts = pair
+                    .Select(e => ownerRumors.TryGetValue(KnowledgeKey.Of(fromId, toId, e.Relationship), out var rumor)
+                        ? $"certainty={rumor.Certainty:F2}"
+                        : string.Empty)
+                    .Where(t => t.Length > 0)
+                    .ToList();
+                string certaintyText = certaintyParts.Count > 0 ? $", {string.Join(" | ", certaintyParts)}" : string.Empty;
 
                 edge.LabelText = $"знание {owner.EntityId}: {fromId}→{toId}{certaintyText}";
             }

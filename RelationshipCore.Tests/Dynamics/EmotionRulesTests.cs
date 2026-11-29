@@ -101,6 +101,24 @@ public class EmotionRulesTests
     }
 
     [Theory]
+    [InlineData(GameEvent.NoAgent)]
+    [InlineData(GameEvent.UnknownAgent)]
+    public void ComputeStimulus_NoIdentifiedAgent_NoAttributionEmotions(int agentId)
+    {
+        // Astra I (TASK_cleanup_pre_stageC_rev1.md): похвала/порицание действия при
+        // NoAgent/UnknownAgent — «к никому» и не порождает ни Admiration/Reproach,
+        // ни составных эмоций.
+        var actions = new ActionDictionary();
+        var appraisal = new Appraisal();
+        appraisal.SetPraise(Action, -0.7f);
+
+        var stimulus = EmotionRules.ComputeStimulus(
+            new GameEvent(agentId, Action, PatientId, dc: 1f), actions, appraisal, appraisal, PerceiverId);
+
+        Assert.Equal(EmotionVector.Zero, stimulus);
+    }
+
+    [Theory]
     [InlineData(1f, 0.7f)]
     [InlineData(0.5f, 0.35f)]
     public void ComputeStimulus_Praise_ScalesWithDc(float dc, float expectedIntensity)

@@ -52,8 +52,10 @@ public static class EmotionRules
         // модели атрибуции. Масштабирование на certainty — аналогично hope/fear.
         // При Disconfirmed ожидаемое событие не произошло, похвальное/постыдное действие совершено
         // не было, поэтому attribution-эмоции не порождаются.
+        // Astra I: при NoAgent/UnknownAgent атрибуции быть не может — похвала/порицание
+        // действия «к никому» не порождает эмоций (нет субъекта моральной оценки).
         float praise = perceiverAppraisal.GetPraise(evt.Action);
-        if (praise != 0f && evt.Status != EventStatus.Disconfirmed && evt.Certainty > 0f)
+        if (praise != 0f && evt.Status != EventStatus.Disconfirmed && evt.Certainty > 0f && evt.HasIdentifiedAgent)
         {
             bool perceiverIsAgent = perceiverId == evt.AgentId;
             builder.Set(PraiseEmotion(praise, perceiverIsAgent), MathF.Abs(praise) * intensityScale);

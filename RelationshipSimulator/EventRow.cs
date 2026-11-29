@@ -32,15 +32,9 @@ public sealed class EventRow
 
     /// <summary>
     /// Вычисляемая достоверность для совместимости с движком: Occurred → 1,
-    /// Prospective → Certainty, Disconfirmed → 0.
+    /// Prospective → Certainty, Disconfirmed → 0. Единая формула — <see cref="GameEvent.ComputeDc"/>.
     /// </summary>
-    public float Dc => Status switch
-    {
-        EventStatus.Occurred => 1f,
-        EventStatus.Prospective => Certainty,
-        EventStatus.Disconfirmed => 0f,
-        _ => 1f,
-    };
+    public float Dc => GameEvent.ComputeDc(Status, Certainty);
 
     public float Time { get; set; }
 }

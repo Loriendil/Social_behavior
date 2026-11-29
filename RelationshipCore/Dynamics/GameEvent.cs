@@ -89,10 +89,16 @@ public readonly struct GameEvent
     /// ⟨agent, action, patient, dc⟩; в новой логике оно НЕ должно использоваться —
     /// работайте через <see cref="Status"/> + <see cref="Certainty"/>.
     /// </summary>
-    public float Dc => Status switch
+    public float Dc => ComputeDc(Status, Certainty);
+
+    /// <summary>
+    /// Та же формула статически (единая точка вычисления Dc — Hunyuan: раньше логика
+    /// дублировалась в GameEvent, EventRow и SnapshotMapper.NormalizeEventSnapshot).
+    /// </summary>
+    public static float ComputeDc(EventStatus status, float certainty) => status switch
     {
         EventStatus.Occurred => 1f,
-        EventStatus.Prospective => Certainty,
+        EventStatus.Prospective => certainty,
         EventStatus.Disconfirmed => 0f,
         _ => 0f,
     };

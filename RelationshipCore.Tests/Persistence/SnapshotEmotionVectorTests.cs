@@ -19,7 +19,7 @@ public class SnapshotEmotionVectorTests
         Path.Combine(AppContext.BaseDirectory, "Persistence", "Fixtures", name);
 
     [Fact]
-    public void RoundTrip_Version10_RestoresAll24EmotionValues()
+    public void RoundTrip_CurrentVersion_RestoresAll24EmotionValues()
     {
         var graph = new DeepGraph();
         var actions = new ActionDictionary();
@@ -38,11 +38,11 @@ public class SnapshotEmotionVectorTests
 
         var snapshot = SnapshotMapper.Capture(engine);
         Assert.Equal(SnapshotMapper.CurrentVersion, snapshot.Version);
-        // Тест переименован из RoundTrip_Version8_... по §9 TASK_implementation_state_integrity_rev1.md
-        // (текущая версия формата — 9, initial/maxHistory рёбер истории) и из
-        // RoundTrip_Version9_... по этапу B (текущая версия — 10, версионные ворота шага
-        // ObjectPerception, ADR-018/TASK_stageB_core_attraction_rev1.md).
-        Assert.Equal(10, snapshot.Version);
+        // Тест переименован из RoundTrip_Version8_... по §9 TASK_implementation_state_integrity_rev1.md,
+        // из RoundTrip_Version9_... по этапу B (ворота ObjectPerception, ADR-018) и из
+        // RoundTrip_Version10_... по TASK_cleanup_pre_stageC_rev1.md (текущая версия — 11,
+        // maxRumorsPerNpc/expressionFilter NPC).
+        Assert.Equal(SnapshotMapper.CurrentVersion, snapshot.Version);
         var npcSnapshot = Assert.Single(snapshot.Npcs);
         Assert.Equal(EmotionVector.Count, npcSnapshot.Emotions.Count);
 
@@ -136,16 +136,15 @@ public class SnapshotEmotionVectorTests
     }
 
     [Fact]
-    public void Version11_IsRejectedWithPreviousMessage()
+    public void Version12_IsRejectedWithPreviousMessage()
     {
         // Тест переименован из Version9_IsRejectedWithPreviousMessage по §9
-        // TASK_implementation_state_integrity_rev1.md (версия 9 поддерживается, первая
-        // неподдерживаемая — 10) и из Version10_IsRejectedWithPreviousMessage по этапу B:
-        // версия 10 теперь поддерживается (ворота шага ObjectPerception,
-        // ADR-018/TASK_stageB_core_attraction_rev1.md), первая неподдерживаемая — 11.
+        // TASK_implementation_state_integrity_rev1.md, из Version10_... по этапу B
+        // (ворота ObjectPerception, ADR-018) и из Version11_... по TASK_cleanup_pre_stageC_rev1.md:
+        // текущая версия 11 (maxRumorsPerNpc/expressionFilter), первая неподдерживаемая — 12.
         const string json = """
         {
-          "version": 11,
+          "version": 12,
           "nodeIds": [],
           "edges": [],
           "npcs": [],
@@ -154,7 +153,7 @@ public class SnapshotEmotionVectorTests
         """;
 
         var ex = Assert.Throws<NotSupportedException>(() => SnapshotJson.Deserialize(json));
-        Assert.Equal("Версия снапшота 11 не поддерживается. Поддерживаемые версии: 1..10.", ex.Message);
+        Assert.Equal("Версия снапшота 12 не поддерживается. Поддерживаемые версии: 1..11.", ex.Message);
     }
 
     /// <summary>Проверяет, что состояние вне массива эмоций восстановлено идентично фикстуре.</summary>

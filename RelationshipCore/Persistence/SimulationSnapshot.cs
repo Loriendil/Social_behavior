@@ -16,6 +16,9 @@ namespace RelationshipCore.Persistence;
 /// <param name="Rumors">Все принятые слухи по узлам-хранителям в стабильном порядке (с версии 2).</param>
 /// <param name="Events">События сценария в стабильном порядке (с версии 2, опционально).</param>
 /// <param name="Thresholds">Пороги активации/насыщения эмоций (с версии 3, опционально).</param>
+/// <param name="MaxRumorsPerNpc">
+/// Лимит хранилища слухов движка (с версии 11); null в версиях 1–10 → умолчание 256.
+/// </param>
 public sealed record SimulationSnapshot(
     [property: JsonPropertyName("version")] int Version,
     [property: JsonPropertyName("nodeIds")] IReadOnlyList<int> NodeIds,
@@ -24,7 +27,8 @@ public sealed record SimulationSnapshot(
     [property: JsonPropertyName("actions")] IReadOnlyList<ActionSnapshot> Actions,
     [property: JsonPropertyName("rumors")] IReadOnlyList<RumorSnapshot>? Rumors,
     [property: JsonPropertyName("events")] IReadOnlyList<EventSnapshot>? Events = null,
-    [property: JsonPropertyName("thresholds")] EmotionThresholds? Thresholds = null);
+    [property: JsonPropertyName("thresholds")] EmotionThresholds? Thresholds = null,
+    [property: JsonPropertyName("maxRumorsPerNpc")] int? MaxRumorsPerNpc = null);
 
 /// <summary>
 /// Сериализуемое представление одного ребра (прямого или косвенного).
@@ -72,6 +76,10 @@ public sealed record EdgeSnapshot(
 /// EntityId агента либо null (причина неизвестна). В версиях 1–7 поле отсутствует —
 /// читается как «все причины неизвестны».
 /// </param>
+/// <param name="ExpressionFilter">
+/// Фильтр выражения эмоций NPC (с версии 11): сериализованная форма встроенных
+/// <c>Suppress</c>/<c>Mask</c> (см. <see cref="ExpressionFilterSnapshot"/>).
+/// </param>
 public sealed record NpcSnapshot(
     [property: JsonPropertyName("entityId")] int EntityId,
     [property: JsonPropertyName("extraversion")] float Extraversion,
@@ -80,7 +88,20 @@ public sealed record NpcSnapshot(
     [property: JsonPropertyName("lastUpdateTime")] float LastUpdateTime,
     [property: JsonPropertyName("attitudes")] IReadOnlyList<AttitudeSnapshot> Attitudes,
     [property: JsonPropertyName("praises")] IReadOnlyList<PraiseSnapshot> Praises,
-    [property: JsonPropertyName("emotionCauses")] IReadOnlyList<int?>? EmotionCauses = null);
+    [property: JsonPropertyName("emotionCauses")] IReadOnlyList<int?>? EmotionCauses = null,
+    [property: JsonPropertyName("expressionFilter")] ExpressionFilterSnapshot? ExpressionFilter = null);
+
+/// <summary>
+/// Сериализованная форма фильтра выражения (снапшот v11). Поддерживаются два встроенных
+/// семейства: <c>Kind = "suppress"</c> (список <see cref="Kinds"/>) и
+/// <c>Kind = "mask"</c> (<see cref="Hidden"/>, <see cref="Shown"/>, <see cref="Intensity"/>).
+/// </summary>
+public sealed record ExpressionFilterSnapshot(
+    [property: JsonPropertyName("kind")] string Kind,
+    [property: JsonPropertyName("kinds")] IReadOnlyList<int>? Kinds = null,
+    [property: JsonPropertyName("hidden")] int? Hidden = null,
+    [property: JsonPropertyName("shown")] int? Shown = null,
+    [property: JsonPropertyName("intensity")] float? Intensity = null);
 
 /// <summary>Attitude NPC к сущности.</summary>
 public sealed record AttitudeSnapshot(

@@ -29,8 +29,10 @@ public class ObjectPerceptionSnapshotTests
     }
 
     [Fact]
-    public void Snapshot_ObjectPerceptionStep_RoundTripsAtVersion10()
+    public void Snapshot_ObjectPerceptionStep_RoundTripsAtCurrentVersion()
     {
+        // Тест переименован из Snapshot_ObjectPerceptionStep_RoundTripsAtVersion10 по
+        // TASK_cleanup_pre_stageC_rev1.md: текущая версия — 11 (maxRumorsPerNpc/expressionFilter).
         var engine = CreateStand();
         var step = new EventSnapshot(
             PerceiverId: 1, AgentId: 0, ActionId: 0, PatientId: 100, Dc: 1f, Time: 0f,
@@ -38,7 +40,7 @@ public class ObjectPerceptionSnapshotTests
 
         var snapshot = SnapshotMapper.Capture(engine, new[] { step });
 
-        Assert.Equal(10, snapshot.Version);
+        Assert.Equal(SnapshotMapper.CurrentVersion, snapshot.Version);
 
         var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(SnapshotJson.Serialize(snapshot)));
 
