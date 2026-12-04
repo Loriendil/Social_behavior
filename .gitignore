@@ -11,11 +11,8 @@ obj/
 *.DotSettings.user
 
 ## Локальные справочные материалы — не публикуются в репозитории.
-docs/*
-!docs/adr/
-!docs/adr/**
-docs/*.pdf
-docs/*.zip
+docs/
+
 
 ## Локальные задания и брифы — не публикуются в репозитории.
 tasks/
@@ -36,9 +33,12 @@ codebase_RC_*.md
 **/script.py
 Сценарии/
 
-## Файлы сессии Kimi — не часть проекта.
-.kimi/
-kimi-export-session_*.md
+## Временный разбор источников — не публиковать.
+/inspect_sources.py
+/extract_source_texts.py
+/extract_occ_editions.py
+/convert_pdf_json.py
+/tmp_source_review/
 
 ## Локальная памятка владельца — не публикуются в репозитории.
 Памятка_*.md
