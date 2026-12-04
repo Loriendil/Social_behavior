@@ -14,7 +14,7 @@ namespace RelationshipCore.Dynamics;
 /// Desirability-for-other: при null используется <c>ActionDictionary.GetEffect</c> как
 /// проектное приближение [П]; явный <c>0f</c> — осознанная нейтральность события для
 /// другого: обнуляет и Fortunes-of-others, и сопутствующий им Well-being.
-/// Строгое различение <see langword="null"/> и явного <c>0f"/> — часть контракта.
+/// Строгое различение <see langword="null"/> и явного <c>0f</c> — часть контракта.
 /// </summary>
 public readonly struct EventAppraisalOverride
 {

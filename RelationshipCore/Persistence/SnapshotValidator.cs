@@ -178,6 +178,7 @@ internal static class SnapshotValidator
 
     private static void ValidateNpcs(IReadOnlyList<NpcSnapshot> npcs, int version)
     {
+        var npcIds = npcs.Select(n => n.EntityId).ToHashSet();
         var seenIds = new HashSet<int>();
         for (int i = 0; i < npcs.Count; i++)
         {
@@ -258,6 +259,16 @@ internal static class SnapshotValidator
                     }
 
                     ValidateSigned(merit.Value, "npcs", $"{where}, merits[{m}] (targetEntityId={merit.TargetEntityId})");
+                }
+
+                // Принадлежность проверяем после дублей/диапазона, чтобы не маскировать
+                // более конкретную ошибку в уже записанных данных.
+                foreach (var merit in npc.Merits)
+                {
+                    if (!npcIds.Contains(merit.TargetEntityId))
+                    {
+                        throw Section("npcs", $"{where}: цель Merit {merit.TargetEntityId} не является зарегистрированным NPC.");
+                    }
                 }
             }
 

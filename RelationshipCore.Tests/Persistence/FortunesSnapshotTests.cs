@@ -294,6 +294,29 @@ public class FortunesSnapshotTests
     }
 
     [Fact]
+    public void Restore_MeritToNonNpc_RejectedInsteadOfDisappearingInUi()
+    {
+        // Цель Merit обязана быть зарегистрированным NPC: иначе WPF отфильтрует запись
+        // при первом reset-прогоне, и данные исчезнут молча.
+        var snapshot = new SimulationSnapshot(
+            12,
+            new[] { 1, 100 },
+            Array.Empty<EdgeSnapshot>(),
+            new[]
+            {
+                new NpcSnapshot(1, 0f, 0f, new float[EmotionVector.Count], 0f,
+                    Array.Empty<AttitudeSnapshot>(), Array.Empty<PraiseSnapshot>(), null,
+                    Merits: new[] { new MeritSnapshot(100, 0.7f) }),
+            },
+            Array.Empty<ActionSnapshot>(),
+            null);
+
+        var ex = Assert.Throws<InvalidDataException>(() => SnapshotMapper.Restore(snapshot));
+        Assert.Contains("Merit", ex.Message);
+        Assert.Contains("100", ex.Message);
+    }
+
+    [Fact]
     public void Deserialize_LegacyFixtures_StillReadableAfterVersion12Bump()
     {
         // Фикстуры старых версий читаются после подъёма CurrentVersion до 12: ворота

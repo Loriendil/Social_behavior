@@ -310,6 +310,94 @@ public class FortunesSessionTests
         Assert.Contains("PresumedDesirabilityForOther", nanResult.Error);
     }
 
+    [Fact]
+    public void Diagnostics_StrangerDeservingness_NoFalseZeroWarning()
+    {
+        var session = CreateZeroAppraisalSession();
+        var row = FreshHappyRow();
+        row.Deservingness = -0.7f;
+        row.PresumedDesirabilityForOther = -0.8f;
+
+        var result = session.RunScenario(new[] { row }, reset: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(0.748331f, session.Engine.GetState(1).Emotions[EmotionKind.SorryFor], precision: 5);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.DoesNotContain("не отреагировал", diagnostic);
+        Assert.Contains("Deservingness/Merit", diagnostic);
+    }
+
+    [Fact]
+    public void Diagnostics_BackgroundMerit_NoFalseZeroWarning()
+    {
+        var session = CreateZeroAppraisalSession();
+        session.Engine.GetState(1).Appraisal.SetMerit(2, 0.7f);
+        var row = FreshHappyRow();
+        row.PresumedDesirabilityForOther = -0.8f;
+
+        var result = session.RunScenario(new[] { row }, reset: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(0.748331f, session.Engine.GetState(1).Emotions[EmotionKind.SorryFor], precision: 5);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Contains("не отреагировал"));
+    }
+
+    [Fact]
+    public void Diagnostics_CustomDesirabilitySource_NoFalseZeroWarning()
+    {
+        var session = CreateZeroAppraisalSession();
+        session.DesirabilitySource = new ConstantDesirabilitySource(0.9f);
+
+        var result = session.RunScenario(HappyRow, reset: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(0.9f, session.Engine.GetState(1).Emotions[EmotionKind.Joy], precision: 5);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.DoesNotContain("не отреагировал", diagnostic);
+        Assert.Contains("IDesirabilitySource", diagnostic);
+    }
+
+    [Fact]
+    public void Diagnostics_ExplicitNeutralOther_ExplainsZeroWithoutFalseHope()
+    {
+        var session = CreateConfiguredSession();
+        var row = FreshHappyRow();
+        row.PresumedDesirabilityForOther = 0f;
+
+        var result = session.RunScenario(new[] { row }, reset: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(0f, session.Engine.GetState(1).Emotions[EmotionKind.HappyFor]);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Contains("нейтральн", diagnostic);
+        Assert.Contains("Fortunes-of-others", diagnostic);
+        Assert.Contains("Well-being", diagnostic);
+        Assert.DoesNotContain("эмоция ещё может возникнуть по ветке желательности", diagnostic);
+    }
+
+    private static EventRow FreshHappyRow() => new()
+    {
+        Kind = StepKind.Event,
+        PerceiverId = 1,
+        AgentId = 2,
+        ActionId = 1,
+        PatientId = 2,
+        Status = EventStatus.Occurred,
+        Time = 0f,
+    };
+
+    private static SimulationSession CreateZeroAppraisalSession()
+    {
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            new[] { new ActionConfig(1, 0.8f) },
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
+        return session;
+    }
+
     private static SimulationSession CreateConfiguredSession()
     {
         var session = new SimulationSession();

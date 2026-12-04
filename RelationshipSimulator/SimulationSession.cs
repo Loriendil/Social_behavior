@@ -643,11 +643,11 @@ public sealed class SimulationSession
                             // в Perceive (null у обоих — EventAppraisalOverride.None).
                             var appraisalOverride = new EventAppraisalOverride(
                                 row.Deservingness, row.PresumedDesirabilityForOther);
-                            AddZeroAppraisalDiagnostics(workingEngine, working.Graph, diagnostics, stepNumber, row);
                             var relationBefore = evt.HasIdentifiedAgent
                                 ? workingEngine.GetCurrentRelation(row.PerceiverId, row.AgentId)
                                 : null;
                             workingEngine.Perceive(row.PerceiverId, evt, row.Time, appraisalOverride, out var potential);
+                            AddZeroAppraisalDiagnostics(workingEngine, working.Graph, diagnostics, stepNumber, row, potential);
                             AddGateDiagnostics(workingEngine, diagnostics, stepNumber, row, evt, potential, relationBefore);
                             newSamples.Add(new EmotionSample(row.PerceiverId, row.Time, workingEngine.GetState(row.PerceiverId).Emotions));
                             break;
@@ -841,27 +841,49 @@ public sealed class SimulationSession
     }
 
     /// <summary>
-    /// Диагностика нулевых оценок воспринимающего (R6-B1): эмоция возникает, только если
-    /// ненулевой attitude к пациенту (ветка желательности) или ненулевой praise действия
-    /// (ветка атрибуции). Оба нуля — корректный ответ модели, но без пояснения неотличим
-    /// от поломки, поэтому шаг попадает в диагностику как предупреждение; одна нулевая
-    /// величина — информационная строка (одна ветка вполне может молчать законно).
-    /// Оценки читаются ДО применения шага, чтобы диагностика отражала состояние на момент
-    /// события, а не после всего прогона (attitude к NPC-пациенту — это Liking ребра,
-    /// которое меняется по ходу сценария).
+    /// Диагностика нулевых оценок воспринимающего (R6-B1) с учётом фактического потенциала
+    /// события (этап C): нулевые attitude/praise не означают отсутствие реакции, если её дали
+    /// Deservingness/Merit или пользовательский IDesirabilitySource. Явный нулевой d_other
+    /// объясняется как нейтральность Fortunes/Well-being, а не как возможная прежняя реакция.
+    /// Оценки читаются в пределах текущего шага до EndInteractionStep, поэтому дельта отношения
+    /// ещё не применена; потенциал получен из только что выполненного Perceive без повторного
+    /// вычисления.
     /// </summary>
-    private static void AddZeroAppraisalDiagnostics(SocialDynamicsEngine engine, DeepGraph graph, List<string> diagnostics, int stepNumber, EventRow row)
+    private static void AddZeroAppraisalDiagnostics(
+        SocialDynamicsEngine engine, DeepGraph graph, List<string> diagnostics, int stepNumber,
+        EventRow row, EmotionVector potential)
     {
         float attitude = GetAttitudeForDiagnostics(engine, graph, row.PerceiverId, row.PatientId);
         float praise = engine.GetState(row.PerceiverId).Appraisal.GetPraise(new ActionId(row.ActionId));
         string time = row.Time.ToString(CultureInfo.InvariantCulture);
+        bool hasPotential = !potential.Equals(EmotionVector.Zero);
+        bool explicitNeutralOther = !hasPotential &&
+            row.Status == EventStatus.Occurred && row.PatientId != row.PerceiverId &&
+            engine.TryGetState(row.PatientId, out _) && row.PresumedDesirabilityForOther == 0f;
 
-        if (attitude == 0f && praise == 0f)
+        if (explicitNeutralOther)
         {
             diagnostics.Add(
-                $"Шаг {stepNumber} (t={time}): персонаж {row.PerceiverId} не отреагировал — " +
-                $"attitude({row.PerceiverId}→{row.PatientId}) = 0 и praise({row.PerceiverId}, действие {row.ActionId}) = 0. " +
-                "Эмоция не возникает по обеим веткам оценки.");
+                $"Шаг {stepNumber} (t={time}): PresumedDesirabilityForOther = 0 — событие осознанно нейтрально " +
+                $"для пациента {row.PatientId}; Fortunes-of-others и связанный Well-being не возникают. " +
+                "Ветвь атрибуции оценивается отдельно через praise.");
+        }
+        else if (attitude == 0f && praise == 0f)
+        {
+            if (hasPotential)
+            {
+                diagnostics.Add(
+                    $"Шаг {stepNumber} (t={time}): персонаж {row.PerceiverId} отреагировал при " +
+                    $"attitude({row.PerceiverId}→{row.PatientId}) = 0 и praise({row.PerceiverId}, действие {row.ActionId}) = 0. " +
+                    "Потенциал получен через другие переменные модели (Deservingness/Merit) или пользовательский IDesirabilitySource.");
+            }
+            else
+            {
+                diagnostics.Add(
+                    $"Шаг {stepNumber} (t={time}): персонаж {row.PerceiverId} не отреагировал — " +
+                    $"attitude({row.PerceiverId}→{row.PatientId}) = 0 и praise({row.PerceiverId}, действие {row.ActionId}) = 0. " +
+                    "Эмоция не возникает по обеим веткам оценки.");
+            }
         }
         else if (attitude == 0f)
         {
