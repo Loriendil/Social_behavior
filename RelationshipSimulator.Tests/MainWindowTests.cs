@@ -547,7 +547,7 @@ public class MainWindowTests
             var window = host.Window;
             window.Show();
 
-            foreach (var gridName in new[] { "AttitudeGrid", "PraiseGrid", "InitialRelationGrid", "EventGrid", "RumorGrid" })
+            foreach (var gridName in new[] { "AttitudeGrid", "PraiseGrid", "MeritGrid", "InitialRelationGrid", "EventGrid", "RumorGrid" })
             {
                 var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, gridName);
                 foreach (var column in grid.Columns)
@@ -3462,6 +3462,688 @@ public class MainWindowTests
             Assert.Empty(window.Objects);
             Assert.Empty(window.Session.Objects);
             Assert.Empty(window.TargetOptions);
+        });
+    }
+
+    // ====================================================================
+    // TASK_QWEN_stageC_fortunes_ui_rev1.md §5–§8: редактор Merit во вкладке
+    // «Субъективные оценки», nullable-колонки переопределений шага Event
+    // («Заслуженность», «Ожидаемая желат. для другого»), Save/Load/Reset/
+    // «Продолжить» с merits и override, сквозной эталонный C-сценарий.
+    // ====================================================================
+
+    /// <summary>Вызывает приватный TryAddFreeMeritRow — ту же логику, что у кнопки «Добавить merit».</summary>
+    private static bool TryAddFreeMeritRow(MainWindow window)
+    {
+        var method = typeof(MainWindow).GetMethod(
+            "TryAddFreeMeritRow",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.True(method is not null, "Метод TryAddFreeMeritRow не найден.");
+        return (bool)method!.Invoke(window, null)!;
+    }
+
+    /// <summary>
+    /// Эталонный C-сценарий §8.3 через таблицы окна: NPC 1 — наблюдатель, NPC 2 — друг/пациент,
+    /// NPC 3 — начальник/агент; Liking(1→2) = +0.6; действие 1: effect = +0.8;
+    /// Praise(NPC 1, действие 1) = −0.6; Merit(1→2) = +0.5 (переопределяется явной
+    /// Deservingness события — в числах не участвует, проверяется на выживание);
+    /// событие Occurred(агент 3, действие 1, пациент 2), Certainty = 1, Time = 0.
+    /// </summary>
+    private static void SetupCReferenceScenario(MainWindow window, float? deservingness = -0.6f, float? presumed = null)
+    {
+        InvokePrivate(window, "AddNpc_Click"); // NPC 1 — наблюдатель
+        InvokePrivate(window, "AddNpc_Click"); // NPC 2 — друг/пациент
+        InvokePrivate(window, "AddNpc_Click"); // NPC 3 — начальник/агент
+
+        InvokePrivate(window, "AddAction_Click"); // действие 1
+        window.Actions[0].Effect = 0.8f;
+
+        // Liking(1→2) = +0.6 — через таблицу вкладки «Начальные отношения».
+        var relation = window.InitialRelations.Single(r => r.FromId == 1 && r.ToId == 2);
+        relation.Exists = true;
+        relation.Liking = 0.6f;
+
+        var engine = window.Session.Engine;
+        window.Praises.Add(new PraiseRow(engine, 1, 1) { Praise = -0.6f });
+        window.Merits.Add(new MeritRow(engine, 1, 2) { Merit = 0.5f });
+
+        window.Events.Add(new EventRow
+        {
+            Kind = StepKind.Event, PerceiverId = 1, AgentId = 3, ActionId = 1, PatientId = 2,
+            Status = EventStatus.Occurred, Certainty = 1f, Time = 0f,
+            Deservingness = deservingness, PresumedDesirabilityForOther = presumed,
+        });
+    }
+
+    /// <summary>
+    /// Числа §8.3 (малый epsilon): HappyFor = √(0.6·0.8)·(1 − 0.75·0.6) = 0.381051,
+    /// Resentment = √(0.6·0.8) = 0.692820, сопутствующий Well-being: Joy = (0.6+0.8)/2·0.55 = 0.385,
+    /// Distress = 0.692820; Attribution: Reproach = |praise| = 0.6,
+    /// Anger = noisy-OR(0.6; 0.692820) = 0.877128.
+    /// </summary>
+    private static void AssertCReferenceEmotions(NpcState state)
+    {
+        Assert.Equal(0.381051f, state.Emotions[EmotionKind.HappyFor], precision: 5);
+        Assert.Equal(0.692820f, state.Emotions[EmotionKind.Resentment], precision: 5);
+        Assert.Equal(0.385f, state.Emotions[EmotionKind.Joy], precision: 5);
+        Assert.Equal(0.692820f, state.Emotions[EmotionKind.Distress], precision: 5);
+        Assert.Equal(0.6f, state.Emotions[EmotionKind.Reproach], precision: 5);
+        Assert.Equal(0.877128f, state.Emotions[EmotionKind.Anger], precision: 5);
+    }
+
+    [Fact]
+    public void AddMerit_NewRow_GetsFreeNpcPair_WritesAppraisal()
+    {
+        // §5: добавление выбирает свободную пару (перебор владельцев, затем целей; пара
+        // «к себе» допустима — как attitude «к себе»); значение пишется в Appraisal
+        // владельца; дубли пары не создаются; при отсутствии свободных пар строка не
+        // добавляется (ветка ShowError с модальным окном в тесте не вызывается —
+        // проверяется TryAddFreeMeritRow, которым пользуется обработчик кнопки).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+
+            InvokePrivate(window, "AddMerit_Click");
+            var first = Assert.Single(window.Merits);
+            Assert.Equal((1, 1), (first.OwnerId, first.TargetEntityId));
+            first.Merit = 0.7f;
+            Assert.Equal(0.7f, window.Session.Engine.GetState(1).Appraisal.GetMerit(1), precision: 5);
+
+            InvokePrivate(window, "AddMerit_Click");
+            Assert.Equal((1, 2), (window.Merits[1].OwnerId, window.Merits[1].TargetEntityId));
+            InvokePrivate(window, "AddMerit_Click");
+            Assert.Equal((2, 1), (window.Merits[2].OwnerId, window.Merits[2].TargetEntityId));
+            InvokePrivate(window, "AddMerit_Click");
+            Assert.Equal((2, 2), (window.Merits[3].OwnerId, window.Merits[3].TargetEntityId));
+
+            Assert.False(TryAddFreeMeritRow(window));
+            Assert.Equal(4, window.Merits.Count);
+        });
+    }
+
+    [Fact]
+    public void DeleteMerit_RemovesAppraisalEntry_NotJustRow()
+    {
+        // §5/§8.1: удаление строки вызывает RemoveMerit — удалённое значение не воскресает
+        // ни сразу, ни после Save/Load (в снапшот записи уже нет).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            window.Merits.Add(new MeritRow(window.Session.Engine, 1, 2) { Merit = 0.7f });
+            Assert.Equal(0.7f, window.Session.Engine.GetState(1).Appraisal.GetMerit(2), precision: 5);
+            window.MeritGrid.SelectedItem = window.Merits[0];
+
+            InvokePrivate(window, "DeleteMerit_Click");
+
+            Assert.Empty(window.Merits);
+            Assert.Equal(0f, window.Session.Engine.GetState(1).Appraisal.GetMerit(2), precision: 5);
+
+            var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(
+                SnapshotJson.Serialize(SnapshotMapper.Capture(window.Session.Engine))));
+            Assert.Equal(0f, restored.Engine.GetState(1).Appraisal.GetMerit(2), precision: 5);
+        });
+    }
+
+    [Fact]
+    public void MeritRows_SurviveResetRun_RowReboundToNewEngine()
+    {
+        // §5: ни одна операция Reset не теряет Merit из-за пересоздания движка — конфиг
+        // таблиц включает MeritConfig; строка переподключается (SyncRows, тот же экземпляр)
+        // и последующая правка пишет в ЖИВОЙ движок.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            window.Merits.Add(new MeritRow(window.Session.Engine, 1, 2) { Merit = 0.7f });
+            var rowBefore = window.Merits[0];
+            var engineBefore = window.Session.Engine;
+
+            InvokePrivate(window, "RunScenario_Click"); // reset-прогон с пустой таблицей событий
+
+            Assert.NotSame(engineBefore, window.Session.Engine); // движок пересоздан
+            Assert.Equal(0.7f, window.Session.Engine.GetState(1).Appraisal.GetMerit(2), precision: 5);
+            var rowAfter = Assert.Single(window.Merits);
+            Assert.Same(rowBefore, rowAfter); // экземпляр строки сохранён — выделение ComboBox не lost
+            Assert.Equal(0.7f, rowAfter.Merit, precision: 5); // геттер читает новый движок
+
+            rowAfter.Merit = -0.5f; // сеттер пишет в текущий движок, не в выброшенный
+            Assert.Equal(-0.5f, window.Session.Engine.GetState(1).Appraisal.GetMerit(2), precision: 5);
+        });
+    }
+
+    [Fact]
+    public void DeleteNpc_CascadesMeritRows_ResetDoesNotResurrect()
+    {
+        // §5/§8.1: DeleteNpc удаляет строки владельца И цели; движок уже выполнил свой
+        // каскад (RemoveEntityReferences → RemoveMerit) — UI записи не воскрешает,
+        // а Session.RemoveNpc вычищает merits из конфига (reset-прогон не восстанавливает).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click"); // NPC 1
+            InvokePrivate(window, "AddNpc_Click"); // NPC 2
+            InvokePrivate(window, "AddNpc_Click"); // NPC 3
+            var engine = window.Session.Engine;
+            window.Merits.Add(new MeritRow(engine, 1, 2) { Merit = 0.7f });
+            window.Merits.Add(new MeritRow(engine, 2, 1) { Merit = 0.3f });
+            window.Merits.Add(new MeritRow(engine, 1, 3) { Merit = 0.4f });
+
+            InvokePrivate(window, "DeleteNpc", new[] { typeof(int) }, new object?[] { 2 });
+
+            var remaining = Assert.Single(window.Merits);
+            Assert.Equal((1, 3), (remaining.OwnerId, remaining.TargetEntityId));
+            Assert.Equal(0f, window.Session.Engine.GetState(1).Appraisal.GetMerit(2), precision: 5); // каскад движка
+            Assert.Equal(0.4f, window.Session.Engine.GetState(1).Appraisal.GetMerit(3), precision: 5);
+
+            InvokePrivate(window, "RunScenario_Click"); // reset-прогон
+
+            Assert.Equal(0f, window.Session.Engine.GetState(1).Appraisal.GetMerit(2), precision: 5); // не воскрес
+            Assert.Equal(0.4f, window.Session.Engine.GetState(1).Appraisal.GetMerit(3), precision: 5);
+            Assert.Same(remaining, Assert.Single(window.Merits));
+        });
+    }
+
+    [Fact]
+    public void NewSimulation_ClearsMerits()
+    {
+        // §5/§8.1: после «Новой симуляции» коллекция merit пуста.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddNpc_Click");
+            InvokePrivate(window, "AddMerit_Click");
+            Assert.Single(window.Merits);
+
+            InvokePrivate(window, "NewSimulation_Click");
+
+            Assert.Empty(window.Merits);
+        });
+    }
+
+    [Fact]
+    public void MeritGrid_TargetCombo_BoundToNpcsOnly_AttitudeTargetNotRegressed()
+    {
+        // §5/§8.1: список целей Merit — только NPC (без объектов и служебных идентификаторов);
+        // общий TargetOptions вкладки этапа B не сломан и не смешан с NPC-only списком.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");    // NPC 1
+            InvokePrivate(window, "AddNpc_Click");    // NPC 2
+            InvokePrivate(window, "AddObject_Click"); // объект 3
+
+            var engine = window.Session.Engine;
+            window.Merits.Add(new MeritRow(engine, 1, 2));
+            window.Attitudes.Add(new AttitudeRow(engine, 1, 3, (_, _, _) => false));
+
+            SelectTab(window, "Субъективные оценки");
+            var meritGrid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "MeritGrid");
+            meritGrid.UpdateLayout();
+            var meritRowContainer = (System.Windows.Controls.DataGridRow?)meritGrid.ItemContainerGenerator.ContainerFromIndex(0);
+            Assert.NotNull(meritRowContainer);
+
+            var targetColumn = meritGrid.Columns.Single(c => Equals(c.Header, "Цель (NPC)"));
+            var meritCombo = FindVisualChild<System.Windows.Controls.ComboBox>(
+                (System.Windows.DependencyObject?)targetColumn.GetCellContent(meritRowContainer!));
+            Assert.NotNull(meritCombo);
+            Assert.Same(window.Npcs, meritCombo!.ItemsSource);          // NPC — и только они
+            Assert.NotSame(window.TargetOptions, meritCombo.ItemsSource); // общий список не используется
+            Assert.Equal(2, Assert.IsType<int>(meritCombo.SelectedValue));
+
+            // Регрессия этапа B: цель attitude по-прежнему из общего списка (с объектами).
+            var attitudeGrid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "AttitudeGrid");
+            attitudeGrid.UpdateLayout();
+            var attitudeRowContainer = (System.Windows.Controls.DataGridRow?)attitudeGrid.ItemContainerGenerator.ContainerFromIndex(0);
+            Assert.NotNull(attitudeRowContainer);
+            AssertCellComboUsesTargetOptions(window, attitudeGrid, attitudeRowContainer!, "Цель (TargetEntityId)");
+            Assert.Contains(window.TargetOptions, o => o.Id == 3 && o.Display == "3 (объект)");
+        });
+    }
+
+    [Fact]
+    public void EventGrid_OverrideColumns_UseNullableConverterWithAllowEmpty()
+    {
+        // §6: колонки «Заслуженность» и «Ожидаемая желат. для другого» привязаны к
+        // nullable-полям EventRow через NullableFloatConverter (пусто ≠ ноль) с правилом
+        // RangeValidationRule(AllowEmpty, [-1,1]) — некорректный ввод не проходит в модель.
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            var grid = (System.Windows.Controls.DataGrid)GetPrivateField(window, "EventGrid");
+            AssertOverrideColumn(grid, "Заслуженность", nameof(EventRow.Deservingness));
+            AssertOverrideColumn(grid, "Ожидаемая желат. для другого", nameof(EventRow.PresumedDesirabilityForOther));
+
+            static void AssertOverrideColumn(
+                System.Windows.Controls.DataGrid grid, string header, string expectedPath)
+            {
+                var column = grid.Columns.OfType<System.Windows.Controls.DataGridTextColumn>()
+                    .Single(c => Equals(c.Header, header));
+                var binding = Assert.IsType<System.Windows.Data.Binding>(column.Binding);
+                Assert.Equal(expectedPath, binding.Path.Path);
+                Assert.IsType<NullableFloatConverter>(binding.Converter);
+                var rule = Assert.IsType<RangeValidationRule>(Assert.Single(binding.ValidationRules));
+                Assert.True(rule.AllowEmpty); // пустая ячейка = null, а не ошибка «Ожидалось число»
+                Assert.Equal(-1d, rule.Min);
+                Assert.Equal(1d, rule.Max);
+            }
+        });
+    }
+
+    [Fact]
+    public void NullableOverrideBinding_EmptyIsNull_ZeroExplicit_GarbageRejected()
+    {
+        // §6/§8.2: пустая ячейка = null; введённый «0» = явный 0f (не пусто); значения в
+        // [-1,1] проходят; ошибочный и нефинитный ввод отклоняется правилом и НЕ превращается
+        // молча в 0 — прежнее значение сохраняется, ячейка помечается ошибкой валидации.
+        RunInSta(() =>
+        {
+            var row = new EventRow();
+            var box = new System.Windows.Controls.TextBox { DataContext = row };
+            var binding = new System.Windows.Data.Binding(nameof(EventRow.Deservingness))
+            {
+                Mode = System.Windows.Data.BindingMode.TwoWay,
+                UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged,
+                Converter = new NullableFloatConverter(),
+                NotifyOnValidationError = true,
+            };
+            binding.ValidationRules.Add(new RangeValidationRule { Min = -1, Max = 1, AllowEmpty = true });
+            box.SetBinding(System.Windows.Controls.TextBox.TextProperty, binding);
+
+            // Пусто ↔ null (исходно и после очистки).
+            Assert.Equal(string.Empty, box.Text);
+            Assert.Null(row.Deservingness);
+
+            box.Text = "0.5";
+            Assert.Equal(0.5f, row.Deservingness);
+
+            box.Text = "";
+            Assert.Null(row.Deservingness); // очистка — снова «нет переопределения»
+
+            box.Text = "0";
+            Assert.NotNull(row.Deservingness);
+            Assert.Equal(0f, row.Deservingness!.Value, precision: 5); // явный ноль, НЕ пусто
+
+            box.Text = "0,25"; // запятая как разделитель
+            Assert.Equal(0.25f, row.Deservingness!.Value, precision: 5);
+
+            box.Text = "1.5"; // вне [-1,1]
+            Assert.Equal(0.25f, row.Deservingness!.Value, precision: 5); // молча не изменилось
+            PumpDispatcher();
+            Assert.True(System.Windows.Controls.Validation.GetHasError(box));
+
+            box.Text = "abc"; // непарсимый ввод
+            Assert.Equal(0.25f, row.Deservingness!.Value, precision: 5);
+
+            box.Text = "NaN"; // нефинитный ввод
+            Assert.Equal(0.25f, row.Deservingness!.Value, precision: 5);
+
+            box.Text = "-1"; // граница диапазона проходит, ошибка валидации снята
+            Assert.Equal(-1f, row.Deservingness!.Value, precision: 5);
+            PumpDispatcher();
+            Assert.False(System.Windows.Controls.Validation.GetHasError(box));
+        });
+    }
+
+    [Fact]
+    public void EventRow_KindChange_DoesNotClearOverrides()
+    {
+        // §6: смена типа шага не стирает введённые переопределения молча — их отклонит
+        // сессионная валидация с номером строки (см. тест прогона ниже), а данные остаются
+        // видимыми и редактируемыми.
+        var row = new EventRow
+        {
+            Kind = StepKind.Event,
+            Deservingness = -0.6f,
+            PresumedDesirabilityForOther = 0.2f,
+        };
+
+        row.Kind = StepKind.Observation;
+
+        Assert.Equal(-0.6f, row.Deservingness!.Value, precision: 5);
+        Assert.Equal(0.2f, row.PresumedDesirabilityForOther!.Value, precision: 5);
+    }
+
+    [Fact]
+    public void RunScenario_OverridesOnNonEventSteps_ErrorWithRowNumber_StateUnchanged()
+    {
+        // §6/§8.2: заданные переопределения на Observation/InformationTransfer/
+        // ObjectPerception — понятная ошибка с номером строки; атомарность: состояние и
+        // ранее посчитанные события не меняются (валидация до применения).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            InvokePrivate(window, "AddNpc_Click");   // NPC 1
+            InvokePrivate(window, "AddNpc_Click");   // NPC 2
+            InvokePrivate(window, "AddAction_Click"); // действие 1 (effect = 0)
+            window.Praises.Add(new PraiseRow(window.Session.Engine, 1, 1) { Praise = 0.8f });
+            window.Events.Add(new EventRow
+            {
+                Kind = StepKind.Event, PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 2,
+                Status = EventStatus.Occurred, Certainty = 1f, Time = 0f,
+            });
+
+            InvokePrivate(window, "RunScenario_Click");
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.DoesNotContain("Ошибка", resultsText.Text);
+            float admirationBefore = window.Session.Engine.GetState(1).Emotions[EmotionKind.Admiration];
+            Assert.Equal(0.8f, admirationBefore, precision: 4);
+            int replayBefore = window.Session.ReplayEventCount;
+            Assert.Equal(1, replayBefore);
+
+            foreach (var kind in new[] { StepKind.Observation, StepKind.InformationTransfer, StepKind.ObjectPerception })
+            {
+                var bad = new EventRow
+                {
+                    Kind = kind, PerceiverId = 1, PatientId = 2, Time = 1f,
+                    Deservingness = 0.5f,
+                };
+                window.Events.Add(bad);
+
+                InvokePrivate(window, "ContinueScenario_Click");
+
+                Assert.StartsWith("Ошибка", resultsText.Text);
+                Assert.Contains("Строка 2", resultsText.Text);
+                Assert.Contains("только у шага Event", resultsText.Text);
+                // Атомарность: эмоции и накопленные события прежние — частичного прогона нет.
+                Assert.Equal(admirationBefore, window.Session.Engine.GetState(1).Emotions[EmotionKind.Admiration], precision: 5);
+                Assert.Equal(replayBefore, window.Session.ReplayEventCount);
+
+                window.Events.Remove(bad);
+            }
+        });
+    }
+
+    [Fact]
+    public void SaveLoad_MeritsAndOverrides_RoundTripThroughUi()
+    {
+        // §7/§8.2: Merits и оба override переживают Save/Load через принятые механизмы GLM
+        // (снапшот v12); строгое различие null и явного 0f сохраняется; после Restore строки
+        // привязаны к текущему движку, reset-прогон не теряет данных.
+        RunInSta(() =>
+        {
+            using var hostA = new WindowHost();
+            var windowA = hostA.Window;
+            windowA.Show();
+
+            InvokePrivate(windowA, "AddNpc_Click");    // NPC 1
+            InvokePrivate(windowA, "AddNpc_Click");    // NPC 2
+            InvokePrivate(windowA, "AddAction_Click"); // действие 1
+            windowA.Merits.Add(new MeritRow(windowA.Session.Engine, 1, 2) { Merit = 0.7f });
+            windowA.Events.Add(new EventRow
+            {
+                Kind = StepKind.Event, PerceiverId = 1, AgentId = 2, ActionId = 1, PatientId = 2,
+                Status = EventStatus.Occurred, Certainty = 1f, Time = 0f,
+                Deservingness = null, PresumedDesirabilityForOther = 0f, // строго: пусто и явный ноль
+            });
+
+            InvokePrivate(windowA, "RunScenario_Click");
+            var resultsTextA = (System.Windows.Controls.TextBox)GetPrivateField(windowA, "ResultsText");
+            Assert.DoesNotContain("Ошибка", resultsTextA.Text);
+
+            using var tempFile = new TempFile();
+            windowA.Session.SaveToAsync(tempFile.Path, windowA.Events).GetAwaiter().GetResult();
+
+            using var hostB = new WindowHost();
+            var windowB = hostB.Window;
+            windowB.Show();
+
+            var result = windowB.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            windowB.RestoreCollectionsFromSnapshot(result.Snapshot!, result.Events);
+
+            var meritRow = Assert.Single(windowB.Merits);
+            Assert.Equal((1, 2), (meritRow.OwnerId, meritRow.TargetEntityId));
+            Assert.Equal(0.7f, meritRow.Merit, precision: 5);
+
+            var evtRow = Assert.Single(windowB.Events);
+            Assert.Null(evtRow.Deservingness);                              // пусто осталось null
+            Assert.NotNull(evtRow.PresumedDesirabilityForOther);            // явный ноль остался 0f
+            Assert.Equal(0f, evtRow.PresumedDesirabilityForOther!.Value, precision: 5);
+
+            // Reset-прогон после загрузки: merits не потеряны, ошибки нет.
+            InvokePrivate(windowB, "RunScenario_Click");
+            var resultsTextB = (System.Windows.Controls.TextBox)GetPrivateField(windowB, "ResultsText");
+            Assert.DoesNotContain("Ошибка", resultsTextB.Text);
+            Assert.Equal(0.7f, windowB.Session.Engine.GetState(1).Appraisal.GetMerit(2), precision: 5);
+        });
+    }
+
+    [Fact]
+    public void ContinueAfterLoad_OverrideChange_BreaksPrefix_NoDuplication()
+    {
+        // §7/§8.2: «Продолжить» после Load не дублирует события (префикс распознан —
+        // состояние не меняется); изменение override обрывает префикс — шаг применяется
+        // заново поверх загруженного состояния (принятый контракт GLM).
+        RunInSta(() =>
+        {
+            using var hostA = new WindowHost();
+            var windowA = hostA.Window;
+            windowA.Show();
+            SetupCReferenceScenario(windowA);
+            InvokePrivate(windowA, "RunScenario_Click");
+
+            using var tempFile = new TempFile();
+            windowA.Session.SaveToAsync(tempFile.Path, windowA.Events).GetAwaiter().GetResult();
+
+            using var hostB = new WindowHost();
+            var windowB = hostB.Window;
+            windowB.Show();
+            var result = windowB.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            windowB.RestoreCollectionsFromSnapshot(result.Snapshot!, result.Events);
+
+            // Первый Continue: таблица не тронута — префикс распознан, nothing re-applied.
+            string beforeJson = SnapshotJson.Serialize(SnapshotMapper.Capture(windowB.Session.Engine));
+            InvokePrivate(windowB, "ContinueScenario_Click");
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(windowB, "ResultsText");
+            Assert.Contains("[Новых событий нет: все строки уже применены — состояние не изменено]", resultsText.Text);
+            Assert.Equal(0, windowB.Session.ReplayEventCount);
+            Assert.Equal(beforeJson, SnapshotJson.Serialize(SnapshotMapper.Capture(windowB.Session.Engine)));
+
+            // Изменение override обрывает префикс — шаг применяется заново.
+            windowB.Events[0].Deservingness = -0.3f;
+            InvokePrivate(windowB, "ContinueScenario_Click");
+
+            Assert.DoesNotContain("Новых событий нет", resultsText.Text);
+            Assert.Contains("Продолжить: состояние накоплено поверх текущего", resultsText.Text);
+            Assert.Equal(1, windowB.Session.ReplayEventCount); // ровно одна новая копия
+            // Повторное применение с D = −0.3: канал справедливости ослаб (mD = √(0.3·0.8) ≈ 0.49
+            // вместо 0.692820), а конфликтное ослабление канала симпатии снизилось (×0.775 вместо
+            // ×0.55) → потенциал HappyFor ≈ 0.537 перебивает прежнее 0.381051 (Merge = max,
+            // DecayRules), а Resentment остаётся на загруженном значении (новый потенциал слабее).
+            var state = windowB.Session.Engine.GetState(1);
+            Assert.True(state.Emotions[EmotionKind.HappyFor] > 0.381051f + 1e-4f,
+                $"HappyFor обязан вырасти после повторного применения, факт: {state.Emotions[EmotionKind.HappyFor]}");
+            Assert.Equal(0.692820f, state.Emotions[EmotionKind.Resentment], precision: 5);
+            // Merit не потерялся загрузкой и переподключением.
+            Assert.Equal(0.5f, windowB.Session.Engine.GetState(1).Appraisal.GetMerit(2), precision: 5);
+        });
+    }
+
+    [Fact]
+    public void RunScenario_CReferenceScenario_FortunesNumbersThroughUi()
+    {
+        // §8.3: сквозной эталонный C-сценарий через реальный MainWindow в STA — числа
+        // Fortunes-of-others, сопутствующего Well-being и Attribution (см. AssertCReferenceEmotions).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+            SetupCReferenceScenario(window);
+
+            InvokePrivate(window, "RunScenario_Click");
+
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.DoesNotContain("Ошибка", resultsText.Text);
+            AssertCReferenceEmotions(window.Session.Engine.GetState(1));
+
+            // Merit пережил reset-прогон; строка переподключена к новому движку.
+            Assert.Equal(0.5f, window.Session.Engine.GetState(1).Appraisal.GetMerit(2), precision: 5);
+            Assert.Equal(0.5f, Assert.Single(window.Merits).Merit, precision: 5);
+        });
+    }
+
+    [Fact]
+    public void SaveLoadResetContinue_CReferenceScenario_ReproducesWithoutDoubleApplication()
+    {
+        // §8.3: Save → Load → Reset-прогон → Continue — те же значения воспроизводятся,
+        // Merits/override не теряются, ReplayEventCount/состояние не показывают повторного
+        // применения (трейсы ядра этой UI-работой не меняются — их сторожит полный прогон
+        // RelationshipCore.Tests).
+        RunInSta(() =>
+        {
+            using var hostA = new WindowHost();
+            var windowA = hostA.Window;
+            windowA.Show();
+            SetupCReferenceScenario(windowA);
+            InvokePrivate(windowA, "RunScenario_Click");
+            AssertCReferenceEmotions(windowA.Session.Engine.GetState(1));
+
+            using var tempFile = new TempFile();
+            windowA.Session.SaveToAsync(tempFile.Path, windowA.Events).GetAwaiter().GetResult();
+
+            using var hostB = new WindowHost();
+            var windowB = hostB.Window;
+            windowB.Show();
+            var result = windowB.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            windowB.RestoreCollectionsFromSnapshot(result.Snapshot!, result.Events);
+
+            // Override и merits восстановлены в таблицы.
+            var evtRow = Assert.Single(windowB.Events);
+            Assert.Equal(-0.6f, evtRow.Deservingness!.Value, precision: 5);
+            Assert.Null(evtRow.PresumedDesirabilityForOther);
+            Assert.Equal(0.5f, Assert.Single(windowB.Merits).Merit, precision: 5);
+
+            // Reset-прогон из таблиц: те же числа (Liking — из начального значения ребра).
+            InvokePrivate(windowB, "RunScenario_Click");
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(windowB, "ResultsText");
+            Assert.DoesNotContain("Ошибка", resultsText.Text);
+            AssertCReferenceEmotions(windowB.Session.Engine.GetState(1));
+            Assert.Equal(0.5f, windowB.Session.Engine.GetState(1).Appraisal.GetMerit(2), precision: 5);
+            Assert.Equal(1, windowB.Session.ReplayEventCount);
+
+            // Continue: префикс распознан — повторного применения нет.
+            string beforeJson = SnapshotJson.Serialize(SnapshotMapper.Capture(windowB.Session.Engine));
+            InvokePrivate(windowB, "ContinueScenario_Click");
+            Assert.Contains("[Новых событий нет: все строки уже применены — состояние не изменено]", resultsText.Text);
+            Assert.Equal(1, windowB.Session.ReplayEventCount); // второй копии события нет
+            AssertCReferenceEmotions(windowB.Session.Engine.GetState(1)); // числа не дрейфовали
+            Assert.Equal(beforeJson, SnapshotJson.Serialize(SnapshotMapper.Capture(windowB.Session.Engine)));
+        });
+    }
+
+    [Fact]
+    public void RunScenario_PresumedZero_FortunesAndWellBeingZero_AttributionKept()
+    {
+        // §8.3 (дополнительно): явный PresumedDesirabilityForOther = 0f — осознанная
+        // нейтральность для другого: Fortunes-of-others и соответствующий Well-being равны
+        // нулю (EngineDesirabilitySource.Evaluate возвращает default при явном 0f),
+        // а Attribution по Praise сохраняется; составной Anger при этом НЕ возникает —
+        // у него нулевой родитель Distress (см. ассерты ниже).
+        RunInSta(() =>
+        {
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+            SetupCReferenceScenario(window, deservingness: null, presumed: 0f);
+
+            InvokePrivate(window, "RunScenario_Click");
+
+            var resultsText = (System.Windows.Controls.TextBox)GetPrivateField(window, "ResultsText");
+            Assert.DoesNotContain("Ошибка", resultsText.Text);
+            var state = window.Session.Engine.GetState(1);
+            Assert.Equal(0f, state.Emotions[EmotionKind.HappyFor], precision: 5);
+            Assert.Equal(0f, state.Emotions[EmotionKind.SorryFor], precision: 5);
+            Assert.Equal(0f, state.Emotions[EmotionKind.Resentment], precision: 5);
+            Assert.Equal(0f, state.Emotions[EmotionKind.Schadenfreude], precision: 5);
+            Assert.Equal(0f, state.Emotions[EmotionKind.Joy], precision: 5);
+            Assert.Equal(0f, state.Emotions[EmotionKind.Distress], precision: 5);
+            // Attribution: praise = −0.6 → Reproach = 0.6 сохраняется (атрибутивная ветвь
+            // ComputeStimulus не зависит от d_other). Составной Anger (Reproach + Distress,
+            // табл. 7.2 OCC-2e) не возникает: AddCompounds требует ОБА родителя строго > 0
+            // (ADR-010), а Distress = 0 из-за явной нейтральности.
+            Assert.Equal(0.6f, state.Emotions[EmotionKind.Reproach], precision: 5);
+            Assert.Equal(0f, state.Emotions[EmotionKind.Anger], precision: 5);
+        });
+    }
+
+    [Fact]
+    public void LoadLegacyV9_MeritsEmptyAndOverrideCellsNull()
+    {
+        // §7: старые файлы v1–v11 открываются — Merits пусты, обе nullable-ячейки событий
+        // пусты (null), а не «ноль по умолчанию».
+        const string json = """
+        {
+          "version": 9,
+          "nodeIds": [1, 100],
+          "edges": [],
+          "npcs": [
+            {
+              "entityId": 1,
+              "extraversion": 0,
+              "neuroticism": 0,
+              "emotions": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+              "lastUpdateTime": 0,
+              "attitudes": [ { "targetEntityId": 100, "value": 0.8 } ],
+              "praises": []
+            }
+          ],
+          "actions": [ { "actionId": 1, "effect": 0.5 } ],
+          "rumors": [],
+          "events": [ { "perceiverId": 1, "agentId": 1, "actionId": 1, "patientId": 100, "dc": 1, "time": 0 } ]
+        }
+        """;
+
+        RunInSta(() =>
+        {
+            using var tempFile = new TempFile();
+            File.WriteAllText(tempFile.Path, json);
+
+            using var host = new WindowHost();
+            var window = host.Window;
+            window.Show();
+
+            var result = window.Session.LoadFromAsync(tempFile.Path).GetAwaiter().GetResult();
+            Assert.True(result.Success, result.Error);
+            window.RestoreCollectionsFromSnapshot(result.Snapshot!, result.Events);
+
+            Assert.Empty(window.Merits);
+            var evt = Assert.Single(window.Events);
+            Assert.Null(evt.Deservingness);
+            Assert.Null(evt.PresumedDesirabilityForOther);
+            Assert.Empty(window.Session.Engine.GetState(1).Appraisal.ToMeritsSnapshot());
         });
     }
 }

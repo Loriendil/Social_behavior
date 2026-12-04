@@ -22,6 +22,8 @@
             </Style.Triggers>
         </Style>
         <local:FloatConverter x:Key="FloatConverter" />
+        <!-- Этап C: nullable-колонки шага Event — пустая ячейка строго отличима от «0». -->
+        <local:NullableFloatConverter x:Key="NullableFloatConverter" />
         <local:KnowledgeKindConverter x:Key="KnowledgeKindConverter" />
         <local:EventStatusConverter x:Key="EventStatusConverter" />
         <local:StepKindConverter x:Key="StepKindConverter" />
@@ -151,6 +153,8 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Text="Attitudes (задача 1): отношение владельца к произвольной сущности (EntityId)" Margin="8,8,8,0" FontWeight="Bold" />
@@ -265,8 +269,60 @@
                         <Button Content="Удалить выделенную строку" Padding="8,4" Margin="8,0,0,0" Click="DeletePraise_Click" />
                     </StackPanel>
 
-                    <TextBlock Grid.Row="5" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
-                               Text="Attitude — отношение к сущности [-1..1]: -1 (ненависть) до +1 (любовь). Praise — оценка действия [-1..1]: -1 (постыдно) до +1 (похвально)." />
+                    <TextBlock Grid.Row="5" Text="Merit (этап C): фоновая субъективная добропорядочность/заслуженность NPC у владельца" Margin="8,16,8,0" FontWeight="Bold" />
+                    <DataGrid x:Name="MeritGrid" Grid.Row="6" Margin="8" AutoGenerateColumns="False" EnableRowVirtualization="False"
+                              ItemsSource="{Binding Merits}" CanUserAddRows="False">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsUnbound}" Value="True">
+                                        <Setter Property="Background" Value="#FFFFF0A0" />
+                                        <Setter Property="ToolTip" Value="Строка не привязана: выберите владельца и цель." />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="Владелец (OwnerId)" Width="140">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding OwnerId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Цель (NPC)" Width="150">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <!-- Цель Merit — только NPC (этап C): объекты и служебные идентификаторы
+                                             в список не входят; общий TargetOptions других таблиц не используется. -->
+                                        <ComboBox ItemsSource="{Binding DataContext.Npcs, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="EntityId" SelectedValuePath="EntityId"
+                                                  SelectedValue="{Binding TargetEntityId, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Merit [-1..1]" Width="150" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Merit" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="-1" Max="1" />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel Grid.Row="6" VerticalAlignment="Bottom" HorizontalAlignment="Right" Orientation="Horizontal" Margin="8">
+                        <Button Content="Добавить merit" Padding="8,4" Click="AddMerit_Click" />
+                        <Button Content="Удалить выделенную строку" Padding="8,4" Margin="8,0,0,0" Click="DeleteMerit_Click" />
+                    </StackPanel>
+
+                    <TextBlock Grid.Row="7" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
+                               Text="Attitude — отношение к сущности [-1..1]: -1 (ненависть) до +1 (любовь). Praise — оценка действия [-1..1]: -1 (постыдно) до +1 (похвально). Merit — фоновая добропорядочность цели [-1..1]: -1 (отъявленный негодяй) до +1 (безупречный); 0 — нет оценки. Merit используется ветвью Fortunes-of-others: заслуженность (Deservingness) исхода для другого без явного переопределения на вкладке «Сценарий» выводится как знак желательности события для пациента × Merit(пациент) воспринимающего." />
                 </Grid>
             </TabItem>
             <TabItem Header="Начальные отношения">
@@ -434,6 +490,27 @@
                                     </Binding>
                                 </DataGridTextColumn.Binding>
                             </DataGridTextColumn>
+                            <!-- Этап C (Fortunes-of-others): контекстные переопределения шага Event.
+                                 Пустая ячейка = null (нет переопределения), введённый «0» = явный 0f —
+                                 NullableFloatConverter и RangeValidationRule с AllowEmpty. -->
+                            <DataGridTextColumn Header="Заслуженность" Width="130" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="Deservingness" Converter="{StaticResource NullableFloatConverter}" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="-1" Max="1" AllowEmpty="True" />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Ожидаемая желат. для другого" Width="160" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
+                                <DataGridTextColumn.Binding>
+                                    <Binding Path="PresumedDesirabilityForOther" Converter="{StaticResource NullableFloatConverter}" NotifyOnValidationError="True">
+                                        <Binding.ValidationRules>
+                                            <local:RangeValidationRule Min="-1" Max="1" AllowEmpty="True" />
+                                        </Binding.ValidationRules>
+                                    </Binding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
                             <DataGridTextColumn Header="Время [&gt;=0]" Width="90" EditingElementStyle="{StaticResource ValidatingTextBoxStyle}">
                                 <DataGridTextColumn.Binding>
                                     <Binding Path="Time" Converter="{StaticResource FloatConverter}" NotifyOnValidationError="True">
@@ -450,7 +527,7 @@
                     <TextBox x:Name="ResultsText" Grid.Row="3" Margin="8" IsReadOnly="True" TextWrapping="Wrap"
                              VerticalScrollBarVisibility="Auto" FontFamily="Consolas" />
                     <TextBlock Grid.Row="4" Margin="8,0,8,8" TextWrapping="Wrap" Foreground="Gray"
-                               Text="«Запустить сценарий» прогоняет ВЕСЬ список событий как единый сценарий, сбрасывая состояние движка перед прогоном (идемпотентность); выделение строки на прогон не влияет. Колонка «Время» задаёт порядок шагов внутри прогона и момент события (для затухания эмоций), а не отдельные независимые сценарии. «Продолжить с текущего состояния» прогоняет весь список поверх накопленного состояния. dc — достоверность события [0..1]: 1 (очевидец), 0..1 (ожидание), 0 (не произошло). Эмоция у воспринимающего возникает, только если у него ненулевой attitude к объекту события (вкладка «Начальные отношения» — для персонажей, «Субъективные оценки» — для прочих сущностей) либо ненулевой praise действия (вкладка «Субъективные оценки»); иначе прогон законно даёт нули — см. раздел «Диагностика» в блоке «Результат». Шаг «Встреча с объектом» (ObjectPerception, ветвь Attraction): воспринимающий встречается с целью из колонки «Объект» (NPC, включая самого себя, или объект вкладки «Объекты»); Агент/Действие/Статус/Уверенность этим шагом игнорируются. Потенциал эмоции равен |attitude| к цели: к NPC возникают Affection/Enmity, к не-NPC — Appreciation/Distaste; порог возникновения строгий (&gt; 0.2), отношения и знания шагом не меняются." />
+                               Text="«Запустить сценарий» прогоняет ВЕСЬ список событий как единый сценарий, сбрасывая состояние движка перед прогоном (идемпотентность); выделение строки на прогон не влияет. Колонка «Время» задаёт порядок шагов внутри прогона и момент события (для затухания эмоций), а не отдельные независимые сценарии. «Продолжить с текущего состояния» прогоняет весь список поверх накопленного состояния. dc — достоверность события [0..1]: 1 (очевидец), 0..1 (ожидание), 0 (не произошло). Эмоция у воспринимающего возникает, только если у него ненулевой attitude к объекту события (вкладка «Начальные отношения» — для персонажей, «Субъективные оценки» — для прочих сущностей) либо ненулевой praise действия (вкладка «Субъективные оценки»); иначе прогон законно даёт нули — см. раздел «Диагностика» в блоке «Результат». Шаг «Встреча с объектом» (ObjectPerception, ветвь Attraction): воспринимающий встречается с целью из колонки «Объект» (NPC, включая самого себя, или объект вкладки «Объекты»); Агент/Действие/Статус/Уверенность этим шагом игнорируются. Потенциал эмоции равен |attitude| к цели: к NPC возникают Affection/Enmity, к не-NPC — Appreciation/Distaste; порог возникновения строгий (&gt; 0.2), отношения и знания шагом не меняются. Колонки этапа C (Fortunes-of-others) — только для шага «Событие» (Event) со статусом «Свершилось» и пациентом — другим NPC: «Заслуженность» (Deservingness) пусто — заслуженность исхода выводится автоматически из Merit пациента (вкладка «Субъективные оценки») как знак желательности события для пациента × Merit; явный 0 — отменяет Merit (оценки заслуженности нет). «Ожидаемая желат. для другого» (предполагаемая желательность события для пациента) пусто — берётся effect действия; явный 0 — осознанная нейтральность: Fortunes-of-others (HappyFor/SorryFor/Resentment/Schadenfreude) и соответствующий вклад в Well-being (Joy/Distress) обнуляются. Пустая ячейка означает «нет переопределения», а не ноль. Заданные значения на шагах других типов («Наблюдение», «Передача информации», «Встреча с объектом») отклоняются при запуске с номером строки; прогон при этом не применяется. При смене типа шага введённые значения не стираются — очистите ячейки вручную, если переопределения больше не нужны." />
                 </Grid>
             </TabItem>
             <TabItem Header="Слухи">

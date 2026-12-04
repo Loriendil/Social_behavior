@@ -13,6 +13,14 @@ public sealed class RangeValidationRule : ValidationRule
     public double Min { get; set; } = double.MinValue;
     public double Max { get; set; } = double.MaxValue;
 
+    /// <summary>
+    /// Разрешить пустой ввод (этап C, nullable-колонки «Заслуженность» и «Ожидаемая желат.
+    /// для другого»): пустая ячейка — корректное значение null («нет переопределения»),
+    /// а не ошибка «Ожидалось число». Для обычных float-колонок остаётся false — там
+    /// пустой ввод по-прежнему отклоняется.
+    /// </summary>
+    public bool AllowEmpty { get; set; }
+
     public override ValidationResult Validate(object value, CultureInfo cultureInfo)
     {
         double number;
@@ -26,7 +34,9 @@ public sealed class RangeValidationRule : ValidationRule
             // Если строка — парсим с учётом обоих разделителей
             var str = value as string;
             if (string.IsNullOrWhiteSpace(str))
-                return new ValidationResult(false, "Ожидалось число.");
+                return AllowEmpty
+                    ? ValidationResult.ValidResult
+                    : new ValidationResult(false, "Ожидалось число.");
 
             str = str.Replace(',', '.');
             if (!double.TryParse(str, System.Globalization.NumberStyles.Float,

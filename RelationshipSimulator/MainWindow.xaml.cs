@@ -97,6 +97,13 @@ public partial class MainWindow : Window
 
     public ObservableCollection<PraiseRow> Praises { get; } = new();
 
+    /// <summary>
+    /// Фоновая заслуженность (этап C, Fortunes-of-others): Merit владельца к цели-NPC.
+    /// В отличие от Attitudes, цель — только NPC (без объектов и служебных идентификаторов);
+    /// общий TargetOptions не используется — комбобоксы колонки «Цель (NPC)» привязаны к Npcs.
+    /// </summary>
+    public ObservableCollection<MeritRow> Merits { get; } = new();
+
     public ObservableCollection<InitialRelationRow> InitialRelations { get; } = new();
 
     public ObservableCollection<RumorRow> Rumors { get; } = new();
@@ -135,6 +142,7 @@ public partial class MainWindow : Window
         Events.CollectionChanged += (_, _) => MarkResultsStale();
         Attitudes.CollectionChanged += (_, _) => MarkResultsStale();
         Praises.CollectionChanged += (_, _) => MarkResultsStale();
+        Merits.CollectionChanged += (_, _) => MarkResultsStale();
         InitialRelations.CollectionChanged += (_, _) => MarkResultsStale();
         Rumors.CollectionChanged += (_, _) => MarkResultsStale();
 
@@ -146,7 +154,7 @@ public partial class MainWindow : Window
 
     /// <summary>Все редактируемые гриды окна — единый список для CommitAllGridEdits и подписки на правки.</summary>
     private IEnumerable<DataGrid> AllEditableGrids() =>
-        new[] { NpcGrid, ActionGrid, AttitudeGrid, PraiseGrid, InitialRelationGrid, EventGrid, RumorGrid };
+        new[] { NpcGrid, ActionGrid, AttitudeGrid, PraiseGrid, MeritGrid, InitialRelationGrid, EventGrid, RumorGrid };
 
     /// <summary>Перестраивает <see cref="AgentOptions"/> при изменении списка NPC.</summary>
     private void RebuildAgentOptions()
@@ -268,6 +276,7 @@ public partial class MainWindow : Window
         int affectedRows =
             Attitudes.Count(r => r.OwnerId == id || r.TargetEntityId == id) +
             Praises.Count(r => r.OwnerId == id) +
+            Merits.Count(r => r.OwnerId == id || r.TargetEntityId == id) +
             InitialRelations.Count(r => r.FromId == id || r.ToId == id) +
             Events.Count(r => r.PerceiverId == id || r.AgentId == id || r.PatientId == id) +
             Rumors.Count(r => r.SourceId == id || r.ListenerId == id || r.AgentId == id || r.PatientId == id);
@@ -323,6 +332,18 @@ public partial class MainWindow : Window
             if (Praises[i].OwnerId == entityId)
             {
                 Praises.RemoveAt(i);
+            }
+        }
+
+        // Этап C: строки merit с участием удалённого (владелец или цель). Записи в Appraisal
+        // остальных владельцев уже вычищены каскадом движка (RemoveEntityReferences →
+        // RemoveMerit) — UI только убирает строки и не воскрешает записи.
+        for (int i = Merits.Count - 1; i >= 0; i--)
+        {
+            var merit = Merits[i];
+            if (merit.OwnerId == entityId || merit.TargetEntityId == entityId)
+            {
+                Merits.RemoveAt(i);
             }
         }
 
@@ -577,6 +598,51 @@ public partial class MainWindow : Window
         {
             row.RemoveOwnedPraise(); // C6: очистка записи в Appraisal, не только строки
             Praises.Remove(row);
+        }
+    }
+
+    private void AddMerit_Click(object sender, RoutedEventArgs e)
+    {
+        // Этап C: как у praise — новая строка обязана получить свободную пару, иначе она
+        // читала бы чужую запись через геттер Merit и могла стереть её при смене ключа.
+        if (!TryAddFreeMeritRow())
+        {
+            ShowError("Свободных пар (владелец, цель) не осталось: строка merit не добавлена. Добавьте персонажа или удалите существующую строку.");
+        }
+    }
+
+    /// <summary>
+    /// Добавляет строку merit на первую свободную пару (владелец, цель) в порядке перебора
+    /// владельцев, затем целей (обе — NPC; пара владельца с самим собой допускается — как
+    /// attitude «к себе»). Возвращает false, если свободных пар нет (в том числе при пустом
+    /// списке персонажей — пар тогда просто нет).
+    /// </summary>
+    private bool TryAddFreeMeritRow()
+    {
+        foreach (var owner in Npcs)
+        {
+            foreach (var target in Npcs)
+            {
+                if (!Merits.Any(r => r.OwnerId == owner.EntityId && r.TargetEntityId == target.EntityId))
+                {
+                    Merits.Add(new MeritRow(_engine, owner.EntityId, target.EntityId, MeritWouldDuplicate));
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private void DeleteMerit_Click(object sender, RoutedEventArgs e)
+    {
+        if (MeritGrid.SelectedItem is MeritRow row)
+        {
+            // C6 (по образцу attitude/praise): удаление строки удаляет и запись из Appraisal
+            // владельца — иначе удалённая заслуженность продолжала бы работать и воскресла
+            // бы после save/load.
+            row.RemoveOwnedMerit();
+            Merits.Remove(row);
         }
     }
 
@@ -870,6 +936,15 @@ public partial class MainWindow : Window
         Praises.Any(r => !ReferenceEquals(r, row) && r.OwnerId == ownerId && r.ActionId == actionId);
 
     /// <summary>
+    /// Дубли по (OwnerId, TargetEntityId) в таблице merit запрещены при редактировании (этап C).
+    /// Цель 0 (непривязанная строка) дублем не считается — как у AttitudeWouldDuplicate:
+    /// записи по нулевому ключу не создаются, несколько непривязанных строк допустимы.
+    /// </summary>
+    private bool MeritWouldDuplicate(MeritRow row, int ownerId, int targetId) =>
+        targetId != 0 &&
+        Merits.Any(r => !ReferenceEquals(r, row) && r.OwnerId == ownerId && r.TargetEntityId == targetId);
+
+    /// <summary>
     /// «Файл → Новая симуляция» (п. 5.3): очищает все таблицы и пересоздаёт движок с нуля.
     /// </summary>
     private void NewSimulation_Click(object sender, RoutedEventArgs e)
@@ -880,6 +955,7 @@ public partial class MainWindow : Window
         Events.Clear();
         Attitudes.Clear();
         Praises.Clear();
+        Merits.Clear();
         Rumors.Clear();
         StoredRumors.Clear();
 
@@ -921,10 +997,13 @@ public partial class MainWindow : Window
         // ObjectPerception падали бы на проверке узла. Таблица «Начальные отношения» остаётся
         // только про пары NPC — объекты в конфиг отношений не попадают.
         var objectIds = Objects.Select(o => o.EntityId).OrderBy(id => id).ToList();
+        // Merits (этап C): фоновая заслуженность — часть конфига таблиц; без неё reset/replay
+        // потерял бы записи Appraisal, и события без переопределений считались бы при D = 0.
+        var merits = Merits.Select(m => new MeritConfig(m.OwnerId, m.TargetEntityId, m.Merit)).ToList();
 
-        _session.ResetPreservingConfig(npcs, actions, attitudes, praises, initialRelations, objectIds);
+        _session.ResetPreservingConfig(npcs, actions, attitudes, praises, initialRelations, objectIds, merits);
 
-        RebindRowsToSession(npcs, actions, attitudes, praises, rebuildInitialRelations: true);
+        RebindRowsToSession(npcs, actions, attitudes, praises, merits, rebuildInitialRelations: true);
     }
 
     /// <summary>
@@ -943,6 +1022,7 @@ public partial class MainWindow : Window
         IReadOnlyList<ActionConfig> actions,
         IReadOnlyList<AttitudeConfig> attitudes,
         IReadOnlyList<PraiseConfig> praises,
+        IReadOnlyList<MeritConfig> merits,
         bool rebuildInitialRelations)
     {
         var npcIds = new HashSet<int>(npcs.Select(n => n.EntityId));
@@ -974,6 +1054,16 @@ public partial class MainWindow : Window
             Praises, validPraises,
             row => (row.OwnerId, row.ActionId), config => (config.OwnerId, config.ActionId),
             config => new PraiseRow(_engine, config.OwnerId, config.ActionId, PraiseWouldDuplicate),
+            (row, _) => row.Rebind(_engine));
+
+        // Merits (этап C): цель — только NPC, поэтому строка сохраняется лишь когда и
+        // владелец, и цель присутствуют в таблице персонажей (каскад DeleteNpc уже удалил
+        // остальные строки; фильтр — страховка от конфигов с устаревшими целями).
+        var validMerits = merits.Where(m => npcIds.Contains(m.OwnerId) && npcIds.Contains(m.TargetEntityId)).ToList();
+        SyncRows(
+            Merits, validMerits,
+            row => (row.OwnerId, row.TargetEntityId), config => (config.OwnerId, config.TargetEntityId),
+            config => new MeritRow(_engine, config.OwnerId, config.TargetEntityId, MeritWouldDuplicate),
             (row, _) => row.Rebind(_engine));
 
         // Строки отношений: после сброса из конфига — пересоздаются (они — чистое представление
@@ -1018,6 +1108,7 @@ public partial class MainWindow : Window
         Events.Clear();
         Attitudes.Clear();
         Praises.Clear();
+        Merits.Clear();
         InitialRelations.Clear();
         Rumors.Clear();
         StoredRumors.Clear();
@@ -1058,6 +1149,15 @@ public partial class MainWindow : Window
             {
                 Praises.Add(new PraiseRow(_engine, npc.EntityId, praise.ActionId, PraiseWouldDuplicate));
             }
+
+            // Merits (этап C, снапшот v12): значение строка читает живьём из Appraisal
+            // восстановленного движка (SnapshotMapper.Restore уже применил merits), поэтому
+            // MeritSnapshot.Value здесь не копируется. В файлах v1–v11 секция отсутствует —
+            // таблица остаётся пустой.
+            foreach (var merit in npc.Merits ?? Array.Empty<MeritSnapshot>())
+            {
+                Merits.Add(new MeritRow(_engine, npc.EntityId, merit.TargetEntityId, MeritWouldDuplicate));
+            }
         }
 
         // Начальные отношения НЕ заполняются из рёбер вручную: таблица генерируется по составу
@@ -1081,6 +1181,10 @@ public partial class MainWindow : Window
                 Status = evt.Status,
                 Certainty = evt.Certainty,
                 Time = evt.Time,
+                // Этап C: контекстные переопределения шага Event (в v1–v11 оба null —
+                // ячейки остаются пустыми).
+                Deservingness = evt.Deservingness,
+                PresumedDesirabilityForOther = evt.PresumedDesirabilityForOther,
             });
         }
 
@@ -1180,9 +1284,10 @@ public partial class MainWindow : Window
 
         var unboundAttitudes = Attitudes.Where(r => r.IsUnbound).ToList();
         var unboundPraises = Praises.Where(r => r.IsUnbound).ToList();
-        if (unboundAttitudes.Count > 0 || unboundPraises.Count > 0)
+        var unboundMerits = Merits.Where(r => r.IsUnbound).ToList();
+        if (unboundAttitudes.Count > 0 || unboundPraises.Count > 0 || unboundMerits.Count > 0)
         {
-            ResultsText.Text = $"Ошибка: {unboundAttitudes.Count + unboundPraises.Count} строк(и) оценок не привязаны к персонажам/целям/действиям.";
+            ResultsText.Text = $"Ошибка: {unboundAttitudes.Count + unboundPraises.Count + unboundMerits.Count} строк(и) оценок не привязаны к персонажам/целям/действиям.";
             return;
         }
 
@@ -1223,7 +1328,8 @@ public partial class MainWindow : Window
             var actions = Actions.Select(a => new ActionConfig(a.ActionId, a.Effect)).ToList();
             var attitudes = Attitudes.Select(a => new AttitudeConfig(a.OwnerId, a.TargetEntityId, a.Attitude)).ToList();
             var praises = Praises.Select(p => new PraiseConfig(p.OwnerId, p.ActionId, p.Praise)).ToList();
-            RebindRowsToSession(npcs, actions, attitudes, praises, rebuildInitialRelations: false);
+            var merits = Merits.Select(m => new MeritConfig(m.OwnerId, m.TargetEntityId, m.Merit)).ToList();
+            RebindRowsToSession(npcs, actions, attitudes, praises, merits, rebuildInitialRelations: false);
 
             // Результат посчитан из текущих входных данных — флаг устаревания снимается
             // ПОСЛЕ переподключения строк (его структурные CollectionChanged не должны
