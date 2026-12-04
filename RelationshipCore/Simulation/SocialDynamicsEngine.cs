@@ -37,6 +37,26 @@ public sealed class SocialDynamicsEngine
     /// </summary>
     public EmotionThresholds Thresholds { get; set; }
 
+    private IDesirabilitySource _desirabilitySource = EngineDesirabilitySource.Default;
+
+    /// <summary>
+    /// Источник оценки желательности (этап C, ADR-019): единая точка, через которую
+    /// ComputeStimulus получает desirability-for-self и Fortunes-of-others. Умолчание —
+    /// stateless-синглтон <see cref="EngineDesirabilitySource.Default"/>; пользовательский
+    /// источник (например, BDI/GOAP-движок) подставляется сюда и переживает пересоздание
+    /// движка, потому что не хранит ссылки на него. null отклоняется. Сам источник —
+    /// исполняемый сервис и в снапшот не сериализуется.
+    /// </summary>
+    public IDesirabilitySource DesirabilitySource
+    {
+        get => _desirabilitySource;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _desirabilitySource = value;
+        }
+    }
+
     private int _maxRumorsPerNpc = 256;
 
     /// <summary>
@@ -379,10 +399,12 @@ public sealed class SocialDynamicsEngine
         }
 
         // C6 аудита: зомби-оценки и причины у оставшихся NPC — иначе удалённые attitude
-        // продолжали работать в расчёте и воскресали после save/load.
+        // продолжали работать в расчёте и воскресали после save/load. Этап C: сюда же —
+        // фоновая заслуженность (Merits), из которой выводится Deservingness.
         foreach (var state in _npcs.Values)
         {
             state.Appraisal.RemoveAttitude(entityId);
+            state.Appraisal.RemoveMerit(entityId);
             for (int i = 0; i < state.EmotionCauses.Length; i++)
             {
                 if (state.EmotionCauses[i] == entityId)
@@ -422,7 +444,14 @@ public sealed class SocialDynamicsEngine
     /// Возвращает <c>false</c> и сообщение об ошибке, если воспринимающий или обязательные
     /// участники события отсутствуют в модели.
     /// </summary>
-    public bool TryPerceive(int perceiverId, GameEvent evt, float time, out string error)
+    public bool TryPerceive(int perceiverId, GameEvent evt, float time, out string error) =>
+        TryPerceive(perceiverId, evt, time, EventAppraisalOverride.None, out error);
+
+    /// <summary>
+    /// Тот же <see cref="TryPerceive(int, GameEvent, float, out string)"/> с контекстными
+    /// переопределениями оценки события (этап C). Валидация не зависит от переопределений.
+    /// </summary>
+    public bool TryPerceive(int perceiverId, GameEvent evt, float time, EventAppraisalOverride appraisalOverride, out string error)
     {
         if (!_npcs.TryGetValue(perceiverId, out _))
         {
@@ -442,7 +471,7 @@ public sealed class SocialDynamicsEngine
             return false;
         }
 
-        Perceive(perceiverId, evt, time);
+        Perceive(perceiverId, evt, time, appraisalOverride);
         error = string.Empty;
         return true;
     }
@@ -718,7 +747,10 @@ public sealed class SocialDynamicsEngine
                 // recordKnowledge: false — слух о действии не должен порождать вторую запись
                 // и тем более поднимать уверенность до 1.0: она уже установлена в ReceiveRumor
                 // (с деградацией за хоп), и «переживание» слуха не делает слушателя очевидцем.
-                Perceive(perceiverId, evt.Value, time, recordKnowledge: false);
+                // Override — None: чужие субъективные переопределения не переносятся через
+                // ActionKnowledge (этап C) — слух масштабируется на Certainty ровно один раз
+                // и использует Merit слушателя, а не рассказчика.
+                PerceiveCore(perceiverId, evt.Value, time, EventAppraisalOverride.None, recordKnowledge: false);
             }
         }
 
@@ -726,21 +758,22 @@ public sealed class SocialDynamicsEngine
     }
 
     /// <summary>
-    /// Восприятие события perceiverId (раздел IV статьи Ochs): стимул (рис. 2) → модуляция
-    /// личностью → слияние с затухшими старыми эмоциями (e(t)=max(триггер, затухшее)) →
-    /// обновление отношения perceiver к причине эмоции собственной эмоцией (рис. 4-6,
-    /// FromOwnEmotion). Причина (causeId) — буквально evt.AgentId, никогда не пациент. Если
-    /// perceiver сам — причина (perceiver == agent, самопричинённая эмоция), социальный эффект
-    /// отбрасывается целиком: рёбер «к себе» не существует, и никакого fallback на пациента или
-    /// другого участника события нет — раньше именно этот fallback давал «обвинение жертвы»
-    /// (перceiver, причинивший вред пациенту, из-за своего distress понижал liking к пациенту).
-    /// Эмоция при этом всё равно остаётся в EmotionVector perceiver — отбрасывается только её
-    /// вклад в социальное отношение.
+    /// Восприятие события perceiverId (раздел IV статьи Ochs): стимул (источник желательности,
+    /// этап C) → модуляция личностью → слияние с затухшими старыми эмоциями
+    /// (e(t)=max(триггер, затухшее)) → обновление отношения perceiver к причине эмоции
+    /// собственной эмоцией (рис. 4-6, FromOwnEmotion). Причина (causeId) — буквально
+    /// evt.AgentId, никогда не пациент. Если perceiver сам — причина (perceiver == agent,
+    /// самопричинённая эмоция), социальный эффект отбрасывается целиком: рёбер «к себе»
+    /// не существует, и никакого fallback на пациента или другого участника события нет —
+    /// раньше именно этот fallback давал «обвинение жертвы» (перceiver, причинивший вред
+    /// пациенту, из-за своего distress понижал liking к пациенту). Эмоция при этом всё равно
+    /// остаётся в EmotionVector perceiver — отбрасывается только её вклад в социальное
+    /// отношение.
     /// При опознанном агенте дополнительно записывает знание очевидца о действии
     /// (уверенность 1.0, источник — сам воспринимающий) — см. RecordFirsthandKnowledge (R6-A1).
     /// </summary>
     public void Perceive(int perceiverId, GameEvent evt, float time)
-        => Perceive(perceiverId, evt, time, recordKnowledge: true);
+        => Perceive(perceiverId, evt, time, EventAppraisalOverride.None, out _);
 
     /// <summary>
     /// Тот же <see cref="Perceive(int, GameEvent, float)"/> с перехватом потенциала
@@ -750,15 +783,38 @@ public sealed class SocialDynamicsEngine
     /// FEAR-POTENTIAL &gt; 0 в прошлом, а не переживавшегося страха) и диагностике шага.
     /// </summary>
     public void Perceive(int perceiverId, GameEvent evt, float time, out EmotionVector potential)
-        => potential = Perceive(perceiverId, evt, time, recordKnowledge: true);
+        => Perceive(perceiverId, evt, time, EventAppraisalOverride.None, out potential);
 
-    private EmotionVector Perceive(int perceiverId, GameEvent evt, float time, bool recordKnowledge)
+    /// <summary>
+    /// Восприятие события с контекстными переопределениями оценки (этап C, ADR-019):
+    /// <paramref name="appraisalOverride"/> задаёт заслуженность исхода и/или предполагаемую
+    /// желательность события для пациента; <see cref="EventAppraisalOverride.None"/> — фоновый
+    /// расчёт (Merit, effect действия). Переопределения действуют только в активном случае
+    /// Fortunes-of-others (Occurred + пациент — другой NPC): для self, объектов и
+    /// Prospective/Disconfirmed они игнорируются.
+    /// </summary>
+    public void Perceive(int perceiverId, GameEvent evt, float time, EventAppraisalOverride appraisalOverride)
+        => Perceive(perceiverId, evt, time, appraisalOverride, out _);
+
+    /// <summary>
+    /// Тот же <see cref="Perceive(int, GameEvent, float, EventAppraisalOverride)"/> с перехватом
+    /// потенциала (по образцу перегрузки без override).
+    /// </summary>
+    public void Perceive(int perceiverId, GameEvent evt, float time, EventAppraisalOverride appraisalOverride, out EmotionVector potential)
+        => potential = PerceiveCore(perceiverId, evt, time, appraisalOverride, recordKnowledge: true);
+
+    private EmotionVector PerceiveCore(int perceiverId, GameEvent evt, float time, EventAppraisalOverride appraisalOverride, bool recordKnowledge)
     {
         var perceiver = GetState(perceiverId);
         DecayToTime(perceiver, time);
 
+        // Единая оценка желательности через источник (этап C): фактический тип пациента —
+        // из реестра движка, а не из предположения вызывающего.
         var attitudeSource = new EngineAttitudeSource(this, perceiverId, perceiver.Appraisal);
-        var stimulus = EmotionRules.ComputeStimulus(evt, Actions, attitudeSource, perceiver.Appraisal, perceiverId);
+        bool patientIsNpc = _npcs.ContainsKey(evt.PatientId);
+        var context = new DesirabilityContext(
+            evt, perceiverId, patientIsNpc, Actions, attitudeSource, perceiver.Appraisal, appraisalOverride);
+        var stimulus = EmotionRules.ComputeStimulus(in context, DesirabilitySource);
         var triggered = PersonalityRules.Modulate(perceiver.Personality, stimulus);
         triggered = EmotionRules.AddCompounds(triggered);
 
@@ -776,14 +832,18 @@ public sealed class SocialDynamicsEngine
         // После слияния: причину обновляют только компоненты, где значение события (после гейта)
         // перебило затухший остаток; остальные сохраняют прежнюю причину. Подпороговое значение
         // после гейта равно нулю, остатка не перебивает и причину не перезаписывает (пункт G
-        // аудита). Событие без агента (NoAgent/UnknownAgent) — отсутствие причины (null),
-        // а не служебное значение.
+        // аудита). Для типов вне Fortunes-of-others причина — агент события: событие без
+        // опознанного агента (NoAgent/UnknownAgent) — отсутствие причины (null), а не служебное
+        // значение. Для четырёх типов Fortunes (этап C, ADR-019) причина — сам пациент, о
+        // котором событие: моментальные эмоции о чужой доле адресованы ей, включая события с
+        // NoAgent/UnknownAgent («кто-то пострадал» — жалость к пострадавшему, а не к «никому»).
         int? eventCauseId = evt.HasIdentifiedAgent ? evt.AgentId : null;
         for (int i = 0; i < EmotionVector.Count; i++)
         {
-            if (experienced[(EmotionKind)i] > decayedOld[(EmotionKind)i])
+            var kind = (EmotionKind)i;
+            if (experienced[kind] > decayedOld[kind])
             {
-                perceiver.EmotionCauses[i] = eventCauseId;
+                perceiver.EmotionCauses[i] = IsFortunesOfOthersKind(kind) ? evt.PatientId : eventCauseId;
             }
         }
 
@@ -1044,6 +1104,13 @@ public sealed class SocialDynamicsEngine
             state.LastUpdateTime = time;
         }
     }
+
+    /// <summary>
+    /// Тип ветви Fortunes-of-others (этап C): HappyFor/SorryFor/Resentment/Schadenfreude.
+    /// Причина таких компонент — пациент события, а не агент (ADR-019, дополнение ADR-016).
+    /// </summary>
+    private static bool IsFortunesOfOthersKind(EmotionKind kind) =>
+        kind is EmotionKind.HappyFor or EmotionKind.SorryFor or EmotionKind.Resentment or EmotionKind.Schadenfreude;
 
     private bool UpdateRelation(int fromId, int toId, SocialRelationDelta delta)
     {

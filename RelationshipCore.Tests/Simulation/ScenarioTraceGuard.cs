@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using RelationshipCore.Dynamics;
 using RelationshipCore.Graphs;
+using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
 using RelationshipCore.Simulation;
 
@@ -9,9 +10,10 @@ namespace RelationshipCore.Tests.Simulation;
 
 /// <summary>
 /// Страж трейсов эталонных сценариев (восстановлен по заданию TASK_restore_trace_guard_rev1.md
-/// из временного дампера этапа A, удалённого коммитом c23197f). Прогоняет три эталонных
-/// сценария (допрос грабителя, собеседование, составные эмоции) и построчно сравнивает
-/// фактический трейс с эталоном из <c>Simulation/Traces/*.txt</c>; при первом расхождении
+/// из временного дампера этапа A, удалённого коммитом c23197f). Прогоняет пять эталонных
+/// сценариев (допрос грабителя, собеседование, составные эмоции, ветвь Attraction этапа B,
+/// Fortunes-of-others этапа C) и построчно сравнивает фактический трейс с эталоном из
+/// <c>Simulation/Traces/*.txt</c>; при первом расхождении
 /// тест падает с файлом, номером строки, ожидаемой и фактической строкой.
 /// Числа — инвариантная культура, формат "R": трейс побитово воспроизводим между машинами.
 /// [П] Обычный прогон <c>dotnet test</c> никогда не перезаписывает эталон. Обновление —
@@ -34,6 +36,9 @@ public class ScenarioTraceGuard
 
     [Fact]
     public void AttractionScenario_MatchesBaseline() => Check("attraction", BuildAttractionTrace);
+
+    [Fact]
+    public void FortunesScenario_MatchesBaseline() => Check("fortunes", BuildFortunesTrace);
 
     private static void Check(string scenarioName, Func<StringBuilder> buildTrace)
     {
@@ -287,6 +292,145 @@ public class ScenarioTraceGuard
         engine.GetState(1).Appraisal.SetAttitude(1, -0.50f);
         engine.PerceiveObject(1, 1, 32f);
         DumpStep(sb, "object-self-negative t=32", engine, 1, Rel());
+        return sb;
+    }
+
+    /// <summary>
+    /// Сценарий C-1 этапа Fortunes-of-others (FortunesEngineTests/FortunesOfOthersTests,
+    /// TASK_GLM_stageC_fortunes_rev1.md §8.3): четыре квадранта (заслуженная победа друга,
+    /// нечестная беда друга, незаслуженный успех врага, заслуженное поражение врага),
+    /// эталон полицейского, незнакомец, смешанные чувства с Anger на агента, чрезмерная кара,
+    /// шахматы, ошибочная d_other (Саул, override), NoAgent, UnknownAgent и слух с фоновым
+    /// Merit слушателя. Смотрит эмоции читателя (NPC 1) и его отношение к актёру (NPC 3).
+    /// </summary>
+    private static StringBuilder BuildFortunesTrace()
+    {
+        const int Reader = 1, Friend = 2, Actor = 3, Enemy = 4, Stranger = 5;
+        var win = new ActionId(1);          // +0.8: победа друга
+        var suffer = new ActionId(2);       // −0.8: беда
+        var arrest = new ActionId(3);       // −0.9: арест (эталон полицейского)
+        var overPunish = new ActionId(4);    // −0.95: чрезмерная кара
+        var loseChess = new ActionId(5);     // −0.4: проигрыш в шахматы
+        var promote = new ActionId(6);      // +0.8: премия коллеги
+
+        var graph = new DeepGraph();
+        var actions = new ActionDictionary();
+        actions.SetEffect(win, 0.8f);
+        actions.SetEffect(suffer, -0.8f);
+        actions.SetEffect(arrest, -0.9f);
+        actions.SetEffect(overPunish, -0.95f);
+        actions.SetEffect(loseChess, -0.4f);
+        actions.SetEffect(promote, 0.8f);
+
+        var engine = new SocialDynamicsEngine(graph, actions);
+        foreach (var id in new[] { Reader, Friend, Actor, Enemy, Stranger })
+        {
+            graph.AddNode(new Node(id));
+            engine.RegisterNpc(id);
+        }
+
+        // Отношение читателя к актёру (начальнику/исполнителю) — то, что двигают дельты
+        // Well-being/Attribution/Compounds (Fortunes в дельты не входят — 7A).
+        graph.AddCommonEdge(
+            graph.GetNode(Reader)!, graph.GetNode(Actor)!, SocialRelation.Neutral, SocialRelation.Neutral);
+
+        var reader = engine.GetState(Reader);
+        SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(Reader)!, graph.GetNode(Actor)!)!.Relationship;
+
+        var sb = new StringBuilder();
+        DumpStep(sb, "init", engine, Reader, Rel());
+
+        // Квадрант 1: заслуженная победа друга (L=+0.6, d=+0.8, D=+0.6).
+        engine.SetInitialRelation(Reader, Friend, new SocialRelation(liking: 0.6f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        reader.Appraisal.SetMerit(Friend, 0.6f);
+        engine.Perceive(Reader, GameEvent.Occurred(Actor, win, Friend), 0f);
+        DumpStep(sb, "quadrant1-friend-deserved-win t=0", engine, Reader, Rel());
+
+        // Квадрант 2: нечестная беда друга (L=+0.6, d=−0.8, D=−0.6).
+        engine.Perceive(Reader, GameEvent.Occurred(Actor, suffer, Friend), 1f);
+        DumpStep(sb, "quadrant2-friend-undeserved-loss t=1", engine, Reader, Rel());
+
+        // Квадрант 3: незаслуженный успех врага (L=−0.6, d=+0.8, D=−0.6).
+        engine.SetInitialRelation(Reader, Enemy, new SocialRelation(liking: -0.6f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        reader.Appraisal.SetMerit(Enemy, -0.6f);
+        engine.Perceive(Reader, GameEvent.Occurred(Actor, win, Enemy), 2f);
+        DumpStep(sb, "quadrant3-enemy-undeserved-win t=2", engine, Reader, Rel());
+
+        // Квадрант 4: заслуженное поражение врага (L=−0.6, d=−0.8, D=+0.6).
+        engine.Perceive(Reader, GameEvent.Occurred(Actor, suffer, Enemy), 3f);
+        DumpStep(sb, "quadrant4-enemy-deserved-loss t=3", engine, Reader, Rel());
+
+        // Эталон полицейского (L=+0.3, d=−0.9, D=0).
+        engine.SetInitialRelation(Reader, Friend, new SocialRelation(liking: 0.3f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        reader.Appraisal.SetMerit(Friend, 0f);
+        engine.Perceive(Reader, GameEvent.Occurred(Actor, arrest, Friend), 4f);
+        DumpStep(sb, "police-like-arrest t=4", engine, Reader, Rel());
+
+        // Незнакомец в несправедливой беде (L=0, d=−0.8, D=−0.7): Merit=+0.7 —
+        // добропорядочный незнакомец не заслужил беды.
+        reader.Appraisal.SetMerit(Stranger, 0.7f);
+        engine.Perceive(Reader, GameEvent.Occurred(Actor, suffer, Stranger), 5f);
+        DumpStep(sb, "stranger-undeserved-suffering t=5", engine, Reader, Rel());
+
+        // Смешанные чувства (OCC-2e с. 118, 120): друг (L=+0.6) получает незаслуженную
+        // премию (D=−0.6 из Merit=−0.6); praise=−0.6 на действие даёт Reproach и Anger
+        // на агента-начальника. HappyFor ослаблен конфликтом, но не схлопнут.
+        engine.SetInitialRelation(Reader, Friend, new SocialRelation(liking: 0.6f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        reader.Appraisal.SetMerit(Friend, -0.6f);
+        reader.Appraisal.SetPraise(promote, -0.6f);
+        engine.Perceive(Reader, GameEvent.Occurred(Actor, promote, Friend), 6f);
+        DumpStep(sb, "mixed-feelings-unearned-raise t=6", engine, Reader, Rel());
+
+        // Чрезмерная кара (OCC-2e с. 121): даже враг (L=−0.6) не заслужил ТАКОГО
+        // (D=−1 из Merit=+1) — Schadenfreude гаснет ниже порога, остаётся SorryFor.
+        engine.SetInitialRelation(Reader, Enemy, new SocialRelation(liking: -0.6f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        reader.Appraisal.SetMerit(Enemy, 1f);
+        engine.Perceive(Reader, GameEvent.Occurred(Actor, overPunish, Enemy), 7f);
+        DumpStep(sb, "excessive-punishment t=7", engine, Reader, Rel());
+
+        // Шахматы (OCC-2e с. 121): друг ошибся в дружеской партии (L=+0.5, d=−0.4,
+        // D=+0.8 из Merit=−0.8 — проигрыш «заслужен») — чистая Schadenfreude, жалость
+        // ниже порога.
+        engine.SetInitialRelation(Reader, Friend, new SocialRelation(liking: 0.5f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        reader.Appraisal.SetMerit(Friend, -0.8f);
+        engine.Perceive(Reader, GameEvent.Occurred(Actor, loseChess, Friend), 8f);
+        DumpStep(sb, "friendly-chess-blunder t=8", engine, Reader, Rel());
+
+        // Ошибочная d_other (Саул, 1 Цар 18): объективно победа (+0.7), но для ревнивого
+        // царя песня — удар (PresumedDesirabilityForOther=−0.8); симпатия читателя к нему
+        // ещё есть (L=+0.3), а «переигрывает» — заслуженно (Deservingness=+0.5).
+        engine.SetInitialRelation(Reader, Friend, new SocialRelation(liking: 0.3f, dominance: 0f, familiarity: 0f, solidarity: 0f));
+        var song = new ActionId(7);
+        actions.SetEffect(song, 0.7f);
+        engine.Perceive(
+            Reader, GameEvent.Occurred(Actor, song, Friend), 9f,
+            new EventAppraisalOverride(deservingness: 0.5f, presumedDesirabilityForOther: -0.8f));
+        DumpStep(sb, "saul-wrong-d-other t=9", engine, Reader, Rel());
+
+        // NoAgent (∅): «кто-то пострадал» — жалость к пострадавшему, причина = пациент.
+        reader.Appraisal.SetMerit(Stranger, 0.7f);
+        engine.Perceive(Reader, new GameEvent(GameEvent.NoAgent, suffer, Stranger, dc: 1f), 10f);
+        DumpStep(sb, "noagent-suffering t=10", engine, Reader, Rel());
+
+        // UnknownAgent (⊥): виновник есть, но неизвестен — жалость сохраняется.
+        engine.Perceive(Reader, new GameEvent(GameEvent.UnknownAgent, suffer, Friend, dc: 1f), 11f);
+        DumpStep(sb, "unknownagent-suffering t=11", engine, Reader, Rel());
+
+        // Слух с фоновым Merit слушателя: актёр рассказывает читателю о НОВОЙ беде
+        // незнакомца (другое действие — читатель не был очевидцем, правило владения и
+        // доверия не отвергают пересказ). Уверенность после хопа 0.75 × 0.8 = 0.6 —
+        // ровно однократное масштабирование; Merit слушателя (+0.7) даёт D=−0.7, как в
+        // примере 8 итоговой спецификации (0.748331 × 0.6 = 0.448999).
+        var rob = new ActionId(8);
+        actions.SetEffect(rob, -0.8f);
+        var rumor = new KnowledgeItem(
+            fromId: Actor, toId: Stranger,
+            relationship: new ActionKnowledge(agentId: Actor, actionId: rob.Value, patientId: Stranger),
+            certainty: 0.75f, sourceId: Actor, time: 20f);
+        Assert.True(engine.ReceiveRumor(Actor, rumor, 20f));
+        Assert.True(engine.RelayAndPerceive(Actor, Reader, rumor, 20f, out bool accepted, new RumorParameters()));
+        sb.AppendLine(CultureInfo.InvariantCulture, $"rumor-accepted={accepted}");
+        DumpStep(sb, "rumor-with-background-merit t=20", engine, Reader, Rel());
         return sb;
     }
 

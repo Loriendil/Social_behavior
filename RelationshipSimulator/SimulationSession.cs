@@ -50,11 +50,35 @@ public sealed class SimulationSession
     /// </summary>
     private SimulationSnapshot? _replayBaseline;
 
+    private IDesirabilitySource _desirabilitySource = EngineDesirabilitySource.Default;
+
+    /// <summary>
+    /// Пользовательский источник оценки желательности (этап C, ADR-019). Пробрасывается во
+    /// ВСЕ движки, которые создаёт сессия (текущий, рабочий атомарный RunScenario, reset,
+    /// загрузка, replay из снапшота, движок из конфига), поэтому замена движка не оставляет
+    /// источник привязанным к выброшенному экземпляру. Установка немедленно применяется и к
+    /// текущему движку. null отклоняется. Сам источник — исполняемый сервис и в снапшот не
+    /// сериализуется: после загрузки он остаётся тем, что задал вызывающий.
+    /// </summary>
+    public IDesirabilitySource DesirabilitySource
+    {
+        get => _desirabilitySource;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _desirabilitySource = value;
+            Engine.DesirabilitySource = value;
+        }
+    }
+
     public SimulationSession()
     {
         Graph = new DeepGraph();
         Actions = new ActionDictionary();
-        Engine = new SocialDynamicsEngine(Graph, Actions);
+        Engine = new SocialDynamicsEngine(Graph, Actions)
+        {
+            DesirabilitySource = _desirabilitySource,
+        };
     }
 
     /// <summary>
@@ -95,6 +119,10 @@ public sealed class SimulationSession
                 InitialRelations = _lastConfig.InitialRelations
                     .Where(r => r.FromId != entityId && r.ToId != entityId)
                     .ToList(),
+                // Этап C: заслуженность удалённого (в обе стороны) не воскрешается reset-прогоном.
+                Merits = (_lastConfig.Merits ?? Array.Empty<MeritConfig>())
+                    .Where(m => m.OwnerId != entityId && m.TargetEntityId != entityId)
+                    .ToList(),
             };
         }
 
@@ -134,9 +162,13 @@ public sealed class SimulationSession
                     .Where(id => id != entityId)
                     .ToList(),
                 // C6 аудита: записи attitude к удалённому объекту тоже вычищаем —
-                // иначе они воскресли бы при следующем reset-прогоне.
+                // иначе они воскресли бы при следующем reset-прогоне. Этап C: сюда же —
+                // заслуженность (Merits) к удалённой сущности.
                 Attitudes = _lastConfig.Attitudes
                     .Where(a => a.TargetEntityId != entityId)
+                    .ToList(),
+                Merits = (_lastConfig.Merits ?? Array.Empty<MeritConfig>())
+                    .Where(m => m.TargetEntityId != entityId)
                     .ToList(),
             };
         }
@@ -232,7 +264,8 @@ public sealed class SimulationSession
     /// больше не является отправной точкой графика.
     /// Объекты (не-NPC узлы, этап B) передаются списком идентификаторов и пересоздаются
     /// обычными узлами графа — без регистрации в движке; аддитивный параметр с умолчанием
-    /// «пусто», существующие вызовы не меняются.
+    /// «пусто», существующие вызовы не меняются. Merits (этап C) — аддитивный параметр
+    /// после objects с тем же умолчанием.
     /// </summary>
     public void ResetPreservingConfig(
         IReadOnlyList<NpcConfig> npcs,
@@ -240,10 +273,12 @@ public sealed class SimulationSession
         IReadOnlyList<AttitudeConfig> attitudes,
         IReadOnlyList<PraiseConfig> praises,
         IReadOnlyList<InitialRelationConfig> initialRelations,
-        IReadOnlyList<int>? objects = null)
+        IReadOnlyList<int>? objects = null,
+        IReadOnlyList<MeritConfig>? merits = null)
     {
         // C7 аудита: параметры движка (не таблиц) переносим с текущего движка —
         // Thresholds, MaxRumorsPerNpc и ExpressionFilter Reset не должен стирать.
+        // Этап C: источник желательности переносится тем же правилом (ADR-019).
         var thresholds = Engine.Thresholds;
         int maxRumorsPerNpc = Engine.MaxRumorsPerNpc;
         var filters = Engine.GetNpcsOrdered().ToDictionary(n => n.EntityId, n => n.ExpressionFilter);
@@ -254,6 +289,7 @@ public sealed class SimulationSession
         {
             Thresholds = thresholds,
             MaxRumorsPerNpc = maxRumorsPerNpc,
+            DesirabilitySource = _desirabilitySource,
         };
         _emotionSamples.Clear();
         _lastEvents.Clear();
@@ -308,6 +344,18 @@ public sealed class SimulationSession
             Engine.GetState(praise.OwnerId).Appraisal.SetPraise(new ActionId(praise.ActionId), praise.Value);
         }
 
+        // Этап C: фоновая заслуженность (Merits) — из Deservingness выводится фоновая
+        // оценка при событиях без контекстного переопределения.
+        foreach (var merit in merits ?? Array.Empty<MeritConfig>())
+        {
+            if (!npcIds.Contains(merit.OwnerId))
+            {
+                continue;
+            }
+
+            Engine.GetState(merit.OwnerId).Appraisal.SetMerit(merit.TargetEntityId, merit.Value);
+        }
+
         foreach (var relation in initialRelations)
         {
             if (!npcIds.Contains(relation.FromId) || !npcIds.Contains(relation.ToId) || relation.FromId == relation.ToId)
@@ -321,7 +369,7 @@ public sealed class SimulationSession
                 new SocialRelation(relation.Liking, relation.Dominance, relation.Familiarity, relation.Solidarity));
         }
 
-        _lastConfig = new SessionConfig(npcs, actions, attitudes, praises, initialRelations, objectIds);
+        _lastConfig = new SessionConfig(npcs, actions, attitudes, praises, initialRelations, objectIds, merits ?? Array.Empty<MeritConfig>());
     }
 
     /// <summary>
@@ -373,6 +421,27 @@ public sealed class SimulationSession
             else if (row.Kind == StepKind.Event && row.Status == EventStatus.Occurred && row.Certainty <= 0f)
             {
                 errors.Add($"Строка {line}: поле Certainty = {row.Certainty} — свершившееся событие (Occurred) требует уверенность > 0; ноль означает Disconfirmed.");
+            }
+
+            // Этап C: контекстные переопределения допустимы только у шага события; конечность
+            // и диапазон проверяются здесь — конструктор EventAppraisalOverride молча клампит
+            // конечные значения, и путь без валидации тихо искажал бы ввод.
+            if (row.Deservingness is { } deservingness &&
+                (!float.IsFinite(deservingness) || deservingness is < -1f or > 1f))
+            {
+                errors.Add($"Строка {line}: поле Deservingness = {deservingness} — заслуженность обязана быть конечной и в [-1,1].");
+            }
+
+            if (row.PresumedDesirabilityForOther is { } presumed &&
+                (!float.IsFinite(presumed) || presumed is < -1f or > 1f))
+            {
+                errors.Add($"Строка {line}: поле PresumedDesirabilityForOther = {presumed} — желательность для другого обязана быть конечной и в [-1,1].");
+            }
+
+            if (row.Kind != StepKind.Event &&
+                (row.Deservingness is not null || row.PresumedDesirabilityForOther is not null))
+            {
+                errors.Add($"Строка {line}: контекстные переопределения (Deservingness/PresumedDesirabilityForOther) допустимы только у шага Event.");
             }
 
             string perceiverRole = row.Kind switch
@@ -461,7 +530,11 @@ public sealed class SimulationSession
         return length;
     }
 
-    /// <summary>Один и тот же шаг сценария по всем значимым полям (Kind, участники, статус, уверенность, время).</summary>
+    /// <summary>
+    /// Один и тот же шаг сценария по всем значимым полям (Kind, участники, статус,
+    /// уверенность, время и контекстные переопределения этапа C: их изменение/очистка
+    /// обязана обрывать распознанный префикс «Продолжить»).
+    /// </summary>
     private static bool SameStep(EventRow row, EventSnapshot snap) =>
         row.Kind == snap.Kind &&
         row.PerceiverId == snap.PerceiverId &&
@@ -470,7 +543,9 @@ public sealed class SimulationSession
         row.PatientId == snap.PatientId &&
         row.Status == snap.Status &&
         row.Certainty == snap.Certainty &&
-        row.Time == snap.Time;
+        row.Time == snap.Time &&
+        row.Deservingness == snap.Deservingness &&
+        row.PresumedDesirabilityForOther == snap.PresumedDesirabilityForOther;
 
     private static bool SameStep(EventRow a, EventRow b) =>
         a.Kind == b.Kind &&
@@ -480,7 +555,9 @@ public sealed class SimulationSession
         a.PatientId == b.PatientId &&
         a.Status == b.Status &&
         a.Certainty == b.Certainty &&
-        a.Time == b.Time;
+        a.Time == b.Time &&
+        a.Deservingness == b.Deservingness &&
+        a.PresumedDesirabilityForOther == b.PresumedDesirabilityForOther;
 
     /// <summary>
     /// Прогоняет события сценария через движок. При reset=true предварительно откатывается к
@@ -506,10 +583,10 @@ public sealed class SimulationSession
         {
             // Откат к конфигу — отдельная запрошенная операция; валидация строк идёт против
             // свежего состояния, т.к. состав NPC после отката мог измениться. Объекты (этап B)
-            // передаются конфигом — иначе reset/replay терял бы узлы не-NPC сущностей.
+            // и merits (этап C) передаются конфигом — иначе reset/replay терял бы их.
             ResetPreservingConfig(
                 _lastConfig.Npcs, _lastConfig.Actions, _lastConfig.Attitudes,
-                _lastConfig.Praises, _lastConfig.InitialRelations, _lastConfig.Objects);
+                _lastConfig.Praises, _lastConfig.InitialRelations, _lastConfig.Objects, _lastConfig.Merits);
             _emotionSamples.Clear();
             _lastEvents.Clear();
         }
@@ -528,7 +605,9 @@ public sealed class SimulationSession
 
         try
         {
-            var working = SnapshotMapper.Restore(SnapshotMapper.Capture(Engine));
+            // Атомарная копия состояния несёт и источник желательности (этап C): рабочий
+            // движок прогоняет сценарий с тем же источником, что и текущий.
+            var working = SnapshotMapper.Restore(SnapshotMapper.Capture(Engine), DesirabilitySource);
             var workingEngine = working.Engine;
             // MaxRumorsPerNpc переносится самим SnapshotMapper.Capture/Restore (снапшот v11);
             // отдельного присваивания не требуется, но оставлено для явности контракта.
@@ -560,11 +639,15 @@ public sealed class SimulationSession
                                 row.Status,
                                 row.Certainty);
 
+                            // Этап C: контекстные переопределения шага события передаются
+                            // в Perceive (null у обоих — EventAppraisalOverride.None).
+                            var appraisalOverride = new EventAppraisalOverride(
+                                row.Deservingness, row.PresumedDesirabilityForOther);
                             AddZeroAppraisalDiagnostics(workingEngine, working.Graph, diagnostics, stepNumber, row);
                             var relationBefore = evt.HasIdentifiedAgent
                                 ? workingEngine.GetCurrentRelation(row.PerceiverId, row.AgentId)
                                 : null;
-                            workingEngine.Perceive(row.PerceiverId, evt, row.Time, out var potential);
+                            workingEngine.Perceive(row.PerceiverId, evt, row.Time, appraisalOverride, out var potential);
                             AddGateDiagnostics(workingEngine, diagnostics, stepNumber, row, evt, potential, relationBefore);
                             newSamples.Add(new EmotionSample(row.PerceiverId, row.Time, workingEngine.GetState(row.PerceiverId).Emotions));
                             break;
@@ -827,7 +910,10 @@ public sealed class SimulationSession
     {
         Graph = new DeepGraph();
         Actions = new ActionDictionary();
-        Engine = new SocialDynamicsEngine(Graph, Actions);
+        Engine = new SocialDynamicsEngine(Graph, Actions)
+        {
+            DesirabilitySource = _desirabilitySource,
+        };
         _emotionSamples.Clear();
         _lastEvents.Clear();
         _nextEntityId = 1;
@@ -841,7 +927,9 @@ public sealed class SimulationSession
     public async Task<string> SaveToAsync(string path, IReadOnlyList<EventRow> events, CancellationToken cancellationToken = default)
     {
         var eventSnapshots = events
-            .Select(e => new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, e.Dc, e.Time, e.Status, e.Certainty, e.Kind))
+            .Select(e => new EventSnapshot(
+                e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, e.Dc, e.Time, e.Status, e.Certainty, e.Kind,
+                e.Deservingness, e.PresumedDesirabilityForOther))
             .ToList();
         var json = SnapshotJson.Serialize(SnapshotMapper.Capture(Engine, eventSnapshots));
 
@@ -873,7 +961,8 @@ public sealed class SimulationSession
         {
             var json = await File.ReadAllTextAsync(path, cancellationToken);
             var snapshot = SnapshotJson.Deserialize(json);
-            var restored = SnapshotMapper.Restore(snapshot);
+            // Этап C: восстановленный движок получает пользовательский источник желательности.
+            var restored = SnapshotMapper.Restore(snapshot, DesirabilitySource);
 
             // Один блок присваивания — при исключении выше состояние Session не тронуто.
             Graph = restored.Graph;
@@ -920,6 +1009,10 @@ public sealed class SimulationSession
         Graph = restored.Graph;
         Actions = restored.Actions;
         Engine = restored.Engine;
+        // Этап C: второй путь загрузки (без файлового I/O) получает источник тем же
+        // правилом, что и LoadFromAsync — восстановленный движок не остаётся на умолчании,
+        // если вызывающий задал пользовательский.
+        Engine.DesirabilitySource = _desirabilitySource;
         CurrentFilePath = path;
         _emotionSamples.Clear();
         _lastEvents.Clear(); // Б2: см. LoadFromAsync — реплей предыдущей сессии недопустим
@@ -1013,13 +1106,15 @@ public sealed class SimulationSession
 
     /// <summary>
     /// Создаёт свежий движок baseline для replay, не трогая основной: после загрузки —
-    /// восстановление из снапшота (§7.2.2), иначе — из конфигурации таблиц.
+    /// восстановление из снапшота (§7.2.2), иначе — из конфигурации таблиц. В обоих случаях
+    /// движок получает пользовательский источник желательности (этап C) — иначе replay
+    /// расходился бы с результатами прогона.
     /// </summary>
     private SocialDynamicsEngine BuildReplayEngine()
     {
         if (_replayBaseline is not null)
         {
-            return SnapshotMapper.Restore(_replayBaseline).Engine;
+            return SnapshotMapper.Restore(_replayBaseline, DesirabilitySource).Engine;
         }
 
         return BuildEngineFromConfig(_lastConfig);
@@ -1031,11 +1126,13 @@ public sealed class SimulationSession
         var graph = new DeepGraph();
         var actions = new ActionDictionary();
         // C7: параметры движка переносим и сюда — replay после reset не должен
-        // отличаться от живого движка (Thresholds, MaxRumorsPerNpc, ExpressionFilter).
+        // отличаться от живого движка (Thresholds, MaxRumorsPerNpc, ExpressionFilter,
+        // а с этапом C — и источник желательности).
         var engine = new SocialDynamicsEngine(graph, actions)
         {
             Thresholds = Engine.Thresholds,
             MaxRumorsPerNpc = Engine.MaxRumorsPerNpc,
+            DesirabilitySource = _desirabilitySource,
         };
         var filters = Engine.GetNpcsOrdered().ToDictionary(n => n.EntityId, n => n.ExpressionFilter);
 
@@ -1079,6 +1176,16 @@ public sealed class SimulationSession
             }
         }
 
+        // Этап C: фоновая заслуженность (Merits) — replay обязан воспроизводить её,
+        // иначе события без переопределений считались бы без фоновой Deservingness.
+        foreach (var merit in config.Merits ?? Array.Empty<MeritConfig>())
+        {
+            if (engine.TryGetState(merit.OwnerId, out var state))
+            {
+                state.Appraisal.SetMerit(merit.TargetEntityId, merit.Value);
+            }
+        }
+
         foreach (var relation in config.InitialRelations)
         {
             if (engine.TryGetState(relation.FromId, out _) && engine.TryGetState(relation.ToId, out _) && relation.FromId != relation.ToId)
@@ -1118,7 +1225,9 @@ public sealed class SimulationSession
                             row.PatientId,
                             row.Status,
                             row.Certainty);
-                        engine.Perceive(row.PerceiverId, evt, row.Time);
+                        engine.Perceive(
+                            row.PerceiverId, evt, row.Time,
+                            new EventAppraisalOverride(row.Deservingness, row.PresumedDesirabilityForOther));
                         break;
 
                     case StepKind.InformationTransfer:
@@ -1228,7 +1337,8 @@ public sealed class SimulationSession
         IReadOnlyList<AttitudeConfig> Attitudes,
         IReadOnlyList<PraiseConfig> Praises,
         IReadOnlyList<InitialRelationConfig> InitialRelations,
-        IReadOnlyList<int>? Objects = null)
+        IReadOnlyList<int>? Objects = null,
+        IReadOnlyList<MeritConfig>? Merits = null)
     {
         public static SessionConfig Empty { get; } = new(
             Array.Empty<NpcConfig>(),
@@ -1236,6 +1346,7 @@ public sealed class SimulationSession
             Array.Empty<AttitudeConfig>(),
             Array.Empty<PraiseConfig>(),
             Array.Empty<InitialRelationConfig>(),
-            Array.Empty<int>());
+            Array.Empty<int>(),
+            Array.Empty<MeritConfig>());
     }
 }

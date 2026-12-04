@@ -19,6 +19,13 @@ public sealed record AttitudeConfig(int OwnerId, int TargetEntityId, float Value
 /// <summary>Субъективная моральная оценка NPC (OwnerId) действия (ActionId).</summary>
 public sealed record PraiseConfig(int OwnerId, int ActionId, float Value);
 
+/// <summary>
+/// Фоновая заслуженность NPC (OwnerId) сущности (TargetEntityId) ∈ [-1,1] — этап C:
+/// Deservingness события без контекстного переопределения выводится как
+/// Sign(d_other) × Merit(patient).
+/// </summary>
+public sealed record MeritConfig(int OwnerId, int TargetEntityId, float Value);
+
 /// <summary>Начальное отношение FromId → ToId между NPC (SocialRelation).</summary>
 public sealed record InitialRelationConfig(int FromId, int ToId, float Liking, float Dominance, float Familiarity, float Solidarity);
 

@@ -36,5 +36,18 @@ public sealed class EventRow
     /// </summary>
     public float Dc => GameEvent.ComputeDc(Status, Certainty);
 
+    /// <summary>
+    /// Контекстное переопределение заслуженности исхода (этап C; только для шага Event):
+    /// null — фоновый расчёт из Merit(patient), явный 0 — действующий ноль.
+    /// </summary>
+    public float? Deservingness { get; set; }
+
+    /// <summary>
+    /// Контекстное переопределение предполагаемой желательности события для пациента
+    /// (этап C; только для шага Event): null — effect действия, явный 0 — осознанная
+    /// нейтральность для другого (Fortunes и сопутствующий Well-being обнуляются).
+    /// </summary>
+    public float? PresumedDesirabilityForOther { get; set; }
+
     public float Time { get; set; }
 }

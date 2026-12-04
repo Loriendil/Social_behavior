@@ -80,6 +80,11 @@ public sealed record EdgeSnapshot(
 /// Фильтр выражения эмоций NPC (с версии 11): сериализованная форма встроенных
 /// <c>Suppress</c>/<c>Mask</c> (см. <see cref="ExpressionFilterSnapshot"/>).
 /// </param>
+/// <param name="Merits">
+/// Фоновая заслуженность сущностей (с версии 12, этап C): Merit(targetEntityId) ∈ [-1,1],
+/// отсортированы по targetEntityId. В версиях 1–11 поле отсутствует — читается как «нет
+/// оценок заслуженности».
+/// </param>
 public sealed record NpcSnapshot(
     [property: JsonPropertyName("entityId")] int EntityId,
     [property: JsonPropertyName("extraversion")] float Extraversion,
@@ -89,7 +94,8 @@ public sealed record NpcSnapshot(
     [property: JsonPropertyName("attitudes")] IReadOnlyList<AttitudeSnapshot> Attitudes,
     [property: JsonPropertyName("praises")] IReadOnlyList<PraiseSnapshot> Praises,
     [property: JsonPropertyName("emotionCauses")] IReadOnlyList<int?>? EmotionCauses = null,
-    [property: JsonPropertyName("expressionFilter")] ExpressionFilterSnapshot? ExpressionFilter = null);
+    [property: JsonPropertyName("expressionFilter")] ExpressionFilterSnapshot? ExpressionFilter = null,
+    [property: JsonPropertyName("merits")] IReadOnlyList<MeritSnapshot>? Merits = null);
 
 /// <summary>
 /// Сериализованная форма фильтра выражения (снапшот v11). Поддерживаются два встроенных
@@ -105,6 +111,11 @@ public sealed record ExpressionFilterSnapshot(
 
 /// <summary>Attitude NPC к сущности.</summary>
 public sealed record AttitudeSnapshot(
+    [property: JsonPropertyName("targetEntityId")] int TargetEntityId,
+    [property: JsonPropertyName("value")] float Value);
+
+/// <summary>Фоновая заслуженность сущности для NPC (этап C, с версии 12): Merit ∈ [-1,1].</summary>
+public sealed record MeritSnapshot(
     [property: JsonPropertyName("targetEntityId")] int TargetEntityId,
     [property: JsonPropertyName("value")] float Value);
 
@@ -155,6 +166,16 @@ public sealed record RumorSnapshot(
 /// <param name="Status">Статус события (с версии 4).</param>
 /// <param name="Certainty">Уверенность в событии при статусе Prospective; для передачи информации — конфиденциальность.</param>
 /// <param name="Kind">Тип шага (с версии 5).</param>
+/// <param name="Deservingness">
+/// Контекстное переопределение заслуженности исхода (с версии 12, этап C; только для
+/// <see cref="StepKind.Event"/>): null — фоновый расчёт из Merit, явный <c>0</c> —
+/// действующий ноль.
+/// </param>
+/// <param name="PresumedDesirabilityForOther">
+/// Контекстное переопределение предполагаемой желательности для другого (с версии 12,
+/// этап C; только для <see cref="StepKind.Event"/>): null — effect действия, явный
+/// <c>0</c> — осознанная нейтральность для другого.
+/// </param>
 public sealed record EventSnapshot(
     [property: JsonPropertyName("perceiverId")] int PerceiverId,
     [property: JsonPropertyName("agentId")] int AgentId,
@@ -164,4 +185,6 @@ public sealed record EventSnapshot(
     [property: JsonPropertyName("time")] float Time,
     [property: JsonPropertyName("status")] EventStatus Status = EventStatus.Occurred,
     [property: JsonPropertyName("certainty")] float Certainty = 1f,
-    [property: JsonPropertyName("kind")] StepKind Kind = StepKind.Event);
+    [property: JsonPropertyName("kind")] StepKind Kind = StepKind.Event,
+    [property: JsonPropertyName("deservingness")] float? Deservingness = null,
+    [property: JsonPropertyName("presumedDesirabilityForOther")] float? PresumedDesirabilityForOther = null);

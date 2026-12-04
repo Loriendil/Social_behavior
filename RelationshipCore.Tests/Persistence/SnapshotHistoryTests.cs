@@ -177,7 +177,7 @@ public class SnapshotHistoryTests
     }
 
     [Fact]
-    public void CurrentVersion_Is11()
+    public void CurrentVersion_Is12()
     {
         // Страж против самовольного поднятия версии формата снапшота (TASK_history_core.md, §2.2).
         // Поднята до 8 намеренно: покомпонентная причина эмоции (ADR-016,
@@ -186,7 +186,9 @@ public class SnapshotHistoryTests
         // TASK_implementation_state_integrity_rev1.md). Поднята до 10 намеренно:
         // версионные ворота шага ObjectPerception — новых секций нет (этап B, ADR-018,
         // TASK_stageB_core_attraction_rev1.md). Поднята до 11 намеренно: maxRumorsPerNpc
-        // и expressionFilter NPC (TASK_cleanup_pre_stageC_rev1.md, §2.3).
-        Assert.Equal(11, SnapshotMapper.CurrentVersion);
+        // и expressionFilter NPC (TASK_cleanup_pre_stageC_rev1.md, §2.3). Поднята до 12
+        // намеренно: merits NPC и контекстные переопределения шага события — deservingness/
+        // presumedDesirabilityForOther (этап C, ADR-019, TASK_GLM_stageC_fortunes_rev1.md).
+        Assert.Equal(12, SnapshotMapper.CurrentVersion);
     }
 }

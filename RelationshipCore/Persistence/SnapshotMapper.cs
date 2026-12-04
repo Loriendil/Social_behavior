@@ -14,7 +14,13 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>
-    /// Текущая версия формата снапшота. Версия 11 (TASK_cleanup_pre_stageC_rev1.md, §2.3):
+    /// Текущая версия формата снапшота. Версия 12 (этап C, ADR-019): <see cref="NpcSnapshot"/>
+    /// получил <c>merits</c> — фоновую заслуженность сущностей (<c>Appraisal.Merit</c>), а
+    /// <see cref="EventSnapshot"/> — контекстные переопределения <c>deservingness</c> и
+    /// <c>presumedDesirabilityForOther</c> шага события. Снапшоты версий 1–11 с этими полями
+    /// отклоняются <see cref="SnapshotValidator"/> как данные, противоречащие своей версии;
+    /// чтение v1–v11 — с пустыми merits и null-переопределениями.
+    /// Версия 11 (TASK_cleanup_pre_stageC_rev1.md, §2.3):
     /// <c>maxRumorsPerNpc</c> — лимит хранилища слухов движка, и <c>expressionFilter</c> у
     /// NPC (типизированный фильтр выражения, см. ExpressionFilterSnapshot). Миграция версий
     /// 1–10: лимит = 256, фильтр отсутствует.
@@ -35,7 +41,7 @@ public static class SnapshotMapper
     /// Версия 7 (R6-A1): новых полей нет, но секция <c>rumors</c> содержит и знание из первых
     /// рук (записи очевидцев событий с <c>sourceId == ownerId</c> и <c>certainty == 1</c>).
     /// </summary>
-    public const int CurrentVersion = 11;
+    public const int CurrentVersion = 12;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -106,6 +112,10 @@ public static class SnapshotMapper
             .ThenBy(e => e.Kind)
             .ThenBy(e => e.Status)
             .ThenBy(e => e.Certainty)
+            // Этап C: контекстные переопределения замыкают ключ детерминизма —
+            // события, различающиеся только override, получают стабильный порядок.
+            .ThenBy(e => e.Deservingness)
+            .ThenBy(e => e.PresumedDesirabilityForOther)
             .ToList();
 
         return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions, rumors, orderedEvents, engine.Thresholds, engine.MaxRumorsPerNpc);
@@ -115,6 +125,10 @@ public static class SnapshotMapper
     /// Восстанавливает связанные объекты ядра из <paramref name="snapshot"/>.
     /// На каждый EntityId создаётся ровно один экземпляр <see cref="Node"/>;
     /// все рёбра ссылаются на эти общие экземпляры.
+    /// <paramref name="desirabilitySource"/> — пользовательский источник желательности
+    /// (этап C) для восстановленного движка; null — стандартный
+    /// <see cref="EngineDesirabilitySource.Default"/>. Сам источник — исполняемый сервис и
+    /// в снапшот не сериализуется.
     /// </summary>
     /// <remarks>
     /// Снапшот сначала проходит явную валидацию (§10
@@ -123,7 +137,7 @@ public static class SnapshotMapper
     /// восстановление симметрично захвату — если в исходном состоянии NPC был зарегистрирован,
     /// но узла в графе не было (или наоборот), так и остаётся.
     /// </remarks>
-    public static SnapshotRestored Restore(SimulationSnapshot snapshot)
+    public static SnapshotRestored Restore(SimulationSnapshot snapshot, IDesirabilitySource? desirabilitySource = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         // Валидация и здесь, а не только в SnapshotJson.Deserialize: снапшот может быть
@@ -208,6 +222,13 @@ public static class SnapshotMapper
             engine.Thresholds = snapshot.Thresholds;
         }
 
+        // Этап C: источник желательности — исполняемый сервис, в снапшоте его нет;
+        // восстановленный движок получает переданный (или стандартный — умолчание движка).
+        if (desirabilitySource is not null)
+        {
+            engine.DesirabilitySource = desirabilitySource;
+        }
+
         // Снапшот v11: лимит слухов движка; в версиях 1–10 поля нет — умолчание 256.
         if (snapshot.MaxRumorsPerNpc is int maxRumors)
         {
@@ -247,6 +268,16 @@ public static class SnapshotMapper
                 state.Appraisal.SetPraise(new ActionId(praise.ActionId), praise.Value);
             }
 
+            // Снапшот v12 (этап C): фоновая заслуженность сущностей. Версии 1–11 поля не
+            // содержат — читаются как «нет оценок заслуженности» (GetMerit = 0).
+            if (snapshot.Version >= 12 && npc.Merits is not null)
+            {
+                foreach (var merit in npc.Merits)
+                {
+                    state.Appraisal.SetMerit(merit.TargetEntityId, merit.Value);
+                }
+            }
+
             // Снапшот v11: фильтр выражения NPC (типизированный, встроенные семейства).
             if (npc.ExpressionFilter is not null)
             {
@@ -275,6 +306,9 @@ public static class SnapshotMapper
                 .ThenBy(e => e.Kind)
                 .ThenBy(e => e.Status)
                 .ThenBy(e => e.Certainty)
+                // Этап C: контекстные переопределения замыкают ключ (симметрично Capture).
+                .ThenBy(e => e.Deservingness)
+                .ThenBy(e => e.PresumedDesirabilityForOther)
                 .ToList()
             : Array.Empty<EventSnapshot>();
 
@@ -285,14 +319,21 @@ public static class SnapshotMapper
     {
         // Старые EventSnapshot создавались только от Dc (status по умолчанию Occurred,
         // certainty = 1). Если Dc не соответствует Occurred, восстанавливаем статус из Dc.
+        // Этап C: контекстные переопределения переносятся в нормализованную запись без потерь.
         if (e.Status == EventStatus.Occurred && e.Certainty == 1f && MathF.Abs(e.Dc - 1f) > 1e-6f)
         {
             var (status, certainty) = GameEvent.MapLegacyDc(e.Dc);
             // Единая формула Dc — GameEvent.ComputeDc (Hunyuan: дублирование в 4 местах).
-            return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, GameEvent.ComputeDc(status, certainty), e.Time, status, certainty, e.Kind);
+            return new EventSnapshot(
+                e.PerceiverId, e.AgentId, e.ActionId, e.PatientId,
+                GameEvent.ComputeDc(status, certainty), e.Time, status, certainty, e.Kind,
+                e.Deservingness, e.PresumedDesirabilityForOther);
         }
 
-        return new EventSnapshot(e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, GameEvent.ComputeDc(e.Status, e.Certainty), e.Time, e.Status, e.Certainty, e.Kind);
+        return new EventSnapshot(
+            e.PerceiverId, e.AgentId, e.ActionId, e.PatientId,
+            GameEvent.ComputeDc(e.Status, e.Certainty), e.Time, e.Status, e.Certainty, e.Kind,
+            e.Deservingness, e.PresumedDesirabilityForOther);
     }
 
     private static RumorSnapshot ToRumorSnapshot(int ownerId, KnowledgeItem item) =>
@@ -373,7 +414,12 @@ public static class SnapshotMapper
                 .OrderBy(p => p.ActionId)
                 .ToList(),
             causes,
-            CaptureExpressionFilter(state.ExpressionFilter));
+            CaptureExpressionFilter(state.ExpressionFilter),
+            // Этап C: фоновая заслуженность, детерминированный порядок по targetEntityId.
+            state.Appraisal.ToMeritsSnapshot()
+                .Select(kv => new MeritSnapshot(kv.Key, kv.Value))
+                .OrderBy(m => m.TargetEntityId)
+                .ToList());
     }
 
     private static EmotionVector ToEmotionVector(IReadOnlyList<float> values)

@@ -235,6 +235,32 @@ internal static class SnapshotValidator
                 ValidateExpressionFilter(npc.ExpressionFilter, where);
             }
 
+            // Этап C (ADR-019): фоновая заслуженность — ворота версии 12, дубли, спец-id, диапазоны.
+            if (npc.Merits is not null)
+            {
+                if (version < 12)
+                {
+                    throw Section("npcs", $"{where}: поле merits появилось в версии 12, но файл помечен версией {version}.");
+                }
+
+                var meritKeys = new HashSet<int>();
+                for (int m = 0; m < npc.Merits.Count; m++)
+                {
+                    var merit = npc.Merits[m];
+                    if (merit.TargetEntityId is GameEvent.NoAgent or GameEvent.UnknownAgent)
+                    {
+                        throw Section("npcs", $"{where}, merits[{m}]: служебный идентификатор {merit.TargetEntityId} (NoAgent/UnknownAgent) не может быть целью Merit.");
+                    }
+
+                    if (!meritKeys.Add(merit.TargetEntityId))
+                    {
+                        throw Section("npcs", $"{where}, merits[{m}]: дублирующийся targetEntityId={merit.TargetEntityId}.");
+                    }
+
+                    ValidateSigned(merit.Value, "npcs", $"{where}, merits[{m}] (targetEntityId={merit.TargetEntityId})");
+                }
+            }
+
             ValidateSigned(npc.Extraversion, "npcs", $"{where}, поле extraversion");
             ValidateSigned(npc.Neuroticism, "npcs", $"{where}, поле neuroticism");
             ValidateFinite(npc.LastUpdateTime, "npcs", $"{where}, поле lastUpdateTime");
@@ -379,6 +405,28 @@ internal static class SnapshotValidator
             if (version < 10 && evt.Kind == StepKind.ObjectPerception)
             {
                 throw Section("events", $"{where}: шаг ObjectPerception (ветвь Attraction) появился в версии 10, но файл помечен версией {version}.");
+            }
+
+            // Этап C (ADR-019): контекстные переопределения появились в версии 12 и допустимы
+            // только у шага события — данные вопреки воротам или типу шага не исчезают молча.
+            if (version < 12 && (evt.Deservingness is not null || evt.PresumedDesirabilityForOther is not null))
+            {
+                throw Section("events", $"{where}: поля deservingness/presumedDesirabilityForOther появились в версии 12, но файл помечен версией {version}.");
+            }
+
+            if (evt.Kind != StepKind.Event && (evt.Deservingness is not null || evt.PresumedDesirabilityForOther is not null))
+            {
+                throw Section("events", $"{where}: контекстные переопределения допустимы только у шага Event, но шаг имеет kind={evt.Kind}.");
+            }
+
+            if (evt.Deservingness is { } deservingness)
+            {
+                ValidateSigned(deservingness, "events", $"{where}, поле deservingness");
+            }
+
+            if (evt.PresumedDesirabilityForOther is { } presumed)
+            {
+                ValidateSigned(presumed, "events", $"{where}, поле presumedDesirabilityForOther");
             }
         }
     }

@@ -1293,18 +1293,13 @@ public class SocialDynamicsEngineTests
     [Theory]
     [InlineData(EmotionKind.Gratification)]
     [InlineData(EmotionKind.FearsConfirmed)]
-    [InlineData(EmotionKind.HappyFor)]
-    [InlineData(EmotionKind.SorryFor)]
-    [InlineData(EmotionKind.Resentment)]
-    [InlineData(EmotionKind.Schadenfreude)]
-    [InlineData(EmotionKind.Affection)]
-    [InlineData(EmotionKind.Enmity)]
-    [InlineData(EmotionKind.Appreciation)]
-    [InlineData(EmotionKind.Distaste)]
     public void InertKinds_RemainZeroAfterEventsObservationAndRumors(EmotionKind inertKind)
     {
-        // §5 тест 20: десять типов, помеченных [этап B/C/D], не имеют триггеров на этапе A —
-        // произвольный сценарий из событий, наблюдений и слухов обязан оставить их нулевыми.
+        // §5 тест 20: после этапов B и C без триггеров остаются только два типа
+        // (Gratification/FearsConfirmed — этап D): произвольный сценарий из событий,
+        // наблюдений и слухов обязан оставить их нулевыми. Четыре типа Fortunes-of-others
+        // переведены в активные этапом C (ADR-019) и исключены из этого стража;
+        // сценарий ниже (пациент == воспринимающий) их и так не порождает.
         var engine = CreateEngine(out var graph, out var actions);
         var action = new ActionId(57);
         actions.SetEffect(action, -0.8f);

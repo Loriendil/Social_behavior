@@ -18,7 +18,7 @@ public class EmotionRulesTests
         var (actions, appraisal) = BuildDictionaries(effect, attitude);
         var evt = new GameEvent(AgentId, Action, PatientId, dc: 1f);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(evt, actions, appraisal);
 
         float expectedIntensity = (MathF.Abs(attitude) + MathF.Abs(effect)) / 2f;
         FloatAssert.Approximately(expectedIntensity, stimulus[expectedKind]);
@@ -32,7 +32,7 @@ public class EmotionRulesTests
         var (actions, appraisal) = BuildDictionaries(effect, attitude);
         var evt = new GameEvent(AgentId, Action, PatientId, dc: 0.5f);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(evt, actions, appraisal);
 
         float expectedIntensity = (MathF.Abs(attitude) + MathF.Abs(effect)) / 2f * 0.5f;
         FloatAssert.Approximately(expectedIntensity, stimulus[expectedKind]);
@@ -46,7 +46,7 @@ public class EmotionRulesTests
         var (actions, appraisal) = BuildDictionaries(effect, attitude);
         var evt = new GameEvent(AgentId, Action, PatientId, dc: 0f);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(evt, actions, appraisal);
 
         float expectedIntensity = (MathF.Abs(attitude) + MathF.Abs(effect)) / 2f;
         FloatAssert.Approximately(expectedIntensity, stimulus[expectedKind]);
@@ -62,7 +62,7 @@ public class EmotionRulesTests
         var (actions, appraisal) = BuildDictionaries(effect, attitude);
         var evt = new GameEvent(AgentId, Action, PatientId, dc: 1f);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(evt, actions, appraisal);
 
         Assert.True(stimulus[expectedKind] > 0f);
     }
@@ -73,7 +73,7 @@ public class EmotionRulesTests
         var (actions, appraisal) = BuildDictionaries(effect: 0.6f, attitude: 0f);
         var evt = new GameEvent(AgentId, Action, PatientId, dc: 1f);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(evt, actions, appraisal);
 
         Assert.Equal(0f, stimulus[EmotionKind.Joy]);
         Assert.Equal(0f, stimulus[EmotionKind.Distress]);
@@ -95,7 +95,7 @@ public class EmotionRulesTests
         int agentId = perceiverIsAgent ? PerceiverId : AgentId;
         var evt = new GameEvent(agentId, Action, PatientId, dc: 1f);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(evt, actions, appraisal);
 
         FloatAssert.Approximately(MathF.Abs(praise), stimulus[expectedKind]);
     }
@@ -108,8 +108,7 @@ public class EmotionRulesTests
         var appraisal = new Appraisal();
         appraisal.SetPraise(Action, -0.7f);
 
-        var stimulus = EmotionRules.ComputeStimulus(
-            new GameEvent(GameEvent.NoAgent, Action, PatientId, dc: 1f), actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(new GameEvent(GameEvent.NoAgent, Action, PatientId, dc: 1f), actions, appraisal);
 
         Assert.Equal(EmotionVector.Zero, stimulus);
     }
@@ -124,8 +123,7 @@ public class EmotionRulesTests
         var appraisal = new Appraisal();
         appraisal.SetPraise(Action, -0.7f);
 
-        var stimulus = EmotionRules.ComputeStimulus(
-            new GameEvent(GameEvent.UnknownAgent, Action, PatientId, dc: 1f), actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(new GameEvent(GameEvent.UnknownAgent, Action, PatientId, dc: 1f), actions, appraisal);
 
         FloatAssert.Approximately(0.7f, stimulus[EmotionKind.Reproach]);
     }
@@ -140,7 +138,7 @@ public class EmotionRulesTests
         appraisal.SetPraise(Action, 0.7f);
         var evt = new GameEvent(PerceiverId, Action, PatientId, dc: dc);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(evt, actions, appraisal);
 
         FloatAssert.Approximately(expectedIntensity, stimulus[EmotionKind.Pride]);
     }
@@ -156,7 +154,7 @@ public class EmotionRulesTests
         appraisal.SetPraise(Action, 0.7f);
         var evt = new GameEvent(PerceiverId, Action, PatientId, dc: 0f);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(evt, actions, appraisal);
 
         Assert.Equal(0f, stimulus[EmotionKind.Pride]);
         Assert.Equal(0f, stimulus[EmotionKind.SelfReproach]);
@@ -200,7 +198,7 @@ public class EmotionRulesTests
         var (actions, appraisal) = BuildDictionaries(effect: -0.6f, attitude: 0.4f);
         var evt = GameEvent.Disconfirmed(AgentId, Action, PatientId);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(evt, actions, appraisal);
 
         // Нежелательное событие не произошло → relief с полной интенсивностью, без множителя 0.
         float expectedIntensity = (0.4f + 0.6f) / 2f;
@@ -215,7 +213,7 @@ public class EmotionRulesTests
         var (actions, appraisal) = BuildDictionaries(effect: -0.6f, attitude: 0.4f);
         var evt = new GameEvent(AgentId, Action, PatientId, EventStatus.Occurred, certainty: 0.5f);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(evt, actions, appraisal);
 
         float expectedIntensity = (0.4f + 0.6f) / 2f * 0.5f;
         FloatAssert.Approximately(expectedIntensity, stimulus[EmotionKind.Distress]);
@@ -230,7 +228,7 @@ public class EmotionRulesTests
         var (actions, appraisal) = BuildDictionaries(effect: -0.6f, attitude: 0.4f);
         var evt = new GameEvent(AgentId, Action, PatientId, EventStatus.Prospective, certainty: 0f);
 
-        var stimulus = EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        var stimulus = ComputeStimulus(evt, actions, appraisal);
 
         Assert.Equal(0f, stimulus[EmotionKind.Relief], precision: 5);
         Assert.Equal(0f, stimulus[EmotionKind.Disappointment], precision: 5);
@@ -341,6 +339,16 @@ public class EmotionRulesTests
 
         return (actions, appraisal);
     }
+
+    /// <summary>
+    /// Единая точка вызова новой сигнатуры ComputeStimulus (этап C, ADR-019): PatientIsNpc
+    /// задаётся ФАКТИЧЕСКИ — пациент в этих тестах нигде не регистрируется как NPC,
+    /// поэтому false, и события идут прежней Well-being/Prospect-логикой Ochs.
+    /// </summary>
+    private static EmotionVector ComputeStimulus(GameEvent evt, ActionDictionary actions, Appraisal appraisal) =>
+        EmotionRules.ComputeStimulus(
+            new DesirabilityContext(evt, PerceiverId, patientIsNpc: false, actions, appraisal, appraisal, EventAppraisalOverride.None),
+            EngineDesirabilitySource.Default);
     [Fact]
     public void ComputeStimulus_DoesNotAllocateExcessively()
     {
@@ -354,12 +362,12 @@ public class EmotionRulesTests
         var evt = GameEvent.Occurred(AgentId, Action, PatientId);
 
         // Прогрев JIT, чтобы первый вызов не внёс шум компиляции в замер.
-        EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+        ComputeStimulus(evt, actions, appraisal);
 
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 100; i++)
         {
-            EmotionRules.ComputeStimulus(evt, actions, appraisal, appraisal, PerceiverId);
+            ComputeStimulus(evt, actions, appraisal);
         }
         long after = GC.GetAllocatedBytesForCurrentThread();
 

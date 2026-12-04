@@ -8,41 +8,71 @@ namespace RelationshipCore.Dynamics.Rules;
 public static class EmotionRules
 {
     /// <summary>
-    /// Вычисляет вектор эмоционального стимула, вызванного событием evt у сущности perceiverId.
-    /// Attitude к целевой сущности берётся из <paramref name="attitudeSource"/>
-    /// (статья, III-A-2: для NPC — из Liking социального отношения),
-    /// praise действия — из <paramref name="perceiverAppraisal"/>.
+    /// Конкурентное ослабление конфликтующего канала симпатии при противоположной
+    /// заслуженности (этап C, «Н2»): attenuation = 1 − ConflictAttenuation·|D| ∈ [0.25, 1].
+    /// Проектная калибровка [П] (Этап_C_проектирование_итог.md §4.1), не число OCC-2e.
     /// </summary>
-    public static EmotionVector ComputeStimulus(
-        GameEvent evt, ActionDictionary actions, IAttitudeSource attitudeSource, Appraisal perceiverAppraisal, int perceiverId)
+    public const float ConflictAttenuation = 0.75f;
+
+    /// <summary>
+    /// Вычисляет вектор эмоционального стимула события через источник желательности
+    /// (этап C, ADR-019). Well-being/Prospect и Fortunes-of-others оценивает
+    /// <paramref name="desirabilitySource"/> (стандарт — EngineDesirabilitySource.Default:
+    /// Fortunes при «Occurred + другой NPC + d_other ≠ 0», побитово прежняя логика Ochs
+    /// иначе); ветвь атрибуции (praise) остаётся здесь. Отображение Well-being по статусу:
+    /// Occurred → Joy/Distress, Prospective → Hope/Fear, Disconfirmed →
+    /// Disappointment/Relief; типы Fortunes — по знаку d_other (табл. 5.2 OCC-2e):
+    /// d_other &gt; 0 → HappyFor/Resentment, d_other &lt; 0 → Schadenfreude/SorryFor.
+    /// Смешанные чувства (Joy и Distress, HappyFor и Resentment) не схлопываются.
+    /// </summary>
+    public static EmotionVector ComputeStimulus(in DesirabilityContext context, IDesirabilitySource desirabilitySource)
     {
+        ArgumentNullException.ThrowIfNull(desirabilitySource);
+        var evt = context.Event;
+
         // Один Builder на весь стимул — одна аллокация буфера вместо цепочки With (E4-P2).
         var builder = new EmotionVector.Builder();
 
-        float effect = actions.GetEffect(evt.Action);
-        float attitude = attitudeSource.GetAttitude(evt.PatientId);
+        var assessment = desirabilitySource.Evaluate(in context);
 
-        // Единый множитель интенсивности для всех веток (R4-C4): слух о свершившемся
-        // действии (Occurred с Certainty < 1) даёт joy/distress, ослабленные неуверенностью,
-        // а не hope/fear. Disconfirmed: Certainty по определению 0, но интенсивность
-        // relief/disappointment не должна обнуляться — она определяется силой
-        // несбывшегося ожидания.
-        float intensityScale = evt.Status == EventStatus.Disconfirmed ? 1f : evt.Certainty;
-
-        // Рис. 2: верхняя ветка — (effect >= 0 И attitude > 0) ИЛИ (effect < 0 И attitude < 0);
-        // effect = 0 считается "положительным" наравне с effect > 0 — это НЕ обычный знак (sign(0) = 0),
-        // поэтому нельзя использовать MathF.Sign(effect) напрямую.
-        if (attitude != 0f)
+        // Well-being / Prospect: два униполярных канала, статус выбирает тип. Оба канала
+        // могут быть ненулевыми одновременно (смешанные чувства, OCC-2e гл. 3, с. 64).
+        if (assessment.WellBeingPositive > 0f && WellBeingEmotion(desirable: true, evt.Status) is { } positiveKind)
         {
-            float effectSign = effect >= 0f ? 1f : -1f;
-            float attitudeSign = attitude > 0f ? 1f : -1f;
-            float desirability = effectSign * attitudeSign;
+            builder.Set(positiveKind, assessment.WellBeingPositive);
+        }
 
-            float intensity = Average(MathF.Abs(attitude), MathF.Abs(effect));
-            var desirabilityKind = DesirabilityEmotion(desirability, evt.Status);
-            if (desirabilityKind is { } kind)
+        if (assessment.WellBeingNegative > 0f && WellBeingEmotion(desirable: false, evt.Status) is { } negativeKind)
+        {
+            builder.Set(negativeKind, assessment.WellBeingNegative);
+        }
+
+        // Fortunes-of-others (этап C): тип по знаку d_other — табл. 5.2 OCC-2e, с. 110.
+        if (assessment.HasFortunesOfOthers)
+        {
+            if (assessment.PresumedOther > 0f)
             {
-                builder.Set(kind, intensity * intensityScale);
+                if (assessment.FortunesPositive > 0f)
+                {
+                    builder.Set(EmotionKind.HappyFor, assessment.FortunesPositive);
+                }
+
+                if (assessment.FortunesNegative > 0f)
+                {
+                    builder.Set(EmotionKind.Resentment, assessment.FortunesNegative);
+                }
+            }
+            else if (assessment.PresumedOther < 0f)
+            {
+                if (assessment.FortunesPositive > 0f)
+                {
+                    builder.Set(EmotionKind.Schadenfreude, assessment.FortunesPositive);
+                }
+
+                if (assessment.FortunesNegative > 0f)
+                {
+                    builder.Set(EmotionKind.SorryFor, assessment.FortunesNegative);
+                }
             }
         }
 
@@ -57,11 +87,11 @@ public static class EmotionRules
         // законна — моральная оценка чужого действия не требует знания виновника
         // (OCC-2e, гл. 7, с. 154). При этом ребро отношения и причина эмоции для
         // спецзначений не создаются (узла идентифицированного агента нет).
-        float praise = perceiverAppraisal.GetPraise(evt.Action);
+        float praise = context.PerceiverAppraisal.GetPraise(evt.Action);
         if (praise != 0f && evt.Status != EventStatus.Disconfirmed && evt.Certainty > 0f && evt.AgentId != GameEvent.NoAgent)
         {
-            bool perceiverIsAgent = perceiverId == evt.AgentId;
-            builder.Set(PraiseEmotion(praise, perceiverIsAgent), MathF.Abs(praise) * intensityScale);
+            bool perceiverIsAgent = context.PerceiverId == evt.AgentId;
+            builder.Set(PraiseEmotion(praise, perceiverIsAgent), MathF.Abs(praise) * evt.Certainty);
         }
 
         return builder.Build();
@@ -163,17 +193,17 @@ public static class EmotionRules
     /// каждого родителя», чему среднее противоречило, а noisy-OR удовлетворяет по построению:
     /// p1 + p2 − p1·p2 − max = min·(1 − max) ≥ 0; за единицу не выходит без клампа:
     /// 1 − noisy-OR = (1 − p1)(1 − p2) ≥ 0; возрастает по каждому аргументу.
+    /// internal: тот же noisy-OR использует EngineDesirabilitySource для сонаправленных
+    /// каналов желательности (этап C).
     /// </summary>
-    private static float NoisyOr(float p1, float p2) => p1 + p2 - p1 * p2;
+    internal static float NoisyOr(float p1, float p2) => p1 + p2 - p1 * p2;
 
     /// <summary>
     /// Occurred → joy/distress; Prospective → hope/fear; Disconfirmed → disappointment/relief.
     /// Возвращает null, если статус не сопоставлен с эмоцией.
     /// </summary>
-    private static EmotionKind? DesirabilityEmotion(float desirability, EventStatus status)
+    private static EmotionKind? WellBeingEmotion(bool desirable, EventStatus status)
     {
-        bool desirable = desirability > 0f;
-
         return status switch
         {
             EventStatus.Occurred => desirable ? EmotionKind.Joy : EmotionKind.Distress,
@@ -199,6 +229,4 @@ public static class EmotionRules
             (false, false) => EmotionKind.Reproach,
         };
     }
-
-    private static float Average(float a, float b) => (a + b) / 2f;
 }
