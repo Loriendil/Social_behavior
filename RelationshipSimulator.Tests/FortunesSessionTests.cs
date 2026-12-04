@@ -42,7 +42,7 @@ public class FortunesSessionTests
     }
 
     [Fact]
-    public void DesirabilitySource_SurvivesRunScenarioResetSaveLoadAndReplay()
+    public async Task DesirabilitySource_SurvivesRunScenarioResetSaveLoadAndReplay()
     {
         // Обязательный интеграционный тест (§6.7): пользовательский источник даёт особый
         // результат ДО и ПОСЛЕ RunScenario (атомарная копия), Reset, Save/Load и Replay
@@ -79,7 +79,7 @@ public class FortunesSessionTests
 
         // 5. Save/Load: файл источника не содержит; восстановленный движок получает текущий.
         // Replay поверх загруженного baseline идёт движком с тем же источником.
-        SaveLoadAndReplayWithCustomSource(session, HappyRow, custom).Wait();
+        await SaveLoadAndReplayWithCustomSource(session, HappyRow, custom);
     }
 
     private static async Task SaveLoadAndReplayWithCustomSource(
@@ -149,7 +149,7 @@ public class FortunesSessionTests
     }
 
     [Fact]
-    public void RunScenario_EventRowOverrides_FlowIntoEngineAndSnapshot()
+    public async Task RunScenario_EventRowOverrides_FlowIntoEngineAndSnapshot()
     {
         // EventRow переносит оба override в Perceive; Save/Load возвращает их в Events;
         // числа сверены: HappyFor = √(0.6·0.8) × (1 − 0.75·0.6) = 0.381051 (ослаблен
@@ -182,7 +182,7 @@ public class FortunesSessionTests
         Assert.Equal(0.692820f, state.Emotions[EmotionKind.Resentment], precision: 5);
 
         // Save/Load: override-поля шага переживают round-trip через сессию.
-        SaveRowAndCheckOverrides(session, row).Wait();
+        await SaveRowAndCheckOverrides(session, row);
     }
 
     private static async Task SaveRowAndCheckOverrides(SimulationSession session, EventRow row)
