@@ -10,24 +10,26 @@ using RelationshipSimulator;
 namespace RelationshipSimulator.Tests;
 
 /// <summary>
-/// Слой сессии подэтапа S1 (TASK_GLM_oconnor_synergy_s1.md §5.7.5): различие трёх состояний
-/// членства переживает Save/Load и replay из снапшота baseline; reset откатывает знание
-/// (установившаяся семантика «конфиг таблиц»); KnowMembership работает поверх сессии.
+/// Слой сессии подэтапа S1, исправление Reset (TASK_GLM_oconnor_synergy_s1_reset_fix.md):
+/// три состояния членства (Unknown / BelievedMember / BelievedNotMember) переживают
+/// ResetPreservingConfig и RunScenario(reset: true) — значение, ровно одно ребро и
+/// ровно одна запись с метаданными Certainty/SourceId/Time; прямой путь
+/// SnapshotMapper.Restore → ApplyRestored покрыт отдельно; записи, несовместимые с новым
+/// конфигом, отбрасываются без воскрешения удалённых сущностей (§2.1.6 — согласованное
+/// поведение, не молчаливая семантика).
 /// </summary>
 public class OConnorSynergySessionTests
 {
-    private static void Configure(SimulationSession session)
-    {
-        // Группа 99 — не-NPC узел (объект), как в этапе B: KnowMembership требует её
-        // существования в графе.
+    private const int Knower = 1, Subject = 2, Group = 99;
+
+    private static void Configure(SimulationSession session, bool withGroup = true, bool withSubject = true) =>
         session.ResetPreservingConfig(
-            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            withSubject ? new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) } : new[] { new NpcConfig(1, 0f, 0f) },
             Array.Empty<ActionConfig>(),
             Array.Empty<AttitudeConfig>(),
             Array.Empty<PraiseConfig>(),
             Array.Empty<InitialRelationConfig>(),
-            objects: new[] { 99 });
-    }
+            objects: withGroup ? new[] { Group } : Array.Empty<int>());
 
     private static IRelationship? BeliefOf(SimulationSession session, int knower, int subject, int group)
     {
@@ -43,6 +45,237 @@ public class OConnorSynergySessionTests
             ?.Relationship;
     }
 
+    private static int BeliefEdgeCount(SimulationSession session, int knower, int subject, int group)
+    {
+        var owner = session.Graph.GetNode(knower);
+        var subjectNode = session.Graph.GetNode(subject);
+        var groupNode = session.Graph.GetNode(group);
+        if (owner is null || subjectNode is null || groupNode is null)
+        {
+            return 0;
+        }
+
+        return session.Graph.GetEdges(owner, subjectNode, groupNode)
+            .Count(e => e.Relationship is MembershipBelief);
+    }
+
+    // ===================== §4.1: Reset отдельно для двух значений =====================
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Reset_PreservesMembershipBelief_BothValues(bool isMember)
+    {
+        // Метаданные проверяются строго: источник — НЕ владелец (внешнее происхождение),
+        // поэтому сохранение SourceId/Certainty/Time видно безусловно.
+        var session = new SimulationSession();
+        Configure(session);
+        Assert.True(session.Engine.KnowMembership(Knower, Subject, Group, isMember, 0.6f, sourceId: Subject, time: 4f));
+
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>(),
+            objects: new[] { Group });
+
+        var belief = Assert.IsType<MembershipBelief>(BeliefOf(session, Knower, Subject, Group));
+        Assert.Equal(isMember, belief.IsMember);
+        Assert.Equal(1, BeliefEdgeCount(session, Knower, Subject, Group)); // ровно одно ребро
+        var item = Assert.Single(session.Engine.RumorsOf(Knower)); // ровно одна запись
+        var stored = Assert.IsType<MembershipBelief>(item.Relationship);
+        Assert.Equal(isMember, stored.IsMember);
+        Assert.Equal(0.6f, item.Certainty, precision: 5);
+        Assert.Equal(Subject, item.SourceId);
+        Assert.Equal(4f, item.Time, precision: 5);
+    }
+
+    [Fact]
+    public void Reset_UnknownState_StaysUnknown()
+    {
+        // §4.2: Unknown — отсутствие и ребра, и записи до и после reset.
+        var session = new SimulationSession();
+        Configure(session);
+
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>(),
+            objects: new[] { Group });
+
+        Assert.Null(BeliefOf(session, Knower, Subject, Group));
+        Assert.Empty(session.Engine.RumorsOf(Knower));
+    }
+
+    // ============== §2.1.6: несовместимые записи отбрасываются без воскрешения ==============
+
+    [Fact]
+    public void Reset_DropsIncompatibleBeliefs_ResurrectingForbidden()
+    {
+        // Согласованное поведение (§2.1.6): запись, несовместимую с новым конфигом,
+        // сохранить нельзя без воскрешения удалённой сущности — reset её отбрасывает
+        // и НЕ создаёт узел обратно. Четыре несовместимости: группа, субъект, источник,
+        // владелец.
+
+        // Группа удалена из конфига.
+        var session = new SimulationSession();
+        Configure(session);
+        Assert.True(session.Engine.KnowMembership(Knower, Subject, Group, true, 0.6f, Subject, 4f));
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>());
+        Assert.Null(session.Graph.GetNode(Group)); // узел не воскрешён
+        Assert.Null(BeliefOf(session, Knower, Subject, Group));
+        Assert.Empty(session.Engine.RumorsOf(Knower));
+
+        // Субъект удалён из конфига.
+        session = new SimulationSession();
+        Configure(session);
+        Assert.True(session.Engine.KnowMembership(Knower, Subject, Group, true, 0.6f, Subject, 4f));
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>(),
+            objects: new[] { Group });
+        Assert.Null(session.Graph.GetNode(Subject));
+        Assert.Empty(session.Engine.RumorsOf(Knower));
+
+        // Источник удалён из конфига: перезасеять запись (SeedKnowledge → ReceiveRumor)
+        // без узла-источника нельзя — CompeteTrust читает узел источника.
+        session = new SimulationSession();
+        Configure(session);
+        Assert.True(session.Engine.KnowMembership(Knower, Subject, Group, true, 0.6f, sourceId: Subject, time: 4f));
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>(),
+            objects: new[] { Group });
+        Assert.Empty(session.Engine.RumorsOf(Knower));
+
+        // Владелец удалён из конфига: запись восстанавливать некуда.
+        session = new SimulationSession();
+        Configure(session);
+        Assert.True(session.Engine.KnowMembership(Subject, Knower, Group, true, 0.6f, Subject, 4f));
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>(),
+            objects: new[] { Group });
+        Assert.Null(session.Graph.GetNode(Subject));
+        Assert.Empty(session.Engine.RumorsOf(Subject));
+    }
+
+    // ============== §4.3: RunScenario(reset: true) для всех трёх состояний ==============
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RunScenario_ResetTrue_PreservesMembershipBelief(bool isMember)
+    {
+        // Сброс через прогон — тот же путь ResetPreservingConfig изнутри RunScenario.
+        var session = new SimulationSession();
+        Configure(session);
+        Assert.True(session.Engine.KnowMembership(Knower, Subject, Group, isMember, 0.6f, Subject, 4f));
+
+        var result = session.RunScenario(Array.Empty<EventRow>(), reset: true);
+
+        Assert.True(result.Success);
+        var belief = Assert.IsType<MembershipBelief>(BeliefOf(session, Knower, Subject, Group));
+        Assert.Equal(isMember, belief.IsMember);
+        Assert.Equal(1, BeliefEdgeCount(session, Knower, Subject, Group));
+        var item = Assert.Single(session.Engine.RumorsOf(Knower));
+        Assert.Equal(isMember, ((MembershipBelief)item.Relationship).IsMember);
+        Assert.Equal(0.6f, item.Certainty, precision: 5);
+        Assert.Equal(Subject, item.SourceId);
+        Assert.Equal(4f, item.Time, precision: 5);
+    }
+
+    [Fact]
+    public void RunScenario_ResetTrue_UnknownState_StaysUnknown()
+    {
+        var session = new SimulationSession();
+        Configure(session);
+
+        var result = session.RunScenario(Array.Empty<EventRow>(), reset: true);
+
+        Assert.True(result.Success);
+        Assert.Null(BeliefOf(session, Knower, Subject, Group));
+        Assert.Empty(session.Engine.RumorsOf(Knower));
+    }
+
+    [Fact]
+    public void RunScenario_ResetTrue_Twice_BeliefNotDuplicated()
+    {
+        // Идемпотентность: повторный reset не дублирует ребро/запись (сбор идёт из
+        // живого движка, в котором запись уже одна).
+        var session = new SimulationSession();
+        Configure(session);
+        Assert.True(session.Engine.KnowMembership(Knower, Subject, Group, true, 0.6f, Subject, 4f));
+
+        Assert.True(session.RunScenario(Array.Empty<EventRow>(), reset: true).Success);
+        Assert.True(session.RunScenario(Array.Empty<EventRow>(), reset: true).Success);
+
+        Assert.Equal(1, BeliefEdgeCount(session, Knower, Subject, Group));
+        Assert.Single(session.Engine.RumorsOf(Knower));
+    }
+
+    // ============== §2.2/§4.4: прямой путь ApplyRestored для трёх состояний ==============
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ApplyRestored_PreservesMembershipBelief_BothValues(bool isMember)
+    {
+        var session = new SimulationSession();
+        Configure(session);
+        Assert.True(session.Engine.KnowMembership(Knower, Subject, Group, isMember, 0.6f, Subject, 4f));
+
+        var snapshot = SnapshotMapper.Capture(session.Engine);
+        var restored = SnapshotMapper.Restore(snapshot);
+
+        var target = new SimulationSession();
+        target.ApplyRestored(restored, snapshot, path: null);
+
+        var belief = Assert.IsType<MembershipBelief>(BeliefOf(target, Knower, Subject, Group));
+        Assert.Equal(isMember, belief.IsMember);
+        Assert.Equal(1, BeliefEdgeCount(target, Knower, Subject, Group));
+        var item = Assert.Single(target.Engine.RumorsOf(Knower));
+        Assert.Equal(isMember, ((MembershipBelief)item.Relationship).IsMember);
+        Assert.Equal(0.6f, item.Certainty, precision: 5);
+        Assert.Equal(Subject, item.SourceId);
+        Assert.Equal(4f, item.Time, precision: 5);
+    }
+
+    [Fact]
+    public void ApplyRestored_UnknownState_StaysUnknown()
+    {
+        var session = new SimulationSession();
+        Configure(session);
+
+        var snapshot = SnapshotMapper.Capture(session.Engine);
+        var restored = SnapshotMapper.Restore(snapshot);
+
+        var target = new SimulationSession();
+        target.ApplyRestored(restored, snapshot, path: null);
+
+        Assert.Null(BeliefOf(target, Knower, Subject, Group));
+        Assert.Empty(target.Engine.RumorsOf(Knower));
+    }
+
+    // ============== Существующие пути Save/Load и Replay — без изменений ==============
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -50,7 +283,7 @@ public class OConnorSynergySessionTests
     {
         var session = new SimulationSession();
         Configure(session);
-        Assert.True(session.Engine.KnowMembership(1, 2, 99, isMember, 1f, 1, 0f));
+        Assert.True(session.Engine.KnowMembership(Knower, Subject, Group, isMember, 1f, Knower, 0f));
 
         string path = Path.Combine(Path.GetTempPath(), $"s1-{Guid.NewGuid():N}.json");
         try
@@ -61,9 +294,9 @@ public class OConnorSynergySessionTests
             var result = await loaded.LoadFromAsync(path);
             Assert.True(result.Success);
 
-            var belief = Assert.IsType<MembershipBelief>(BeliefOf(loaded, 1, 2, 99));
+            var belief = Assert.IsType<MembershipBelief>(BeliefOf(loaded, Knower, Subject, Group));
             Assert.Equal(isMember, belief.IsMember);
-            var item = Assert.Single(loaded.Engine.RumorsOf(1));
+            var item = Assert.Single(loaded.Engine.RumorsOf(Knower));
             Assert.Equal(isMember, ((MembershipBelief)item.Relationship).IsMember);
         }
         finally
@@ -85,34 +318,13 @@ public class OConnorSynergySessionTests
             var loaded = new SimulationSession();
             Assert.True((await loaded.LoadFromAsync(path)).Success);
 
-            Assert.Null(BeliefOf(loaded, 1, 2, 99));
-            Assert.Empty(loaded.Engine.RumorsOf(1));
+            Assert.Null(BeliefOf(loaded, Knower, Subject, Group));
+            Assert.Empty(loaded.Engine.RumorsOf(Knower));
         }
         finally
         {
             File.Delete(path);
         }
-    }
-
-    [Fact]
-    public void Reset_RebuildsFromConfig_KnowledgeDropped()
-    {
-        // Установившаяся семантика reset (конфиг таблиц): субъективное знание — не таблица,
-        // reset возвращает Unknown; различие состояний НЕ схлопывается миграцией —
-        // оно живёт в графе/слухах, которые reset пересоздаёт из конфига.
-        var session = new SimulationSession();
-        Configure(session);
-        Assert.True(session.Engine.KnowMembership(1, 2, 99, true, 1f, 1, 0f));
-
-        session.ResetPreservingConfig(
-            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
-            Array.Empty<ActionConfig>(),
-            Array.Empty<AttitudeConfig>(),
-            Array.Empty<PraiseConfig>(),
-            Array.Empty<InitialRelationConfig>());
-
-        Assert.Null(BeliefOf(session, 1, 2, 99));
-        Assert.Empty(session.Engine.RumorsOf(1));
     }
 
     [Fact]
@@ -124,14 +336,14 @@ public class OConnorSynergySessionTests
         Configure(session);
         // Объективное членство перцепиента в группе + субъективное убеждение об агенте;
         // solidarity к агенту задаёт u = 0.9.
-        var perceiverNode = session.Graph.GetNode(1)!;
-        var groupNode = session.Graph.GetNode(99)!;
+        var perceiverNode = session.Graph.GetNode(Knower)!;
+        var groupNode = session.Graph.GetNode(Group)!;
         session.Graph.AddDirectEdge(new RelationshipCore.Edges.Edge(perceiverNode, groupNode, MemberRelationship.Instance));
-        session.Engine.SetInitialRelation(1, 2, new RelationshipCore.Dynamics.SocialRelation(0f, 0f, 0f, 0.9f));
-        Assert.True(session.Engine.KnowMembership(1, 2, 99, true, 1f, 1, 0f));
+        session.Engine.SetInitialRelation(Knower, Subject, new RelationshipCore.Dynamics.SocialRelation(0f, 0f, 0f, 0.9f));
+        Assert.True(session.Engine.KnowMembership(Knower, Subject, Group, true, 1f, Knower, 0f));
         session.AddAction();
         session.Actions.SetEffect(new ActionId(1), 0.5f);
-        session.Engine.GetState(1).Appraisal.SetPraise(new ActionId(1), 0.8f);
+        session.Engine.GetState(Knower).Appraisal.SetPraise(new ActionId(1), 0.8f);
 
         var events = new[]
         {

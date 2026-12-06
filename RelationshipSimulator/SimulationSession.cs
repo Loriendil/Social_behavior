@@ -5,6 +5,7 @@ using System.Threading;
 using RelationshipCore.Dynamics;
 using RelationshipCore.Dynamics.Rules;
 using RelationshipCore.Graphs;
+using RelationshipCore.Groups;
 using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
 using RelationshipCore.Persistence;
@@ -283,6 +284,43 @@ public sealed class SimulationSession
         int maxRumorsPerNpc = Engine.MaxRumorsPerNpc;
         var filters = Engine.GetNpcsOrdered().ToDictionary(n => n.EntityId, n => n.ExpressionFilter);
 
+        // S1 reset_fix (TASK_GLM_oconnor_synergy_s1_reset_fix.md §2.1): убеждения о
+        // членстве переживают reset. До пересоздания собираем совместимые записи:
+        // владелец обязан быть NPC нового конфига, а субъект, группа и источник —
+        // существовать в восстанавливаемом состоянии (узлы нового графа — это NPC
+        // конфига плюс объекты). Воскрешать удалённых сущностей reset не должен
+        // (спецификация §2.1.6): несовместимые записи отбрасываются осознанно —
+        // поведение покрыто тестом Reset_DropsIncompatibleBeliefs_ResurrectingForbidden.
+        // Certainty <= 0 не переносится: ReceiveRumor такие записи отвергает по
+        // контракту ядра, перезасеять их после reset невозможно.
+        var objectIds = objects ?? Array.Empty<int>();
+        var newNodeIds = new HashSet<int>(objectIds);
+        foreach (var npc in npcs)
+        {
+            newNodeIds.Add(npc.EntityId);
+        }
+
+        var membershipBeliefs = new List<(int OwnerId, KnowledgeItem Item)>();
+        foreach (int ownerId in Engine.RegisteredNpcIds)
+        {
+            if (!newNodeIds.Contains(ownerId))
+            {
+                continue; // владелец не восстанавливается — запись не сохранить без воскрешения
+            }
+
+            foreach (var item in Engine.RumorsOf(ownerId))
+            {
+                if (item.Relationship is MembershipBelief &&
+                    item.Certainty > 0f &&
+                    newNodeIds.Contains(item.FromId) &&
+                    newNodeIds.Contains(item.ToId) &&
+                    newNodeIds.Contains(item.SourceId))
+                {
+                    membershipBeliefs.Add((ownerId, item));
+                }
+            }
+        }
+
         Graph = new DeepGraph();
         Actions = new ActionDictionary();
         Engine = new SocialDynamicsEngine(Graph, Actions)
@@ -294,8 +332,6 @@ public sealed class SimulationSession
         _emotionSamples.Clear();
         _lastEvents.Clear();
         _replayBaseline = null;
-
-        var objectIds = objects ?? Array.Empty<int>();
 
         var npcIds = new HashSet<int>();
         foreach (var npc in npcs)
@@ -367,6 +403,18 @@ public sealed class SimulationSession
                 relation.FromId,
                 relation.ToId,
                 new SocialRelation(relation.Liking, relation.Dominance, relation.Familiarity, relation.Solidarity));
+        }
+
+        // S1 reset_fix §2.1.4–5: перезасеять убеждения о членстве поверх конфигурации.
+        // SeedKnowledge = ReceiveRumor на свежий движок: конкуренции нет (хранилище
+        // пусто), запись принимается безусловно, метаданные Certainty/SourceId/Time
+        // переносятся как есть — последующая конкуренция доверия, ретрансляция и
+        // вытеснение работают с теми же данными, что и до reset. Один ключ знания
+        // у одного владельца в старом движке существует максимум в одном экземпляре,
+        // поэтому дублей ребро/запись здесь возникнуть не может.
+        foreach (var (ownerId, item) in membershipBeliefs)
+        {
+            SeedKnowledge(ownerId, item, item.Time);
         }
 
         _lastConfig = new SessionConfig(npcs, actions, attitudes, praises, initialRelations, objectIds, merits ?? Array.Empty<MeritConfig>());
