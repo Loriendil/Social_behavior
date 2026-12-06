@@ -21,6 +21,18 @@ public static class SocialRelationRules
 {
     public const float DefaultGain = 0.3f;
 
+    /// <summary>
+    /// Дельта отношения от собственных эмоций воспринимающего. Точки отсчёта — рис. 4–6
+    /// статьи Ochs (этапы A/C). Подэтап S1 (ADR-020, «3-I»): Pride и SelfReproach стали
+    /// достижимы для ЧУЖОГО опознанного агента через когнитивную единицу «формальное Я» —
+    /// но социальная дельта к агенту несётся только фактической атрибуцией
+    /// (Admiration/Reproach и составной Anger), а дополнительный вклад «формального Я»
+    /// вычитается: при Admiration &gt; 0 и Pride &gt; 0 вклад Pride снимается с Liking и
+    /// Dominance; при Reproach &gt; 0 и SelfReproach &gt; 0 вклад SelfReproach снимается с
+    /// Liking, Dominance и Solidarity. Сами эмоции из вектора не удаляются и не гасятся;
+    /// при нулевой паре (нет базовой атрибуции) поведение прежнее, побитово.
+    /// Вычитание — арифметическое, без массивов и аллокаций (бюджет AllocationTests).
+    /// </summary>
     public static SocialRelationDelta FromOwnEmotion(EmotionVector ownEmotion)
     {
         // Базовые суммы: Reproach и Distress взаимно гасятся при вычитании ниже,
@@ -35,11 +47,34 @@ public static class SocialRelationRules
             dominance = dominance - ownEmotion[EmotionKind.Reproach] + ownEmotion[EmotionKind.Distress];
         }
 
-        return new SocialRelationDelta(
-            liking: EmotionValence.Sum(ownEmotion, EmotionValence.LikingPositive)
-                - EmotionValence.Sum(ownEmotion, EmotionValence.LikingNegative),
-            dominance: dominance,
-            solidarity: -EmotionValence.Sum(ownEmotion, EmotionValence.SolidarityNegative));
+        float liking =
+            EmotionValence.Sum(ownEmotion, EmotionValence.LikingPositive)
+            - EmotionValence.Sum(ownEmotion, EmotionValence.LikingNegative);
+        float solidarity = -EmotionValence.Sum(ownEmotion, EmotionValence.SolidarityNegative);
+
+        // S1 «3-I»: единица «формального Я» не удваивает социальный эффект — атрибутивная
+        // эмоция к фактическому агенту уже несёт дельту (Admiration → +liking/+dominance,
+        // Reproach → −liking/−solidarity, +dominance через Anger). Pride ∈ Liking/Dominance
+        // Positive, SelfReproach ∈ всех трёх Negative — их вклад снимается только при
+        // живой базовой атрибуции.
+        float admiration = ownEmotion[EmotionKind.Admiration];
+        float pride = ownEmotion[EmotionKind.Pride];
+        if (admiration > 0f && pride > 0f)
+        {
+            liking -= pride;
+            dominance -= pride;
+        }
+
+        float reproach = ownEmotion[EmotionKind.Reproach];
+        float selfReproach = ownEmotion[EmotionKind.SelfReproach];
+        if (reproach > 0f && selfReproach > 0f)
+        {
+            liking += selfReproach;
+            dominance += selfReproach;
+            solidarity += selfReproach;
+        }
+
+        return new SocialRelationDelta(liking: liking, dominance: dominance, solidarity: solidarity);
     }
 
     public static SocialRelationDelta FromObservedExpression(EmotionVector expresserEmotion) => new(

@@ -41,8 +41,10 @@ public class SnapshotEmotionVectorTests
         // Тест переименован из RoundTrip_Version8_... по §9 TASK_implementation_state_integrity_rev1.md,
         // из RoundTrip_Version9_... по этапу B (ворота ObjectPerception, ADR-018), из
         // RoundTrip_Version10_... по TASK_cleanup_pre_stageC_rev1.md (v11,
-        // maxRumorsPerNpc/expressionFilter NPC) и из RoundTrip_Version11_... по этапу C
-        // (v12, merits и контекстные переопределения шага, ADR-019).
+        // maxRumorsPerNpc/expressionFilter NPC), из RoundTrip_Version11_... по этапу C
+        // (v12, merits и контекстные переопределения шага, ADR-019) и из
+        // RoundTrip_Version12_... по подэтапу S1 (v13, сериализатор MembershipBelief,
+        // ADR-020).
         Assert.Equal(SnapshotMapper.CurrentVersion, snapshot.Version);
         var npcSnapshot = Assert.Single(snapshot.Npcs);
         Assert.Equal(EmotionVector.Count, npcSnapshot.Emotions.Count);
@@ -137,17 +139,18 @@ public class SnapshotEmotionVectorTests
     }
 
     [Fact]
-    public void Version13_IsRejectedWithPreviousMessage()
+    public void Version14_IsRejectedWithPreviousMessage()
     {
         // Тест переименован из Version9_IsRejectedWithPreviousMessage по §9
         // TASK_implementation_state_integrity_rev1.md, из Version10_... по этапу B
         // (ворота ObjectPerception, ADR-018), из Version11_... по
         // TASK_cleanup_pre_stageC_rev1.md (текущая версия 11) и из Version12_... по
         // этапу C (текущая версия 12 — merits и контекстные переопределения шага,
-        // ADR-019): первая неподдерживаемая — 13.
+        // ADR-019) и из Version13_... по подэтапу S1 (текущая версия 13 — сериализатор
+        // MembershipBelief и миграция, ADR-020): первая неподдерживаемая — 14.
         const string json = """
         {
-          "version": 13,
+          "version": 14,
           "nodeIds": [],
           "edges": [],
           "npcs": [],
@@ -156,7 +159,7 @@ public class SnapshotEmotionVectorTests
         """;
 
         var ex = Assert.Throws<NotSupportedException>(() => SnapshotJson.Deserialize(json));
-        Assert.Equal("Версия снапшота 13 не поддерживается. Поддерживаемые версии: 1..12.", ex.Message);
+        Assert.Equal("Версия снапшота 14 не поддерживается. Поддерживаемые версии: 1..13.", ex.Message);
     }
 
     /// <summary>Проверяет, что состояние вне массива эмоций восстановлено идентично фикстуре.</summary>

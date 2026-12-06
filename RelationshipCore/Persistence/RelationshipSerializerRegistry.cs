@@ -30,6 +30,7 @@ public sealed class RelationshipSerializerRegistry
         Register<SocialRelation>("SocialRelation", new SocialRelationSerializer());
         Register<MemberRelationship>("Member", new MemberRelationshipSerializer());
         Register<ActionKnowledge>("ActionKnowledge", new ActionKnowledgeSerializer());
+        Register<MembershipBelief>("MembershipBelief", new MembershipBeliefSerializer());
     }
 
     /// <summary>
@@ -183,6 +184,32 @@ public sealed class RelationshipSerializerRegistry
             writer.WriteNumber("agentId", relationship.AgentId);
             writer.WriteNumber("actionId", relationship.ActionValue);
             writer.WriteNumber("patientId", relationship.PatientId);
+        }
+    }
+
+    /// <summary>
+    /// Сериализатор субъективного убеждения о членстве (снапшот v13, ADR-020): обязательное
+    /// булево поле isMember — отсутствие поля или не-булево значение отклоняется как
+    /// повреждённый файл, а не молчаливое умолчание (граница файла, по образцу
+    /// SocialRelationSerializer.ReadDimension).
+    /// </summary>
+    private sealed class MembershipBeliefSerializer : IRelationshipSerializer<MembershipBelief>
+    {
+        public MembershipBelief Read(JsonElement element)
+        {
+            if (!element.TryGetProperty("isMember", out var isMember) ||
+                (isMember.ValueKind is not JsonValueKind.True and not JsonValueKind.False))
+            {
+                throw new System.IO.InvalidDataException(
+                    "Некорректный снапшот: MembershipBelief требует обязательное булево поле \"isMember\".");
+            }
+
+            return new MembershipBelief(isMember.GetBoolean());
+        }
+
+        public void WritePayload(Utf8JsonWriter writer, MembershipBelief relationship, JsonSerializerOptions options)
+        {
+            writer.WriteBoolean("isMember", relationship.IsMember);
         }
     }
 }

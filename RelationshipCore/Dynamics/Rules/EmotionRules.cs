@@ -15,63 +15,129 @@ public static class EmotionRules
     public const float ConflictAttenuation = 0.75f;
 
     /// <summary>
-    /// Вычисляет вектор эмоционального стимула события через источник желательности
-    /// (этап C, ADR-019). Well-being/Prospect и Fortunes-of-others оценивает
-    /// <paramref name="desirabilitySource"/> (стандарт — EngineDesirabilitySource.Default:
-    /// Fortunes при «Occurred + другой NPC + d_other ≠ 0», побитово прежняя логика Ochs
-    /// иначе); ветвь атрибуции (praise) остаётся здесь. Отображение Well-being по статусу:
-    /// Occurred → Joy/Distress, Prospective → Hope/Fear, Disconfirmed →
-    /// Disappointment/Relief; типы Fortunes — по знаку d_other (табл. 5.2 OCC-2e):
-    /// d_other &gt; 0 → HappyFor/Resentment, d_other &lt; 0 → Schadenfreude/SorryFor.
-    /// Смешанные чувства (Joy и Distress, HappyFor и Resentment) не схлопываются.
+    /// Асимметрия когнитивной единицы (подэтап S1, ADR-020): охотнее разделяем чужую
+    /// славу (Pride — полная сила), склонны дистанцироваться от чужого позора
+    /// (SelfReproach ослаблен): SelfReproach = |praise|·u·DisassociationFactor·Certainty.
+    /// Проектная калибровка [П] по качественной асимметрии OCC-2e (гл. 7, с. 155), не число OCC-2e.
     /// </summary>
-    public static EmotionVector ComputeStimulus(in DesirabilityContext context, IDesirabilitySource desirabilitySource)
+    public const float DisassociationFactor = 0.6f;
+
+    /// <summary>
+    /// Вычисляет вектор эмоционального стимула события через источник желательности
+    /// (этап C, ADR-019). Обёртка совместимости над <see cref="ComputeStimulusDetailed"/>:
+    /// возвращает только <see cref="EmotionStimulusResult.Stimulus"/> без причин.
+    /// </summary>
+    public static EmotionVector ComputeStimulus(in DesirabilityContext context, IDesirabilitySource desirabilitySource) =>
+        ComputeStimulusDetailed(in context, desirabilitySource).Stimulus;
+
+    /// <summary>
+    /// Полный расчёт стимула события (подэтап S1, ADR-020): желательность — источником
+    /// (агрегированный <see cref="IAggregatedDesirabilitySource"/> даёт четыре типа
+    /// Fortunes-of-others с причинами победивших кандидатов и сопутствующий Well-being;
+    /// источник только <see cref="IDesirabilitySource"/> обрабатывается прежним адаптером
+    /// по знаку PresumedOther с прямой причиной-пациентом), атрибуция (praise) — здесь:
+    /// Admiration/Reproach фактическому агенту и, при активной когнитивной единице
+    /// («формальное Я», OCC-2e гл. 7), дополнительно Pride/SelfReproach с асимметрией
+    /// <see cref="DisassociationFactor"/>. Источник вызывается ровно один раз.
+    /// Well-being отображается по статусу: Occurred → Joy/Distress, Prospective →
+    /// Hope/Fear, Disconfirmed → Disappointment/Relief; типы Fortunes у агрегированного
+    /// источника уже распределены, у прежнего — по знаку PresumedOther (табл. 5.2).
+    /// Смешанные чувства не схлопываются.
+    /// </summary>
+    public static EmotionStimulusResult ComputeStimulusDetailed(
+        in DesirabilityContext context, IDesirabilitySource desirabilitySource)
     {
         ArgumentNullException.ThrowIfNull(desirabilitySource);
         var evt = context.Event;
 
         // Один Builder на весь стимул — одна аллокация буфера вместо цепочки With (E4-P2).
         var builder = new EmotionVector.Builder();
+        int? happyForCause = null, sorryForCause = null, resentmentCause = null, schadenfreudeCause = null;
 
-        var assessment = desirabilitySource.Evaluate(in context);
-
-        // Well-being / Prospect: два униполярных канала, статус выбирает тип. Оба канала
-        // могут быть ненулевыми одновременно (смешанные чувства, OCC-2e гл. 3, с. 64).
-        if (assessment.WellBeingPositive > 0f && WellBeingEmotion(desirable: true, evt.Status) is { } positiveKind)
+        if (desirabilitySource is IAggregatedDesirabilitySource aggregated)
         {
-            builder.Set(positiveKind, assessment.WellBeingPositive);
-        }
+            // Ровно один вызов источника за восприятие (инвариант S1 §3.3).
+            var assessment = aggregated.EvaluateAggregated(in context);
 
-        if (assessment.WellBeingNegative > 0f && WellBeingEmotion(desirable: false, evt.Status) is { } negativeKind)
-        {
-            builder.Set(negativeKind, assessment.WellBeingNegative);
-        }
-
-        // Fortunes-of-others (этап C): тип по знаку d_other — табл. 5.2 OCC-2e, с. 110.
-        if (assessment.HasFortunesOfOthers)
-        {
-            if (assessment.PresumedOther > 0f)
+            // Well-being / Prospect: два униполярных канала, статус выбирает тип. Оба канала
+            // могут быть ненулевыми одновременно (смешанные чувства, OCC-2e гл. 3, с. 64).
+            if (assessment.WellBeingPositive > 0f && WellBeingEmotion(desirable: true, evt.Status) is { } positiveKind)
             {
-                if (assessment.FortunesPositive > 0f)
-                {
-                    builder.Set(EmotionKind.HappyFor, assessment.FortunesPositive);
-                }
-
-                if (assessment.FortunesNegative > 0f)
-                {
-                    builder.Set(EmotionKind.Resentment, assessment.FortunesNegative);
-                }
+                builder.Set(positiveKind, assessment.WellBeingPositive);
             }
-            else if (assessment.PresumedOther < 0f)
-            {
-                if (assessment.FortunesPositive > 0f)
-                {
-                    builder.Set(EmotionKind.Schadenfreude, assessment.FortunesPositive);
-                }
 
-                if (assessment.FortunesNegative > 0f)
+            if (assessment.WellBeingNegative > 0f && WellBeingEmotion(desirable: false, evt.Status) is { } negativeKind)
+            {
+                builder.Set(negativeKind, assessment.WellBeingNegative);
+            }
+
+            // Четыре Fortunes-типа уже распределены источником; причины победивших
+            // кандидатов обязаны присутствовать при ненулевых потенциалах — инвариант
+            // проверен источником и перепроверен здесь (защита границы для внешних
+            // реализаций IAggregatedDesirabilitySource).
+            SetFortunes(
+                builder,
+                assessment.HappyForPotential, assessment.HappyForCauseId, EmotionKind.HappyFor,
+                ref happyForCause);
+            SetFortunes(
+                builder,
+                assessment.SorryForPotential, assessment.SorryForCauseId, EmotionKind.SorryFor,
+                ref sorryForCause);
+            SetFortunes(
+                builder,
+                assessment.ResentmentPotential, assessment.ResentmentCauseId, EmotionKind.Resentment,
+                ref resentmentCause);
+            SetFortunes(
+                builder,
+                assessment.SchadenfreudePotential, assessment.SchadenfreudeCauseId, EmotionKind.Schadenfreude,
+                ref schadenfreudeCause);
+        }
+        else
+        {
+            // Прежний пользовательский IDesirabilitySource: прежний контракт этапа C —
+            // прямой кандидат, причины косвенных кандидатов не вычисляются, причина
+            // Fortunes — доказанно прямой пациент события (S1 §3.3.3).
+            var assessment = desirabilitySource.Evaluate(in context);
+
+            if (assessment.WellBeingPositive > 0f && WellBeingEmotion(desirable: true, evt.Status) is { } positiveKind)
+            {
+                builder.Set(positiveKind, assessment.WellBeingPositive);
+            }
+
+            if (assessment.WellBeingNegative > 0f && WellBeingEmotion(desirable: false, evt.Status) is { } negativeKind)
+            {
+                builder.Set(negativeKind, assessment.WellBeingNegative);
+            }
+
+            if (assessment.HasFortunesOfOthers)
+            {
+                if (assessment.PresumedOther > 0f)
                 {
-                    builder.Set(EmotionKind.SorryFor, assessment.FortunesNegative);
+                    if (assessment.FortunesPositive > 0f)
+                    {
+                        builder.Set(EmotionKind.HappyFor, assessment.FortunesPositive);
+                        happyForCause = evt.PatientId;
+                    }
+
+                    if (assessment.FortunesNegative > 0f)
+                    {
+                        builder.Set(EmotionKind.Resentment, assessment.FortunesNegative);
+                        resentmentCause = evt.PatientId;
+                    }
+                }
+                else if (assessment.PresumedOther < 0f)
+                {
+                    if (assessment.FortunesPositive > 0f)
+                    {
+                        builder.Set(EmotionKind.Schadenfreude, assessment.FortunesPositive);
+                        schadenfreudeCause = evt.PatientId;
+                    }
+
+                    if (assessment.FortunesNegative > 0f)
+                    {
+                        builder.Set(EmotionKind.SorryFor, assessment.FortunesNegative);
+                        sorryForCause = evt.PatientId;
+                    }
                 }
             }
         }
@@ -92,9 +158,48 @@ public static class EmotionRules
         {
             bool perceiverIsAgent = context.PerceiverId == evt.AgentId;
             builder.Set(PraiseEmotion(praise, perceiverIsAgent), MathF.Abs(praise) * evt.Certainty);
+
+            // Подэтап S1 (ADR-020): когнитивная единица «формальное Я» (OCC-2e гл. 4,
+            // с. 91–93; гл. 7, с. 155–160) — «мы» с чужим агентом через общую группу.
+            // Активация предвычислена движком (u > 0 только при опознанном чужом агенте);
+            // прямая атрибуция фактическому агенту сохраняется без изменений, Pride/SelfReproach
+            // ДОБАВЛЯЮТСЯ с асимметрией дистанцирования.
+            float unitStrength = context.CognitiveUnitStrength;
+            if (unitStrength > 0f && evt.HasIdentifiedAgent && !perceiverIsAgent)
+            {
+                builder.Set(
+                    praise > 0f ? EmotionKind.Pride : EmotionKind.SelfReproach,
+                    MathF.Abs(praise) * unitStrength
+                        * (praise > 0f ? 1f : DisassociationFactor)
+                        * evt.Certainty);
+            }
         }
 
-        return builder.Build();
+        return new EmotionStimulusResult(
+            builder.Build(), happyForCause, sorryForCause, resentmentCause, schadenfreudeCause);
+    }
+
+    /// <summary>
+    /// Устанавливает Fortunes-компоненту из агрегированной оценки и перепроверяет инвариант
+    /// причин (S1 §3.3): ненулевой потенциал без причины — ошибка источника, а не тишина.
+    /// </summary>
+    private static void SetFortunes(
+        EmotionVector.Builder builder, float potential, int? cause, EmotionKind kind, ref int? causeSlot)
+    {
+        if (potential <= 0f)
+        {
+            return;
+        }
+
+        if (cause is null)
+        {
+            throw new InvalidOperationException(
+                $"Ненулевой потенциал {kind} = {potential} агрегированного источника не имеет причины кандидата — " +
+                "нарушение внутреннего инварианта (S1 §3.3).");
+        }
+
+        builder.Set(kind, potential);
+        causeSlot = cause;
     }
 
     // ADR-013, п. 6: вычитание порога («интенсивность = потенциал − порог», OCC-2e гл. 9)

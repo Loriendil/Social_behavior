@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 using RelationshipCore.Dynamics;
+using RelationshipCore.Edges;
 using RelationshipCore.Graphs;
+using RelationshipCore.Groups;
 using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
 using RelationshipCore.Simulation;
@@ -39,6 +41,9 @@ public class ScenarioTraceGuard
 
     [Fact]
     public void FortunesScenario_MatchesBaseline() => Check("fortunes", BuildFortunesTrace);
+
+    [Fact]
+    public void OConnorSynergyScenario_MatchesBaseline() => Check("oconnor-synergy", BuildOConnorSynergyTrace);
 
     private static void Check(string scenarioName, Func<StringBuilder> buildTrace)
     {
@@ -431,6 +436,201 @@ public class ScenarioTraceGuard
         Assert.True(engine.RelayAndPerceive(Actor, Reader, rumor, 20f, out bool accepted, new RumorParameters()));
         sb.AppendLine(CultureInfo.InvariantCulture, $"rumor-accepted={accepted}");
         DumpStep(sb, "rumor-with-background-merit t=20", engine, Reader, Rel());
+        return sb;
+    }
+
+    /// <summary>
+    /// Сценарий C-S1 подэтапа «O'Connor-синергия» (TASK_GLM_oconnor_synergy_s1.md §6):
+    /// муж-тиран до/после опровержения, разбитая ваза с тремя кандидатами и составной
+    /// Anger, следователь/умеренный/формальный прокурор (асимметрия Pride/SelfReproach),
+    /// КПП с самозванцем (три состояния членства), различающий тест u. Смотрит эмоции
+    /// читателя (NPC 1) и его отношение к актуару (агент сцен 1–3 — NPC 10).
+    /// </summary>
+    private static StringBuilder BuildOConnorSynergyTrace()
+    {
+        const int Vasya = 1, Alisa = 2, Husband = 3, S1 = 4, S2 = 5, Petya = 6, Igor = 7, Hooligan = 8, Vase = 100;
+
+        var sb = new StringBuilder();
+        for (int scene = 1; scene <= 6; scene++)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"-- scene {scene} --");
+            switch (scene)
+            {
+                case 1 or 2:
+                {
+                    // Муж-тиран (OCC-2e, с. 86): Вася знает косвенное L(Алиса→Муж) из слуха.
+                    var actions = new ActionDictionary();
+                    var death = new ActionId(1);
+                    actions.SetEffect(death, -0.9f);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    foreach (var id in new[] { Vasya, Alisa, Husband, S1, S2 })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    engine.SetInitialRelation(Vasya, Alisa, new SocialRelation(0.7f, 0f, 0f, 0f));
+                    engine.GetState(Vasya).Appraisal.SetMerit(Alisa, 0.5f);
+                    engine.SetInitialRelation(Vasya, S1, SocialRelation.Neutral);
+                    engine.SetInitialRelation(Vasya, S2, new SocialRelation(0.8f, 0f, 0.5f, 0.5f));
+
+                    var weakRumor = new KnowledgeItem(
+                        Alisa, Husband, new SocialRelation(0.8f, 0f, 0f, 0f), 0.6f, S1, 0f);
+                    Assert.True(engine.ReceiveRumor(Vasya, weakRumor, 0f, new RumorParameters { TrustFloor = 0.05f }));
+                    SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(Vasya)!, graph.GetNode(Alisa)!)!.Relationship;
+                    DumpStep(sb, "init", engine, Vasya, Rel());
+                    engine.Perceive(Vasya, new GameEvent(GameEvent.NoAgent, death, Husband, EventStatus.Occurred, 1f), 1f);
+                    DumpStep(sb, scene == 1 ? "tyrant-stranger-rumor t=1" : "pre-disproof t=1", engine, Vasya, Rel());
+
+                    if (scene == 2)
+                    {
+                        // Друг S2 опровергает: L(Алиса→Муж)=−0.8 сильнее (вес 0.592 > 0.144).
+                        var strongRumor = new KnowledgeItem(
+                            Alisa, Husband, new SocialRelation(-0.8f, 0f, 0f, 0f), 1.0f, S2, 1f);
+                        Assert.True(engine.ReceiveRumor(Vasya, strongRumor, 2f, new RumorParameters { TrustFloor = 0.05f }));
+                        engine.Perceive(Vasya, new GameEvent(GameEvent.NoAgent, death, Husband, EventStatus.Occurred, 1f), 3f);
+                        DumpStep(sb, "tyrant-friend-disproof t=3", engine, Vasya, Rel());
+                    }
+
+                    break;
+                }
+
+                case 3:
+                {
+                    // Разбитая ваза: три косвенных кандидата у Васи + атрибуция к Хулигану.
+                    var actions = new ActionDictionary();
+                    var smash = new ActionId(2);
+                    actions.SetEffect(smash, -0.9f);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    foreach (var id in new[] { Vasya, Alisa, Petya, Igor, Hooligan })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    graph.AddNode(new Node(Vase));
+                    engine.SetInitialRelation(Vasya, Alisa, new SocialRelation(0.8f, 0f, 0f, 0f));
+                    engine.SetInitialRelation(Vasya, Petya, new SocialRelation(0.3f, 0f, 0f, 0f));
+                    engine.SetInitialRelation(Vasya, Igor, new SocialRelation(-0.7f, 0f, 0f, 0f));
+                    engine.SetInitialRelation(Vasya, Hooligan, SocialRelation.Neutral);
+                    var owner = graph.GetNode(Vasya)!;
+                    graph.AddEdge(owner, new Edge(graph.GetNode(Alisa)!, graph.GetNode(Vase)!, new SocialRelation(0.9f, 0f, 0f, 0f)));
+                    graph.AddEdge(owner, new Edge(graph.GetNode(Petya)!, graph.GetNode(Vase)!, new SocialRelation(0.6f, 0f, 0f, 0f)));
+                    graph.AddEdge(owner, new Edge(graph.GetNode(Igor)!, graph.GetNode(Vase)!, new SocialRelation(0.8f, 0f, 0f, 0f)));
+                    engine.GetState(Vasya).Appraisal.SetPraise(smash, -0.7f);
+
+                    SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(Vasya)!, graph.GetNode(Hooligan)!)!.Relationship;
+                    DumpStep(sb, "init", engine, Vasya, Rel());
+                    engine.Perceive(Vasya, GameEvent.Occurred(Hooligan, smash, Vase), 0f);
+                    DumpStep(sb, "broken-vase t=0", engine, Vasya, Rel());
+                    break;
+                }
+
+                case 4:
+                {
+                    // Следователь (u=0.85), умеренный (u=0.40), формальный прокурор (u=0):
+                    // асимметрия Pride/SelfReproach и строгий порог.
+                    var actions = new ActionDictionary();
+                    var deed = new ActionId(3);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    foreach (float solidarity in new[] { 0.85f, 0.40f, 0f })
+                    {
+                        int investigator = solidarity == 0.85f ? 20 : solidarity == 0.40f ? 21 : 22;
+                        int prosecutor = investigator + 1;
+                        int prosecution = investigator + 2;
+                        foreach (var id in new[] { investigator, prosecutor, prosecution })
+                        {
+                            if (graph.GetNode(id) is null)
+                            {
+                                graph.AddNode(new Node(id));
+                                engine.RegisterNpc(id);
+                            }
+                        }
+
+                        graph.AddDirectEdge(new Edge(graph.GetNode(investigator)!, graph.GetNode(prosecution)!, MemberRelationship.Instance));
+                        engine.SetInitialRelation(investigator, prosecutor, new SocialRelation(0f, 0f, 0f, solidarity));
+                        if (solidarity != 0f)
+                        {
+                            Assert.True(engine.KnowMembership(investigator, prosecutor, prosecution, true, 1f, investigator, 0f));
+                        }
+
+                        engine.GetState(investigator).Appraisal.SetPraise(deed, 0.8f);
+                        engine.GetState(investigator).Appraisal.SetPraise(deed, -0.8f);
+                        // Сбросим praise обратно, чтобы каждый прогон шёл с одним знаком:
+                        engine.GetState(investigator).Appraisal.SetPraise(deed, 0.8f);
+                        engine.Perceive(investigator, GameEvent.Occurred(prosecutor, deed, investigator), 0f);
+                        sb.AppendLine(CultureInfo.InvariantCulture,
+                            $"investigator={investigator} solidarity={solidarity.ToString("R", CultureInfo.InvariantCulture)}");
+                        DumpStep(sb, "pride-t=0", engine, investigator, SocialRelation.Neutral);
+                        engine.GetState(investigator).Appraisal.SetPraise(deed, -0.8f);
+                        engine.Perceive(investigator, GameEvent.Occurred(prosecutor, deed, investigator), 1f);
+                        DumpStep(sb, "self-reproach-t=1", engine, investigator, SocialRelation.Neutral);
+                    }
+
+                    break;
+                }
+
+                case 5:
+                {
+                    // КПП: Рядовой (u-источник — solidarity к группе 0.8), самозванец-агент.
+                    var actions = new ActionDictionary();
+                    var flash = new ActionId(4);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    const int Soldier = 30, Impostor = 31, Army = 32;
+                    foreach (var id in new[] { Soldier, Impostor, Army })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    graph.AddDirectEdge(new Edge(graph.GetNode(Soldier)!, graph.GetNode(Army)!, MemberRelationship.Instance));
+                    engine.SetInitialRelation(Soldier, Army, new SocialRelation(0f, 0f, 0f, 0.8f));
+                    engine.GetState(Soldier).Appraisal.SetPraise(flash, 0.8f);
+                    var evt = GameEvent.Occurred(Impostor, flash, Soldier);
+
+                    engine.Perceive(Soldier, evt, 0f);
+                    DumpStep(sb, "unknown t=0", engine, Soldier, SocialRelation.Neutral);
+
+                    Assert.True(engine.KnowMembership(Soldier, Impostor, Army, true, 1f, Soldier, 0f));
+                    engine.Perceive(Soldier, evt, 1f);
+                    DumpStep(sb, "believed-member t=1", engine, Soldier, SocialRelation.Neutral);
+
+                    Assert.True(engine.KnowMembership(Soldier, Impostor, Army, false, 1f, Soldier, 1f));
+                    engine.Perceive(Soldier, evt, 2f);
+                    DumpStep(sb, "exposed t=2", engine, Soldier, SocialRelation.Neutral);
+                    break;
+                }
+
+                case 6:
+                {
+                    // Различающий тест u: Solidarity(→G)=0, Solidarity(→agent)=0.9.
+                    var actions = new ActionDictionary();
+                    var deed = new ActionId(5);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    const int Officer = 40, Ace = 41, Squadron = 42;
+                    foreach (var id in new[] { Officer, Ace, Squadron })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    graph.AddDirectEdge(new Edge(graph.GetNode(Officer)!, graph.GetNode(Squadron)!, MemberRelationship.Instance));
+                    engine.SetInitialRelation(Officer, Ace, new SocialRelation(0f, 0f, 0f, 0.9f));
+                    Assert.True(engine.KnowMembership(Officer, Ace, Squadron, true, 1f, Officer, 0f));
+                    engine.GetState(Officer).Appraisal.SetPraise(deed, 0.8f);
+
+                    engine.Perceive(Officer, GameEvent.Occurred(Ace, deed, Officer), 0f);
+                    DumpStep(sb, "u=max(0,0.9) t=0", engine, Officer, SocialRelation.Neutral);
+                    break;
+                }
+            }
+        }
+
         return sb;
     }
 

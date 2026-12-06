@@ -58,6 +58,11 @@ public readonly struct EventAppraisalOverride
 /// необходимое явно и потому переживает пересоздание движка. <see cref="PatientIsNpc"/> —
 /// ФАКТИЧЕСКИЙ факт реестра (движок передаёт <c>_npcs.ContainsKey(patientId)</c>), а не
 /// предположение вызывающего.
+/// Подэтап S1 (ADR-020): <see cref="IndirectBeliefSource"/> открывает ветви косвенных
+/// Fortunes-of-others (убеждения воспринимающего об отношениях третьих лиц к пациенту);
+/// <see cref="CognitiveUnitStrength"/> — предвычисленная движком сила когнитивной единицы
+/// «формальное Я» для Pride/SelfReproach (0 — единица не активна). Оба новых параметра
+/// имеют умолчания (null/0), сохраняющие прежние вызовы.
 /// </summary>
 public readonly struct DesirabilityContext
 {
@@ -68,8 +73,17 @@ public readonly struct DesirabilityContext
         ActionDictionary actions,
         IAttitudeSource attitudeSource,
         Appraisal perceiverAppraisal,
-        EventAppraisalOverride @override)
+        EventAppraisalOverride @override,
+        IIndirectBeliefSource? indirectBeliefSource = null,
+        float cognitiveUnitStrength = 0f)
     {
+        if (!float.IsFinite(cognitiveUnitStrength) || cognitiveUnitStrength is < 0f or > 1f)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(cognitiveUnitStrength), cognitiveUnitStrength,
+                "Сила когнитивной единицы должна быть конечной и в [0,1].");
+        }
+
         Event = @event;
         PerceiverId = perceiverId;
         PatientIsNpc = patientIsNpc;
@@ -77,6 +91,8 @@ public readonly struct DesirabilityContext
         AttitudeSource = attitudeSource;
         PerceiverAppraisal = perceiverAppraisal;
         Override = @override;
+        IndirectBeliefSource = indirectBeliefSource;
+        CognitiveUnitStrength = cognitiveUnitStrength;
     }
 
     /// <summary>Оцениваемое событие.</summary>
@@ -99,6 +115,38 @@ public readonly struct DesirabilityContext
 
     /// <summary>Контекстные переопределения события; <see cref="EventAppraisalOverride.None"/> — без них.</summary>
     public EventAppraisalOverride Override { get; }
+
+    /// <summary>
+    /// Источник косвенных убеждений воспринимающего (подэтап S1): его рёбра (прямые и
+    /// косвенные) и реестр NPC. null — косвенные кандидаты Fortunes не вычисляются
+    /// (прежний контракт этапа C для пользовательских источников без агрегации).
+    /// </summary>
+    public IIndirectBeliefSource? IndirectBeliefSource { get; }
+
+    /// <summary>
+    /// Сила когнитивной единицы «формальное Я» ∈ [0,1] (подэтап S1, «Strength of cognitive
+    /// unit», OCC-2e гл. 4, с. 91–93): предвычислена движком по общим группам
+    /// (прямое объективное <see cref="Groups.MemberRelationship"/> + косвенное
+    /// <see cref="Groups.MembershipBelief"/>(true) об агенте) и solidarities; 0 — единица
+    /// не активна. Нефинитные значения и значения вне [0,1] отклоняются конструктором.
+    /// </summary>
+    public float CognitiveUnitStrength { get; }
+}
+
+/// <summary>
+/// Источник косвенных убеждений воспринимающего для ветви Fortunes-of-others (подэтап S1,
+/// ADR-020): живые зависимости движка, передаваемые <see cref="DesirabilityContext"/> без
+/// захвата ссылки на экземпляр движка в stateless-синглтон
+/// <see cref="EngineDesirabilitySource.Default"/>. Движок подключает собственный адаптер
+/// на каждое восприятие (по образцу <see cref="IAttitudeSource"/>).
+/// </summary>
+public interface IIndirectBeliefSource
+{
+    /// <summary>Все рёбра, хранящиеся у воспринимающего (прямые и косвенные).</summary>
+    IReadOnlyList<IEdge> GetPerceiverEdges(int perceiverId);
+
+    /// <summary>Зарегистрирован ли <paramref name="entityId"/> как NPC в реестре движка.</summary>
+    bool IsRegisteredNpc(int entityId);
 }
 
 /// <summary>
@@ -148,6 +196,72 @@ public readonly struct DesirabilityAssessment
 }
 
 /// <summary>
+/// Агрегированная оценка желательности всего события (подэтап S1, ADR-020): результат
+/// конкуренции прямого кандидата (пациент) и всех косвенных (третьи лица, о которых у
+/// воспринимающего есть убеждения об их отношении к пациенту) — по каждому из четырёх
+/// типов Fortunes независимо, с детерминированным tie-break по меньшему EntityId.
+/// Сопутствующий Well-being агрегируется отдельно максимумами каналов.
+/// Каждый ненулевой потенциал обязан иметь непустую причину победившего кандидата —
+/// отсутствие причины при ненулевом потенциале есть нарушение внутреннего инварианта.
+/// </summary>
+public readonly struct AggregatedDesirabilityAssessment
+{
+    public AggregatedDesirabilityAssessment(
+        float wellBeingPositive,
+        float wellBeingNegative,
+        float happyForPotential,
+        float sorryForPotential,
+        float resentmentPotential,
+        float schadenfreudePotential,
+        int? happyForCauseId,
+        int? sorryForCauseId,
+        int? resentmentCauseId,
+        int? schadenfreudeCauseId)
+    {
+        WellBeingPositive = wellBeingPositive;
+        WellBeingNegative = wellBeingNegative;
+        HappyForPotential = happyForPotential;
+        SorryForPotential = sorryForPotential;
+        ResentmentPotential = resentmentPotential;
+        SchadenfreudePotential = schadenfreudePotential;
+        HappyForCauseId = happyForCauseId;
+        SorryForCauseId = sorryForCauseId;
+        ResentmentCauseId = resentmentCauseId;
+        SchadenfreudeCauseId = schadenfreudeCauseId;
+    }
+
+    /// <summary>Максимум положительных каналов Well-being всех кандидатов → Joy/Hope/Disappointment.</summary>
+    public float WellBeingPositive { get; }
+
+    /// <summary>Максимум отрицательных каналов Well-being всех кандидатов → Distress/Fear/Relief.</summary>
+    public float WellBeingNegative { get; }
+
+    /// <summary>Победивший потенциал HappyFor (прямой или косвенный кандидат).</summary>
+    public float HappyForPotential { get; }
+
+    /// <summary>Победивший потенциал SorryFor.</summary>
+    public float SorryForPotential { get; }
+
+    /// <summary>Победивший потенциал Resentment.</summary>
+    public float ResentmentPotential { get; }
+
+    /// <summary>Победивший потенциал Schadenfreude.</summary>
+    public float SchadenfreudePotential { get; }
+
+    /// <summary>Причина победившего кандидата HappyFor; null допустим только при нулевом потенциале.</summary>
+    public int? HappyForCauseId { get; }
+
+    /// <summary>Причина победившего кандидата SorryFor; null допустим только при нулевом потенциале.</summary>
+    public int? SorryForCauseId { get; }
+
+    /// <summary>Причина победившего кандидата Resentment; null допустим только при нулевом потенциале.</summary>
+    public int? ResentmentCauseId { get; }
+
+    /// <summary>Причина победившего кандидата Schadenfreude; null допустим только при нулевом потенциале.</summary>
+    public int? SchadenfreudeCauseId { get; }
+}
+
+/// <summary>
 /// Точка расширения модели желательности (этап C, ADR-019): единая оценка
 /// desirability-for-self и Fortunes-of-others вынесена за интерфейс, чтобы сторонние
 /// игровые BDI/GOAP-движки могли подставить собственную теорию желательности, не трогая
@@ -160,15 +274,35 @@ public interface IDesirabilitySource
 }
 
 /// <summary>
+/// Агрегированный источник желательности (подэтап S1, ADR-020): как <see cref="IDesirabilitySource"/>,
+/// но с причинами четырёх Fortunes-типов — по одному на каждый победивший (прямой или
+/// косвенный) кандидат. <see cref="EngineDesirabilitySource.Default"/> реализует этот
+/// интерфейс; источник, реализующий только <see cref="IDesirabilitySource"/>, обрабатывается
+/// прежним путём без повторного вычисления косвенных кандидатов.
+/// </summary>
+public interface IAggregatedDesirabilitySource : IDesirabilitySource
+{
+    /// <summary>Агрегированная оценка события с причинами победивших кандидатов. Без аллокаций в куче.</summary>
+    AggregatedDesirabilityAssessment EvaluateAggregated(in DesirabilityContext context);
+}
+
+/// <summary>
 /// Стандартный источник желательности (этап C, ADR-019): согласованная модель
 /// TASK_GLM_stageC_fortunes_rev1.md §5 — ветвь Fortunes-of-others при
 /// «Occurred + пациент — другой зарегистрированный NPC + d_other ≠ 0» и побитово прежняя
 /// Well-being/Prospect-логика Ochs во всех остальных случаях. Stateless-синглтон
 /// <see cref="Default"/>: не хранит ни состояния, ни ссылки на движок — всё необходимое
-/// приходит <see cref="DesirabilityContext"/>, поэтому пересоздание движка его не
-/// инвалидирует.
+/// приходит <see cref="DesirabilityContext"/> (источник косвенных убеждений и сила
+/// когнитивной единицы — адаптеры движка, создаваемые на каждое восприятие), поэтому
+/// пересоздание движка его не инвалидирует.
+/// Подэтап S1 (ADR-020): реализует <see cref="IAggregatedDesirabilitySource"/> —
+/// <see cref="EvaluateAggregated"/> конкурирует прямой кандидат (пациент) с косвенными
+/// (третьи лица, о отношении которых к пациенту у воспринимающего есть убеждения) по
+/// каждому Fortunes-типу независимо, с tie-break по меньшему EntityId; явный
+/// PresumedDesirabilityForOther = 0 обнуляет только прямого кандидата и НЕ прекращает
+/// поиск косвенных.
 /// </summary>
-public sealed class EngineDesirabilitySource : IDesirabilitySource
+public sealed class EngineDesirabilitySource : IDesirabilitySource, IAggregatedDesirabilitySource
 {
     /// <summary>Единственный экземпляр; источник не имеет состояния.</summary>
     public static EngineDesirabilitySource Default { get; } = new();
@@ -178,6 +312,169 @@ public sealed class EngineDesirabilitySource : IDesirabilitySource
     }
 
     public DesirabilityAssessment Evaluate(in DesirabilityContext context)
+    {
+        return EvaluateDirectCandidate(in context);
+    }
+
+    public AggregatedDesirabilityAssessment EvaluateAggregated(in DesirabilityContext context)
+    {
+        var evt = context.Event;
+
+        // Прямой кандидат — прежний контракт этапа C (включая обнуление явным 0f);
+        // ранний выход здесь запрещён: обнуление касается ТОЛЬКО прямого кандидата.
+        var direct = EvaluateDirectCandidate(in context);
+
+        // Распределить прямой вклад по четырём типам (причина — сам пациент; возможен
+        // только при активном прямом случае: пациент — другой NPC).
+        float happyFor = 0f, sorryFor = 0f, resentment = 0f, schadenfreude = 0f;
+        int? happyForCause = null, sorryForCause = null, resentmentCause = null, schadenfreudeCause = null;
+        if (direct.HasFortunesOfOthers)
+        {
+            if (direct.PresumedOther > 0f)
+            {
+                happyFor = direct.FortunesPositive;
+                happyForCause = direct.FortunesPositive > 0f ? evt.PatientId : null;
+                resentment = direct.FortunesNegative;
+                resentmentCause = direct.FortunesNegative > 0f ? evt.PatientId : null;
+            }
+            else if (direct.PresumedOther < 0f)
+            {
+                schadenfreude = direct.FortunesPositive;
+                schadenfreudeCause = direct.FortunesPositive > 0f ? evt.PatientId : null;
+                sorryFor = direct.FortunesNegative;
+                sorryForCause = direct.FortunesNegative > 0f ? evt.PatientId : null;
+            }
+        }
+
+        float wellBeingPositive = direct.WellBeingPositive;
+        float wellBeingNegative = direct.WellBeingNegative;
+
+        // Косвенные кандидаты (подэтап S1): Occurred + ненулевой объективный effect +
+        // доступный источник убеждений. Override прямого кандидета НЕ влияет на косвенных:
+        // d_other кандидата считается от effect действия, заслуженность — от фонового Merit
+        // третьего лица (спецификация S1 §2.3–2.4).
+        if (evt.Status == EventStatus.Occurred && context.IndirectBeliefSource is not null)
+        {
+            float effect = context.Actions.GetEffect(evt.Action);
+            if (effect != 0f)
+            {
+                foreach (var edge in context.IndirectBeliefSource.GetPerceiverEdges(context.PerceiverId))
+                {
+                    // Отбор кандидатов (спецификация S1 §2.2): косвенное ребро воспринимающего
+                    // об отношении ДРУГОГО узла именно к пациенту; автор отношения — не сам
+                    // воспринимающий и не пациент; отношение содержит симпатию; автор — NPC.
+                    if (edge.From.EntityId == context.PerceiverId ||
+                        edge.To.EntityId != evt.PatientId ||
+                        edge.From.EntityId == evt.PatientId ||
+                        edge.Relationship is not SocialRelation indirectRelation ||
+                        indirectRelation.Liking == 0f)
+                    {
+                        continue;
+                    }
+
+                    int candidateId = edge.From.EntityId;
+                    if (!context.IndirectBeliefSource.IsRegisteredNpc(candidateId))
+                    {
+                        continue;
+                    }
+
+                    // d_other кандидата [П]: знак отношения третьего лица к пациенту относительно
+                    // знака effect, магнитуда — среднее геометрическое (гладкость в нуле, единообразно
+                    // с 6B этапа C: liking<0 и effect<0 → d_other>0 — «муж-тиран», OCC-2e, с. 86).
+                    float presumedOther = MathF.Sign(indirectRelation.Liking) * MathF.Sign(effect)
+                        * MathF.Sqrt(MathF.Abs(indirectRelation.Liking) * MathF.Abs(effect));
+
+                    float candidateLiking = context.AttitudeSource.GetAttitude(candidateId);
+                    float candidateDeservingness = MathF.Sign(presumedOther) * context.PerceiverAppraisal.GetMerit(candidateId);
+
+                    var channels = EvaluateChannels(
+                        presumedOther, candidateLiking, candidateDeservingness, evt.Certainty);
+
+                    wellBeingPositive = MathF.Max(wellBeingPositive, channels.WellBeingPositive);
+                    wellBeingNegative = MathF.Max(wellBeingNegative, channels.WellBeingNegative);
+
+                    // Конкуренция за тип (по знаку d_other кандидата — табл. 5.2 OCC-2e):
+                    // побеждает строго больший потенциал, при равенстве — меньший EntityId.
+                    float positivePotential, negativePotential;
+                    int? positiveCause, negativeCause;
+                    if (presumedOther > 0f)
+                    {
+                        positivePotential = happyFor;
+                        positiveCause = happyForCause;
+                        negativePotential = resentment;
+                        negativeCause = resentmentCause;
+                    }
+                    else
+                    {
+                        positivePotential = schadenfreude;
+                        positiveCause = schadenfreudeCause;
+                        negativePotential = sorryFor;
+                        negativeCause = sorryForCause;
+                    }
+
+                    ConsiderCandidate(channels.FortunesPositive, candidateId, ref positivePotential, ref positiveCause);
+                    ConsiderCandidate(channels.FortunesNegative, candidateId, ref negativePotential, ref negativeCause);
+
+                    if (presumedOther > 0f)
+                    {
+                        happyFor = positivePotential;
+                        happyForCause = positiveCause;
+                        resentment = negativePotential;
+                        resentmentCause = negativeCause;
+                    }
+                    else
+                    {
+                        schadenfreude = positivePotential;
+                        schadenfreudeCause = positiveCause;
+                        sorryFor = negativePotential;
+                        sorryForCause = negativeCause;
+                    }
+                }
+            }
+        }
+
+        // Внутренний инвариант (спецификация S1 §3.3): каждый ненулевой Fortunes-потенциал
+        // обязан иметь причину победившего кандидата; тихий fallback на пациента запрещён.
+        VerifyCauseInvariant(happyFor, happyForCause, nameof(AggregatedDesirabilityAssessment.HappyForPotential));
+        VerifyCauseInvariant(sorryFor, sorryForCause, nameof(AggregatedDesirabilityAssessment.SorryForPotential));
+        VerifyCauseInvariant(resentment, resentmentCause, nameof(AggregatedDesirabilityAssessment.ResentmentPotential));
+        VerifyCauseInvariant(schadenfreude, schadenfreudeCause, nameof(AggregatedDesirabilityAssessment.SchadenfreudePotential));
+
+        return new AggregatedDesirabilityAssessment(
+            wellBeingPositive, wellBeingNegative,
+            happyFor, sorryFor, resentment, schadenfreude,
+            happyForCause, sorryForCause, resentmentCause, schadenfreudeCause);
+    }
+
+    /// <summary>
+    /// Конкуренция кандидата за тип: строго больший потенциал побеждает; при строгом
+    /// равенстве — меньший EntityId (результат не зависит от порядка рёбер в графе).
+    /// </summary>
+    private static void ConsiderCandidate(float potential, int candidateId, ref float best, ref int? cause)
+    {
+        if (potential > 0f && (best < potential || (best == potential && (cause is null || candidateId < cause))))
+        {
+            best = potential;
+            cause = candidateId;
+        }
+    }
+
+    private static void VerifyCauseInvariant(float potential, int? cause, string propertyName)
+    {
+        if (potential > 0f && cause is null)
+        {
+            throw new InvalidOperationException(
+                $"Ненулевой потенциал {propertyName} = {potential} не имеет причины победившего кандидата — " +
+                "нарушение внутреннего инварианта агрегированного источника желательности (S1 §3.3).");
+        }
+    }
+
+    /// <summary>
+    /// Прямой кандидат события — прежняя модель этапа C (ADR-019): активный случай
+    /// «Occurred + другой NPC» с d_other из override/effect (явный 0f обнуляет кандидата
+    /// целиком), иначе — побитово прежняя Well-being/Prospect-логика Ochs.
+    /// </summary>
+    private static DesirabilityAssessment EvaluateDirectCandidate(in DesirabilityContext context)
     {
         var evt = context.Event;
 
@@ -193,7 +490,8 @@ public sealed class EngineDesirabilitySource : IDesirabilitySource
         float? explicitOther = context.Override.PresumedDesirabilityForOther;
 
         // Явный 0f при активном случае — осознанная нейтральность события для другого:
-        // Fortunes и сопутствующий Well-being обнуляются (строгое различение null и 0f).
+        // Fortunes и сопутствующий Well-being ПРЯМОГО кандидата обнуляются (строгое
+        // различение null и 0f). Косвенные кандидаты (S1) здесь НЕ отсекаются.
         if (otherNpcCase && explicitOther == 0f)
         {
             return default;
@@ -237,6 +535,23 @@ public sealed class EngineDesirabilitySource : IDesirabilitySource
         // Occurred ⇒ Certainty ∈ (0,1]; масштаб применяется ровно один раз (слухи — тем же путём).
         float scale = evt.Certainty;
 
+        var channels = EvaluateChannels(dOther, liking, deservingness, scale);
+
+        return new DesirabilityAssessment(
+            channels.WellBeingPositive, channels.WellBeingNegative, dOther,
+            channels.FortunesPositive, channels.FortunesNegative, true);
+    }
+
+    /// <summary>
+    /// Общие каналы двух униполярных групп (этап C 6B + Н2 + 3A; переиспользуются подэтапом
+    /// S1 для косвенных кандидатов): симпатия (L относительно d_other) и справедливость (D),
+    /// магнитуды — среднее геометрическое для Fortunes и арифметическое для Well-being,
+    /// конкурентное ослабление при конфликте знаков, объединение сонаправленных noisy-OR,
+    /// однократное масштабирование.
+    /// </summary>
+    private static (float FortunesPositive, float FortunesNegative, float WellBeingPositive, float WellBeingNegative)
+        EvaluateChannels(float dOther, float liking, float deservingness, float scale)
+    {
         float signL = liking == 0f ? 0f : MathF.Sign(liking) * MathF.Sign(dOther);
         float signD = deservingness == 0f ? 0f : MathF.Sign(deservingness);
 
@@ -266,8 +581,7 @@ public sealed class EngineDesirabilitySource : IDesirabilitySource
             signL < 0f ? magnitudeWellBeing : 0f,
             signD < 0f ? magnitudeDeserving : 0f) * scale;
 
-        return new DesirabilityAssessment(
-            wellBeingPositive, wellBeingNegative, dOther, fortunesPositive, fortunesNegative, true);
+        return (fortunesPositive, fortunesNegative, wellBeingPositive, wellBeingNegative);
     }
 
     /// <summary>

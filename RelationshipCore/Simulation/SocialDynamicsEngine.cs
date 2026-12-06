@@ -2,6 +2,7 @@ using RelationshipCore.Dynamics;
 using RelationshipCore.Dynamics.Rules;
 using RelationshipCore.Edges;
 using RelationshipCore.Graphs;
+using RelationshipCore.Groups;
 using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
 
@@ -615,6 +616,118 @@ public sealed class SocialDynamicsEngine
             : Array.Empty<KnowledgeItem>();
 
     /// <summary>
+    /// Субъективное знание о членстве (подэтап S1, ADR-020): фиксирует у
+    /// <paramref name="knowerId"/> убеждение <see cref="MembershipBelief"/>(isMember) о
+    /// членстве <paramref name="subjectId"/> в группе <paramref name="groupId"/>.
+    /// Первичное знание (<paramref name="sourceId"/> == <paramref name="knowerId"/>) —
+    /// знакомые сослуживцы, проверка документов на КПП: минует конкуренцию доверия
+    /// <see cref="ConnectionLearning.LearnWithTrust"/> и фиксируется безусловно через
+    /// <see cref="CommitKnowledge"/>, заменяя тот же ключ (subject, group) даже при равной
+    /// или меньшей certainty (по образцу RecordFirsthandKnowledge). Внешнее сообщение
+    /// (<paramref name="sourceId"/> ≠ knower) идёт обычным правилом доверия
+    /// <see cref="ReceiveRumor"/>: равное по силе опровержение отклоняется, строго
+    /// бо́льшее — принимается. Certainty влияет на принятие/замену/ретрансляцию, но НЕ
+    /// масштабирует активацию когнитивной единицы (она бинарна, сила — через Solidarity).
+    /// Валидация идентификаторов симметрична ReceiveRumor; certainty ≤ 0 → false;
+    /// конечная certainty &gt; 1 клампится в 1.
+    /// </summary>
+    public bool KnowMembership(
+        int knowerId, int subjectId, int groupId,
+        bool isMember, float certainty, int sourceId, float time,
+        RumorParameters? parameters = null)
+    {
+        foreach (int id in new[] { knowerId, subjectId, groupId, sourceId })
+        {
+            if (id is GameEvent.NoAgent or GameEvent.UnknownAgent)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(knowerId), id, "Служебный идентификатор (NoAgent/UnknownAgent) не может быть участником знания о членстве.");
+            }
+        }
+
+        foreach ((int id, string role) in new[]
+            { (knowerId, "знающий"), (subjectId, "субъект"), (groupId, "группа"), (sourceId, "источник") })
+        {
+            if (Graph.GetNode(id) is null)
+            {
+                throw new InvalidOperationException($"Узел {role} {id} отсутствует в графе.");
+            }
+        }
+
+        if (!float.IsFinite(certainty))
+        {
+            throw new ArgumentOutOfRangeException(nameof(certainty), certainty, "Уверенность должна быть конечным числом.");
+        }
+
+        if (!float.IsFinite(time))
+        {
+            throw new ArgumentOutOfRangeException(nameof(time), time, "Время должно быть конечным числом.");
+        }
+
+        if (certainty <= 0f)
+        {
+            return false;
+        }
+
+        var item = new KnowledgeItem(
+            subjectId, groupId, new MembershipBelief(isMember), MathF.Min(certainty, 1f), sourceId, time);
+
+        if (sourceId == knowerId)
+        {
+            // Первичное знание: без правила доверия, безусловно, с заменой того же ключа
+            // даже при равной/меньшей certainty (спецификация S1 §4.2.1).
+            CommitKnowledge(knowerId, item);
+            return true;
+        }
+
+        // Внешнее сообщение: обычная конкуренция доверия; приятии фиксация идёт тем же
+        // путём «ребро → запись → вытеснение» внутри ReceiveRumor (LearnWithTrust добавляет
+        // ребро, запись и eviction — семантика CommitKnowledge, без дублирования кода).
+        return ReceiveRumor(knowerId, item, time, parameters);
+    }
+
+    /// <summary>
+    /// Общая внутренняя точка фиксации принятого знания (подэтап S1, ADR-020, спецификация
+    /// §4.2.2) — строгий порядок операций: (1) ребро в <see cref="DeepGraph"/>, (2) запись в
+    /// хранилище слухов по ключу <see cref="KnowledgeItem.GetKey"/>, (3) вытеснение
+    /// <see cref="EvictOldestRumorsIfNeeded"/>. Порядок гарантирует, что при
+    /// MaxRumorsPerNpc == 0 или переполнении вытесняемое ребро удаляется синхронно с записью
+    /// и не остаётся «висящим» в графе.
+    /// </summary>
+    private void CommitKnowledge(int ownerId, KnowledgeItem item)
+    {
+        var owner = Graph.GetNode(ownerId)
+            ?? throw new InvalidOperationException($"Узел {ownerId} отсутствует в графе.");
+        var from = Graph.GetNode(item.FromId)
+            ?? throw new InvalidOperationException($"Узел {item.FromId} отсутствует в графе.");
+        var to = Graph.GetNode(item.ToId)
+            ?? throw new InvalidOperationException($"Узел {item.ToId} отсутствует в графе.");
+
+        // 1. Ребро (upsert по ключу слота — SameRelationshipSlot).
+        Graph.AddEdge(owner, new Edge(from, to, item.Relationship));
+
+        // 2. Запись хранилища (замена того же ключа, а не дубль).
+        if (!_rumors.TryGetValue(ownerId, out var list))
+        {
+            list = new List<KnowledgeItem>();
+            _rumors[ownerId] = list;
+        }
+
+        int existingIndex = list.FindIndex(r => r.GetKey() == item.GetKey());
+        if (existingIndex >= 0)
+        {
+            list[existingIndex] = item;
+        }
+        else
+        {
+            list.Add(item);
+        }
+
+        // 3. Вытеснение — синхронно с ребром (см. EvictOldestRumorsIfNeeded).
+        EvictOldestRumorsIfNeeded(ownerId, list);
+    }
+
+    /// <summary>
     /// Все принятые слухи по узлам-хранителям — копия для сериализации снапшота. Метод (не свойство),
     /// т.к. выполняет ToDictionary на каждый вызов — имя сигнализирует стоимость (E4-P3).
     /// </summary>
@@ -809,12 +922,18 @@ public sealed class SocialDynamicsEngine
         DecayToTime(perceiver, time);
 
         // Единая оценка желательности через источник (этап C): фактический тип пациента —
-        // из реестра движка, а не из предположения вызывающего.
+        // из реестра движка, а не из предположения вызывающего. Подэтап S1 (ADR-020):
+        // движок подключает адаптеры живых зависимостей — источник косвенных убеждений
+        // (ветвь Fortunes о третьих лицах) и предвычисленную силу когнитивной единицы
+        // «формальное Я» для Pride/SelfReproach; stateless-синглон движка не захватывает.
         var attitudeSource = new EngineAttitudeSource(this, perceiverId, perceiver.Appraisal);
         bool patientIsNpc = _npcs.ContainsKey(evt.PatientId);
+        float cognitiveUnitStrength = ComputeCognitiveUnitStrengthIfActive(perceiver, evt);
         var context = new DesirabilityContext(
-            evt, perceiverId, patientIsNpc, Actions, attitudeSource, perceiver.Appraisal, appraisalOverride);
-        var stimulus = EmotionRules.ComputeStimulus(in context, DesirabilitySource);
+            evt, perceiverId, patientIsNpc, Actions, attitudeSource, perceiver.Appraisal, appraisalOverride,
+            new EngineIndirectBeliefSource(this), cognitiveUnitStrength);
+        var stimulusResult = EmotionRules.ComputeStimulusDetailed(in context, DesirabilitySource);
+        var stimulus = stimulusResult.Stimulus;
         var triggered = PersonalityRules.Modulate(perceiver.Personality, stimulus);
         triggered = EmotionRules.AddCompounds(triggered);
 
@@ -834,16 +953,23 @@ public sealed class SocialDynamicsEngine
         // после гейта равно нулю, остатка не перебивает и причину не перезаписывает (пункт G
         // аудита). Для типов вне Fortunes-of-others причина — агент события: событие без
         // опознанного агента (NoAgent/UnknownAgent) — отсутствие причины (null), а не служебное
-        // значение. Для четырёх типов Fortunes (этап C, ADR-019) причина — сам пациент, о
-        // котором событие: моментальные эмоции о чужой доле адресованы ей, включая события с
-        // NoAgent/UnknownAgent («кто-то пострадал» — жалость к пострадавшему, а не к «никому»).
+        // значение. Для четырёх типов Fortunes причина — победивший кандидат события (этап C —
+        // пациент, подэтап S1 — пациент или третье лицо, о котором убеждение): причины приходят
+        // из ComputeStimulusDetailed вместе со стимулом (включая события с NoAgent/UnknownAgent).
         int? eventCauseId = evt.HasIdentifiedAgent ? evt.AgentId : null;
         for (int i = 0; i < EmotionVector.Count; i++)
         {
             var kind = (EmotionKind)i;
             if (experienced[kind] > decayedOld[kind])
             {
-                perceiver.EmotionCauses[i] = IsFortunesOfOthersKind(kind) ? evt.PatientId : eventCauseId;
+                perceiver.EmotionCauses[i] = kind switch
+                {
+                    EmotionKind.HappyFor => stimulusResult.HappyForCauseId,
+                    EmotionKind.SorryFor => stimulusResult.SorryForCauseId,
+                    EmotionKind.Resentment => stimulusResult.ResentmentCauseId,
+                    EmotionKind.Schadenfreude => stimulusResult.SchadenfreudeCauseId,
+                    _ => eventCauseId,
+                };
             }
         }
 
@@ -1106,11 +1232,61 @@ public sealed class SocialDynamicsEngine
     }
 
     /// <summary>
-    /// Тип ветви Fortunes-of-others (этап C): HappyFor/SorryFor/Resentment/Schadenfreude.
-    /// Причина таких компонент — пациент события, а не агент (ADR-019, дополнение ADR-016).
+    /// Сила когнитивной единицы «формальное Я» (подэтап S1, ADR-020; «Strength of cognitive
+    /// unit», OCC-2e гл. 4, с. 91–93): вычисляется только при живой атрибутивной ветви —
+    /// praise ≠ 0, статус не Disconfirmed, Certainty &gt; 0, опознанный чужой агент
+    /// (спецификация S1 §4.3.1). Общая субъективно известная группа G требует ОДНОВРЕМЕННО
+    /// прямого объективного MemberRelationship(perceiver → G) и косвенного убеждения
+    /// MembershipBelief(agent → G, IsMember = true) у perceiver; Unknown и
+    /// BelievedNotMember единицу не активируют. Сила [П]:
+    /// u = max по общим группам от max(Solidarity(perceiver→G), Solidarity(perceiver→agent)).
     /// </summary>
-    private static bool IsFortunesOfOthersKind(EmotionKind kind) =>
-        kind is EmotionKind.HappyFor or EmotionKind.SorryFor or EmotionKind.Resentment or EmotionKind.Schadenfreude;
+    private float ComputeCognitiveUnitStrengthIfActive(NpcState perceiver, GameEvent evt)
+    {
+        if (evt.Status == EventStatus.Disconfirmed || evt.Certainty <= 0f ||
+            !evt.HasIdentifiedAgent || evt.AgentId == perceiver.EntityId ||
+            perceiver.Appraisal.GetPraise(evt.Action) == 0f)
+        {
+            return 0f;
+        }
+
+        var perceiverNode = Graph.GetNode(perceiver.EntityId);
+        var agentNode = Graph.GetNode(evt.AgentId);
+        if (perceiverNode is null || agentNode is null)
+        {
+            return 0f;
+        }
+
+        float best = 0f;
+        foreach (var edge in Graph.GetEdges(perceiverNode))
+        {
+            // Прямое объективное членство perceiver → G.
+            if (edge.From.EntityId != perceiver.EntityId || edge.Relationship is not MemberRelationship)
+            {
+                continue;
+            }
+
+            // Субъективное убеждение об агенте в той же группе: косвенное ребро
+            // agent → MembershipBelief(true) → G, хранящееся у perceiver.
+            var beliefEdge = Graph.GetNodeEdge(perceiverNode, agentNode, edge.To, typeof(MembershipBelief));
+            if (beliefEdge?.Relationship is not MembershipBelief { IsMember: true })
+            {
+                continue;
+            }
+
+            float solidarityToGroup = SolidarityOf(perceiverNode, edge.To);
+            float solidarityToAgent = SolidarityOf(perceiverNode, agentNode);
+            best = MathF.Max(best, MathF.Max(solidarityToGroup, solidarityToAgent));
+        }
+
+        return best;
+    }
+
+    /// <summary>Solidarity прямого ребра SocialRelation from → to; 0 при отсутствии ребра.</summary>
+    private float SolidarityOf(INode from, INode to) =>
+        Graph.GetEdge<SocialRelation>(from, to)?.Relationship is SocialRelation relation
+            ? relation.Solidarity
+            : 0f;
 
     private bool UpdateRelation(int fromId, int toId, SocialRelationDelta delta)
     {
@@ -1204,7 +1380,31 @@ public sealed class SocialDynamicsEngine
     }
 
     /// <summary>
-    /// Источник attitude для <see cref="EmotionRules.ComputeStimulus"/>:
+    /// Адаптер живых зависимостей движка для ветви косвенных Fortunes-of-others (подэтап S1,
+    /// ADR-020): рёбра воспринимающего и реестр NPC — без захвата stateless-синглтона
+    /// источника желательности. Создаётся на каждое восприятие, по образцу
+    /// <see cref="EngineAttitudeSource"/>.
+    /// </summary>
+    private sealed class EngineIndirectBeliefSource : IIndirectBeliefSource
+    {
+        private readonly SocialDynamicsEngine _engine;
+
+        public EngineIndirectBeliefSource(SocialDynamicsEngine engine)
+        {
+            _engine = engine;
+        }
+
+        public IReadOnlyList<IEdge> GetPerceiverEdges(int perceiverId)
+        {
+            var node = _engine.Graph.GetNode(perceiverId);
+            return node is null ? Array.Empty<IEdge>() : _engine.Graph.GetEdges(node);
+        }
+
+        public bool IsRegisteredNpc(int entityId) => _engine._npcs.ContainsKey(entityId);
+    }
+
+    /// <summary>
+    /// Источник attitude для <see cref="EmotionRules"/>:
     /// attitude к NPC берётся из Liking прямого ребра perceiver → target (статья, III-A-2),
     /// attitude к себе и к не-NPC сущностям — из Appraisal.
     /// </summary>

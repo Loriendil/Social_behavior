@@ -1,5 +1,6 @@
 using RelationshipCore.Dynamics;
 using RelationshipCore.Dynamics.Rules;
+using RelationshipCore.Groups;
 using RelationshipCore.Graphs;
 using RelationshipCore.Nodes;
 using RelationshipCore.Simulation;
@@ -142,6 +143,73 @@ public class AllocationTests
         // Откаченная версия с двумя массивами даёт 64 байта/вызов; бюджет 32 ловит её,
         // а исправленная арифметическая версия не аллоцирует ничего.
         Assert.True(perCall < 32L, $"FromOwnEmotion с Anger аллоцирует {perCall} байт/вызов, ожидалось < 32 (без массивов и LINQ).");
+    }
+
+    [Fact]
+    public void Perceive_WithS1HotPath_AllocatesWithinBudget()
+    {
+        // Подэтап S1 (ADR-020): горячий путь с несколькими косвенными Fortunes-кандидатами,
+        // субъективной группой, MembershipBelief и агрегацией четырёх причин. Состав к
+        // прежнему Perceive-замеру (~1008 Б): адаптер EngineIndirectBeliefSource (~48 Б) +
+        // вызовы GetEdges (AsReadOnly ~48 Б за три обращения: кандидаты, когнитивная
+        // единица, GetNodeEdge внутри) + стимул. Прогрев насыщает историю и словари.
+        // Замерено локально: бюджет с ~2x запасом от фактического значения.
+        const long S1PerceiveBudgetBytes = 1600;
+
+        var engine = CreateS1Engine();
+        var evt = new GameEvent(2, new ActionId(2), 3, EventStatus.Occurred, 1f);
+
+        for (int i = 0; i < WarmupIterations; i++)
+        {
+            engine.Perceive(1, evt, time: 0f);
+        }
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < MeasureIterations; i++)
+        {
+            engine.Perceive(1, evt, time: 0f);
+        }
+
+        long perCall = (GC.GetAllocatedBytesForCurrentThread() - before) / MeasureIterations;
+        Assert.True(
+            perCall < S1PerceiveBudgetBytes,
+            $"Perceive (S1: кандидаты + единица + MembershipBelief) аллоцирует {perCall} байт на вызов, " +
+            $"что больше бюджета {S1PerceiveBudgetBytes}.");
+    }
+
+    // Движок S1: перцепиент 1, агенты/кандидаты 2 и 4, пациент 3, группы 5 и 6.
+    // У перцепиента: симпатии к обоим агентам, два косвенных убеждения об отношении
+    // кандидатов к пациенту, объективное членство в группе 5, убеждение о членстве
+    // агента 2 в группе 5, solidarity к группе и агенту, praise действия.
+    private static SocialDynamicsEngine CreateS1Engine()
+    {
+        const int Perceiver = 1, FirstAgent = 2, Patient = 3, SecondAgent = 4, GroupA = 5, GroupB = 6;
+        var graph = new DeepGraph();
+        var actions = new ActionDictionary();
+        var praiseAction = new ActionId(2);
+        actions.SetEffect(praiseAction, -0.6f);
+
+        var engine = new SocialDynamicsEngine(graph, actions);
+        foreach (var id in new[] { Perceiver, FirstAgent, Patient, SecondAgent, GroupA, GroupB })
+        {
+            graph.AddNode(new RelationshipCore.Nodes.Node(id));
+            engine.RegisterNpc(id);
+        }
+
+        engine.SetInitialRelation(Perceiver, FirstAgent, new SocialRelation(0.6f, 0f, 0f, 0.3f));
+        engine.SetInitialRelation(Perceiver, SecondAgent, new SocialRelation(-0.4f, 0f, 0f, 0f));
+        var owner = graph.GetNode(Perceiver)!;
+        graph.AddEdge(owner, new RelationshipCore.Edges.Edge(graph.GetNode(FirstAgent)!, graph.GetNode(Patient)!, new SocialRelation(0.7f, 0f, 0f, 0f)));
+        graph.AddEdge(owner, new RelationshipCore.Edges.Edge(graph.GetNode(SecondAgent)!, graph.GetNode(Patient)!, new SocialRelation(-0.7f, 0f, 0f, 0f)));
+
+        // Объективное членство + субъективное убеждение о членстве агента в группе:
+        // активирует когнитивную единицу на каждом Perceive с praise.
+        graph.AddDirectEdge(new RelationshipCore.Edges.Edge(owner, graph.GetNode(GroupA)!, MemberRelationship.Instance));
+        Assert.True(engine.KnowMembership(Perceiver, FirstAgent, GroupA, isMember: true, 1f, Perceiver, 0f));
+        Assert.True(engine.KnowMembership(Perceiver, SecondAgent, GroupB, isMember: false, 1f, Perceiver, 0f));
+
+        engine.GetState(Perceiver).Appraisal.SetPraise(praiseAction, 0.7f);
+        return engine;
     }
 
     // Минимальный движок: два NPC с узлами графа, действие с положительным эффектом,

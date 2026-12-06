@@ -1,6 +1,7 @@
 using RelationshipCore.Dynamics;
 using RelationshipCore.Edges;
 using RelationshipCore.Graphs;
+using RelationshipCore.Groups;
 using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
 using RelationshipCore.Simulation;
@@ -14,8 +15,17 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>
-    /// Текущая версия формата снапшота. Версия 12 (этап C, ADR-019): <see cref="NpcSnapshot"/>
-    /// получил <c>merits</c> — фоновую заслуженность сущностей (<c>Appraisal.Merit</c>), а
+    /// Текущая версия формата снапшота. Версия 13 (подэтап S1 «O'Connor-синергия», ADR-020):
+    /// новых СЕКЦИЙ нет — регистрируется сериализатор субъективного убеждения о членстве
+    /// <c>MembershipBelief</c> (дискриминатор <c>"MembershipBelief"</c>, обязательное булево
+    /// <c>isMember</c>); дискриминатор <c>"Member"</c> объективного MemberRelationship
+    /// сохраняется. Миграция v1–v12 → v13 при Restore: косвенные MemberRelationship
+    /// (from ≠ owner) в edges и старые слухи о MemberRelationship читаются как
+    /// MembershipBelief(true); прямые MemberRelationship остаются объективными; BelievedNotMember
+    /// миграцией не создаётся. Снапшоты версий 1–12 с MembershipBelief отклоняются
+    /// <see cref="SnapshotValidator"/> как данные, противоречащие своей версии.
+    /// Версия 12 (этап C, ADR-019): <see cref="NpcSnapshot"/> получил <c>merits</c> —
+    /// фоновую заслуженность сущностей (<c>Appraisal.Merit</c>), а
     /// <see cref="EventSnapshot"/> — контекстные переопределения <c>deservingness</c> и
     /// <c>presumedDesirabilityForOther</c> шага события. Снапшоты версий 1–11 с этими полями
     /// отклоняются <see cref="SnapshotValidator"/> как данные, противоречащие своей версии;
@@ -41,7 +51,7 @@ public static class SnapshotMapper
     /// Версия 7 (R6-A1): новых полей нет, но секция <c>rumors</c> содержит и знание из первых
     /// рук (записи очевидцев событий с <c>sourceId == ownerId</c> и <c>certainty == 1</c>).
     /// </summary>
-    public const int CurrentVersion = 12;
+    public const int CurrentVersion = 13;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -196,12 +206,24 @@ public static class SnapshotMapper
                         $"Edge ({edgeSnapshot.OwnerId}: {edgeSnapshot.FromId} -> {edgeSnapshot.ToId}) должен содержать ровно один Relationship.");
                 }
 
+                // Снапшот v13 / миграция v1–v12 (ADR-020, спецификация S1 §5.4): косвенный
+                // MemberRelationship — объективное членство ЧУЖОГО узла, хранившееся у
+                // владельца, — читается теперь как субъективное убеждение BelievedMember;
+                // прямое (from == owner) остаётся объективным. BelievedNotMember миграцией
+                // не создаётся (старый формат не выражал отрицания).
+                var relationship = edgeSnapshot.Relationships[0];
+                if (snapshot.Version < 13 &&
+                    relationship is MemberRelationship &&
+                    edgeSnapshot.FromId != edgeSnapshot.OwnerId)
+                {
+                    relationship = new MembershipBelief(isMember: true);
+                }
+
                 // Все рёбра SocialRelation ведут историю (ADR-011). Файлы, сохранённые до включения
                 // истории, содержат isHistory: false и одно значение; оно становится нулевой позицией
                 // истории восстановленного ребра. Флаг в файле после этого только информационный:
                 // на форму восстановленного графа он не влияет. Рёбра знания (ActionKnowledge и прочие)
                 // истории не ведут и восстанавливаются обычным Edge.
-                var relationship = edgeSnapshot.Relationships[0];
                 edge = relationship is SocialRelation
                     ? new HistoryEdge(from, to, relationship)
                     : new Edge(from, to, relationship);
@@ -289,7 +311,7 @@ public static class SnapshotMapper
         {
             var rumors = snapshot.Rumors
                 .GroupBy(r => r.OwnerId)
-                .ToDictionary(g => g.Key, g => g.Select(ToKnowledgeItem).ToList());
+                .ToDictionary(g => g.Key, g => g.Select(r => ToKnowledgeItem(r, migrateLegacyMembership: snapshot.Version < 13)).ToList());
             engine.RestoreRumors(rumors);
         }
 
@@ -346,14 +368,25 @@ public static class SnapshotMapper
             item.SourceId,
             item.Time);
 
-    private static KnowledgeItem ToKnowledgeItem(RumorSnapshot snapshot) =>
-        new KnowledgeItem(
+    private static KnowledgeItem ToKnowledgeItem(RumorSnapshot snapshot, bool migrateLegacyMembership)
+    {
+        // Миграция v1–v12 (ADR-020, S1 §5.4): старый слух о MemberRelationship мог выражать
+        // только «состоит» — он становится убеждением BelievedMember с сохранением всех
+        // метаданных слуха и владельца. BelievedNotMember миграцией не создаётся.
+        var relationship = snapshot.Relationship;
+        if (migrateLegacyMembership && relationship is MemberRelationship)
+        {
+            relationship = new MembershipBelief(isMember: true);
+        }
+
+        return new KnowledgeItem(
             snapshot.FromId,
             snapshot.ToId,
-            snapshot.Relationship,
+            relationship,
             snapshot.Certainty,
             snapshot.SourceId,
             snapshot.Time);
+    }
 
     private static EdgeSnapshot ToEdgeSnapshot(int ownerId, IEdge edge)
     {

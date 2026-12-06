@@ -1,5 +1,6 @@
 using System.IO;
 using RelationshipCore.Dynamics;
+using RelationshipCore.Groups;
 using RelationshipCore.Learning;
 
 namespace RelationshipCore.Persistence;
@@ -86,7 +87,7 @@ internal static class SnapshotValidator
 
         if (snapshot.Rumors is not null)
         {
-            ValidateRumors(snapshot.Rumors);
+            ValidateRumors(snapshot.Rumors, version);
         }
 
         if (snapshot.Events is not null)
@@ -165,6 +166,16 @@ internal static class SnapshotValidator
 
             // §10.3: согласованность факта действия с координатами ребра.
             ValidateActionKnowledgeCoordinates(edge.Relationships[0], edge.FromId, edge.ToId, "edges", where);
+
+            // Подэтап S1 (ADR-020): субъективное убеждение о членстве появилось в версии 13 —
+            // файлы v1–v12 с MembershipBelief в edges противоречат своей версии (по образцу
+            // ворот merits версии 12; поле initial истории убеждением быть не может, но
+            // проверяем и его — данные вопреки воротам не исчезают молча).
+            if (version < 13 &&
+                (edge.Relationships.Any(r => r is MembershipBelief) || edge.Initial is MembershipBelief))
+            {
+                throw Section("edges", $"{where}: MembershipBelief появился в версии 13, но файл помечен версией {version}.");
+            }
 
             // §10.2: дубли рёбер по ключу знания (владелец + ключ) отклоняются; одно и то же
             // знание у РАЗНЫХ владельцев (косвенные рёбра) — не дубль.
@@ -333,7 +344,7 @@ internal static class SnapshotValidator
         ValidateUnit(thresholds.Saturation, "thresholds", "поле saturation");
     }
 
-    private static void ValidateRumors(IReadOnlyList<RumorSnapshot> rumors)
+    private static void ValidateRumors(IReadOnlyList<RumorSnapshot> rumors, int version)
     {
         var seenKeys = new HashSet<(int OwnerId, KnowledgeKey Key)>();
         for (int i = 0; i < rumors.Count; i++)
@@ -355,6 +366,23 @@ internal static class SnapshotValidator
             if (!seenKeys.Add(key))
             {
                 throw Section("rumors", $"{where}: дублирующийся слух с тем же ключом знания.");
+            }
+
+            // Подэтап S1 (ADR-020): ворота версии 13 для убеждений о членстве; участники
+            // убеждения (субъект и группа) — не служебные идентификаторы (для рёбер это
+            // покрывает ValidateNodeIds; слухи узлами не адресуются — проверяем здесь).
+            if (rumor.Relationship is MembershipBelief)
+            {
+                if (version < 13)
+                {
+                    throw Section("rumors", $"{where}: MembershipBelief появился в версии 13, но файл помечен версией {version}.");
+                }
+
+                if (rumor.FromId is GameEvent.NoAgent or GameEvent.UnknownAgent ||
+                    rumor.ToId is GameEvent.NoAgent or GameEvent.UnknownAgent)
+                {
+                    throw Section("rumors", $"{where}: служебный идентификатор (NoAgent/UnknownAgent) не может быть участником MembershipBelief.");
+                }
             }
         }
     }

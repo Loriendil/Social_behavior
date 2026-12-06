@@ -1,4 +1,5 @@
 using RelationshipCore.Dynamics;
+using RelationshipCore.Groups;
 
 namespace RelationshipCore.Learning;
 
@@ -25,7 +26,15 @@ public static class RelationshipWeights
         relationship is ActionKnowledge ? 1f : 0f;
 
     /// <summary>
-    /// Вес по умолчанию: SocialRelation или ActionKnowledge; для прочих типов — 0.
+    /// Вес субъективного убеждения о членстве (подэтап S1, ADR-020): базовая константа для
+    /// ОБОИХ значений (true и false) — сравнение конкурирующих убеждений решается
+    /// множителями trust × certainty, а не разницей весов (спецификация S1 §4.1.5).
+    /// </summary>
+    public static float MembershipBelief(IRelationship relationship) =>
+        relationship is MembershipBelief ? 1f : 0f;
+
+    /// <summary>
+    /// Вес по умолчанию: SocialRelation, ActionKnowledge или MembershipBelief; для прочих типов — 0.
     /// </summary>
     public static float Default(IRelationship relationship)
     {
@@ -37,6 +46,11 @@ public static class RelationshipWeights
         if (relationship is ActionKnowledge)
         {
             return ActionKnowledge(relationship);
+        }
+
+        if (relationship is MembershipBelief)
+        {
+            return MembershipBelief(relationship);
         }
 
         return 0f;
