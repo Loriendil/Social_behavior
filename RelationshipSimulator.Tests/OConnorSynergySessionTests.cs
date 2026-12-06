@@ -16,7 +16,8 @@ namespace RelationshipSimulator.Tests;
 /// ровно одна запись с метаданными Certainty/SourceId/Time; прямой путь
 /// SnapshotMapper.Restore → ApplyRestored покрыт отдельно; записи, несовместимые с новым
 /// конфигом, отбрасываются без воскрешения удалённых сущностей (§2.1.6 — согласованное
-/// поведение, не молчаливая семантика).
+/// поведение, не молчаливая семантика); фильтр совместимости по источнику изолирован
+/// отдельным стражем (TASK_GLM_oconnor_synergy_s1_reset_source_test.md).
 /// </summary>
 public class OConnorSynergySessionTests
 {
@@ -117,8 +118,10 @@ public class OConnorSynergySessionTests
     {
         // Согласованное поведение (§2.1.6): запись, несовместимую с новым конфигом,
         // сохранить нельзя без воскрешения удалённой сущности — reset её отбрасывает
-        // и НЕ создаёт узел обратно. Четыре несовместимости: группа, субъект, источник,
-        // владелец.
+        // и НЕ создаёт узел обратно. Три случая здесь: группа, субъект, владелец.
+        // Четвёртый — источник — изолирован в Reset_DropsBelief_WhenOnlySourceRemoved:
+        // прежний блок совпадал по id с субъектом, и условие SourceId не проверялось
+        // независимо от условия субъекта.
 
         // Группа удалена из конфига.
         var session = new SimulationSession();
@@ -148,20 +151,6 @@ public class OConnorSynergySessionTests
         Assert.Null(session.Graph.GetNode(Subject));
         Assert.Empty(session.Engine.RumorsOf(Knower));
 
-        // Источник удалён из конфига: перезасеять запись (SeedKnowledge → ReceiveRumor)
-        // без узла-источника нельзя — CompeteTrust читает узел источника.
-        session = new SimulationSession();
-        Configure(session);
-        Assert.True(session.Engine.KnowMembership(Knower, Subject, Group, true, 0.6f, sourceId: Subject, time: 4f));
-        session.ResetPreservingConfig(
-            new[] { new NpcConfig(1, 0f, 0f) },
-            Array.Empty<ActionConfig>(),
-            Array.Empty<AttitudeConfig>(),
-            Array.Empty<PraiseConfig>(),
-            Array.Empty<InitialRelationConfig>(),
-            objects: new[] { Group });
-        Assert.Empty(session.Engine.RumorsOf(Knower));
-
         // Владелец удалён из конфига: запись восстанавливать некуда.
         session = new SimulationSession();
         Configure(session);
@@ -175,6 +164,56 @@ public class OConnorSynergySessionTests
             objects: new[] { Group });
         Assert.Null(session.Graph.GetNode(Subject));
         Assert.Empty(session.Engine.RumorsOf(Subject));
+    }
+
+    [Fact]
+    public void Reset_DropsBelief_WhenOnlySourceRemoved()
+    {
+        // Изолированный страж фильтра совместимости по источнику
+        // (TASK_GLM_oconnor_synergy_s1_reset_source_test.md, поведение §2.1.6):
+        // в новом конфиге сохранены владелец, субъект и группа, удалён ТОЛЬКО источник —
+        // запись отбрасывается единственно из-за условия newNodeIds.Contains(SourceId).
+        // Проверяется фильтр, не зависящий от значения членства, поэтому один [Fact]
+        // без параметризации true/false. Без фильтра перезасеивание дошло бы до
+        // ReceiveRumor с отсутствующим узлом-источником, который требуется ядру.
+        const int RemovedSource = 3;
+
+        // (1) Начальный конфиг: NPC 1, NPC 2, NPC 3 и группа 99.
+        var session = new SimulationSession();
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f), new NpcConfig(RemovedSource, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>(),
+            objects: new[] { Group });
+
+        // (2)–(3) Убеждение принято (источник — NPC 3, не владелец и не субъект),
+        // запись существует, узел источника присутствует.
+        Assert.True(session.Engine.KnowMembership(Knower, Subject, Group, true, 0.6f, sourceId: RemovedSource, time: 4f));
+        Assert.NotNull(BeliefOf(session, Knower, Subject, Group));
+        var seeded = Assert.Single(session.Engine.RumorsOf(Knower));
+        Assert.IsType<MembershipBelief>(seeded.Relationship);
+        Assert.NotNull(session.Graph.GetNode(RemovedSource));
+
+        // (4) Reset: остаются NPC 1, NPC 2 и группа 99; источник NPC 3 удалён.
+        session.ResetPreservingConfig(
+            new[] { new NpcConfig(1, 0f, 0f), new NpcConfig(2, 0f, 0f) },
+            Array.Empty<ActionConfig>(),
+            Array.Empty<AttitudeConfig>(),
+            Array.Empty<PraiseConfig>(),
+            Array.Empty<InitialRelationConfig>(),
+            objects: new[] { Group });
+
+        // (5) Владелец, субъект и группа сохранены — отбрасывание вызвано именно
+        // удалением источника; узел источника не воскрешён, знание не восстановлено:
+        // ни ребра, ни записи.
+        Assert.NotNull(session.Graph.GetNode(Knower));
+        Assert.NotNull(session.Graph.GetNode(Subject));
+        Assert.NotNull(session.Graph.GetNode(Group));
+        Assert.Null(session.Graph.GetNode(RemovedSource)); // узел не воскрешён
+        Assert.Null(BeliefOf(session, Knower, Subject, Group)); // ребро не восстановлено
+        Assert.Empty(session.Engine.RumorsOf(Knower)); // записи нет
     }
 
     // ============== §4.3: RunScenario(reset: true) для всех трёх состояний ==============
