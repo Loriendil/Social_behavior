@@ -2,8 +2,10 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
+using RelationshipCore;
 using RelationshipCore.Dynamics;
 using RelationshipCore.Dynamics.Rules;
+using RelationshipCore.Edges;
 using RelationshipCore.Graphs;
 using RelationshipCore.Groups;
 using RelationshipCore.Learning;
@@ -150,6 +152,20 @@ public sealed class SimulationSession
                 NpcRoles = (_lastConfig.NpcRoles ?? Array.Empty<NpcRoleConfig>())
                     .Where(r => r.NpcId != entityId)
                     .ToList(),
+                // UI-контракты S1/S2 (§5.3 п.5): чистим ВСЕ пять возможных ссылок новых
+                // конфигов (субъект/группа; владелец/from/to) — reset не воскрешает
+                // ссылки на удалённый узел.
+                ObjectiveMemberships = (_lastConfig.ObjectiveMemberships ?? Array.Empty<ObjectiveMembershipConfig>())
+                    .Where(m => m.SubjectId != entityId && m.GroupId != entityId)
+                    .ToList(),
+                IndirectRelations = (_lastConfig.IndirectRelations ?? Array.Empty<IndirectRelationConfig>())
+                    .Where(r => r.OwnerId != entityId && r.FromId != entityId && r.ToId != entityId)
+                    .ToList(),
+                // UI-контракты §5.4 п.5: baseline убеждений чистится по всем четырём
+                // ролям (владелец, субъект, группа, источник) — знания не воскрешаются.
+                MembershipBeliefSeed = (_lastConfig.MembershipBeliefSeed ?? Array.Empty<(int OwnerId, KnowledgeItem Item)>())
+                    .Where(s => s.OwnerId != entityId && s.Item.FromId != entityId && s.Item.ToId != entityId && s.Item.SourceId != entityId)
+                    .ToList(),
             };
         }
 
@@ -196,6 +212,17 @@ public sealed class SimulationSession
                     .ToList(),
                 Merits = (_lastConfig.Merits ?? Array.Empty<MeritConfig>())
                     .Where(m => m.TargetEntityId != entityId)
+                    .ToList(),
+                // UI-контракты S1/S2 (§5.3 п.6): то же полное правило, что у RemoveNpc —
+                // все пять ссылок новых конфигов и все четыре роли baseline убеждений.
+                ObjectiveMemberships = (_lastConfig.ObjectiveMemberships ?? Array.Empty<ObjectiveMembershipConfig>())
+                    .Where(m => m.SubjectId != entityId && m.GroupId != entityId)
+                    .ToList(),
+                IndirectRelations = (_lastConfig.IndirectRelations ?? Array.Empty<IndirectRelationConfig>())
+                    .Where(r => r.OwnerId != entityId && r.FromId != entityId && r.ToId != entityId)
+                    .ToList(),
+                MembershipBeliefSeed = (_lastConfig.MembershipBeliefSeed ?? Array.Empty<(int OwnerId, KnowledgeItem Item)>())
+                    .Where(s => s.OwnerId != entityId && s.Item.FromId != entityId && s.Item.ToId != entityId && s.Item.SourceId != entityId)
                     .ToList(),
             };
         }
@@ -349,6 +376,241 @@ public sealed class SimulationSession
         return true;
     }
 
+    // ============ UI-контракты S1/S2: членства и косвенные отношения (§5.3) ============
+
+    /// <summary>
+    /// Задаёт/убирает ОБЪЕКТИВНОЕ членство субъекта в группе (UI-контракты S1/S2,
+    /// ADR-020 решение 4): upsert прямого ребра `subject --MemberRelationship--> group`,
+    /// хранящегося у самого субъекта, и одной записи конфигурации — следующий Reset и
+    /// replay воспроизводят то же состояние. НЕ создаёт и НЕ удаляет `MembershipBelief`,
+    /// прямые/косвенные `SocialRelation` и записи хранилища слухов: объективное
+    /// членство, субъективное убеждение и социальное отношение — независимые данные.
+    /// `isMember = false` при отсутствии членства — успешный идемпотентный no-op.
+    /// Ошибки не скрываются: служебный id — ArgumentException, отсутствие узла —
+    /// InvalidOperationException.
+    /// </summary>
+    public void SetObjectiveMembership(int subjectId, int groupId, bool isMember)
+    {
+        var subject = ValidateLiveNode("SetObjectiveMembership", nameof(subjectId), subjectId);
+        var group = ValidateLiveNode("SetObjectiveMembership", nameof(groupId), groupId);
+
+        if (isMember)
+        {
+            Graph.AddEdge(subject, new Edge(subject, group, MemberRelationship.Instance));
+            _lastConfig = _lastConfig with
+            {
+                ObjectiveMemberships = (_lastConfig.ObjectiveMemberships ?? Array.Empty<ObjectiveMembershipConfig>())
+                    .Where(m => !(m.SubjectId == subjectId && m.GroupId == groupId))
+                    .Append(new ObjectiveMembershipConfig(subjectId, groupId))
+                    .ToList(),
+            };
+        }
+        else
+        {
+            // Удаляется ТОЛЬКО прямое объективное ребро у субъекта и его конфиг-запись.
+            var edge = Graph.GetNodeEdge(subject, subject, group, typeof(MemberRelationship));
+            if (edge is not null)
+            {
+                Graph.RemoveEdge(subject, edge);
+            }
+
+            _lastConfig = _lastConfig with
+            {
+                ObjectiveMemberships = (_lastConfig.ObjectiveMemberships ?? Array.Empty<ObjectiveMembershipConfig>())
+                    .Where(m => !(m.SubjectId == subjectId && m.GroupId == groupId))
+                    .ToList(),
+            };
+        }
+    }
+
+    /// <summary>
+    /// Задаёт КОСВЕННОЕ отношение `from --SocialRelation--> to`, хранящееся у владельца
+    /// `owner` (UI-контракты S1/S2): представление владельца об отношении двух других
+    /// узлов. Прямое отношение `from → to` НЕ создаётся; `ownerId == fromId` запрещён.
+    /// Значения конфигурации берутся из фактически принятого <paramref name="relation"/>
+    /// (его конструктор уже нормализовал: кламп конечных, отказ NaN/±∞). Повторный
+    /// вызов — идемпотентный upsert (одно ребро, одна конфиг-запись).
+    /// </summary>
+    public void SetIndirectRelation(int ownerId, int fromId, int toId, SocialRelation relation)
+    {
+        ArgumentNullException.ThrowIfNull(relation);
+        var owner = ValidateLiveNode("SetIndirectRelation", nameof(ownerId), ownerId);
+        var from = ValidateLiveNode("SetIndirectRelation", nameof(fromId), fromId);
+        var to = ValidateLiveNode("SetIndirectRelation", nameof(toId), toId);
+        ThrowIfOwnerIsFrom("SetIndirectRelation", ownerId, fromId);
+
+        Graph.AddEdge(owner, new Edge(from, to, relation));
+
+        _lastConfig = _lastConfig with
+        {
+            IndirectRelations = (_lastConfig.IndirectRelations ?? Array.Empty<IndirectRelationConfig>())
+                .Where(r => !(r.OwnerId == ownerId && r.FromId == fromId && r.ToId == toId))
+                .Append(new IndirectRelationConfig(ownerId, fromId, toId, relation.Liking, relation.Dominance, relation.Familiarity, relation.Solidarity))
+                .ToList(),
+        };
+    }
+
+    /// <summary>
+    /// Удаляет КОСВЕННОЕ отношение `from --SocialRelation--> to` у владельца
+    /// <paramref name="ownerId"/> — строго адресованный тип ребра: прямое отношение,
+    /// <c>MemberRelationship</c>, <c>MembershipBelief</c> и другие типы между той же
+    /// парой не трогаются. Возвращает true, если ребро существовало и удалено; false —
+    /// при отсутствии (запись конфигурации при этом тоже убирается: Reset не должен
+    /// воскрешать удалённое ребро).
+    /// </summary>
+    public bool RemoveIndirectRelation(int ownerId, int fromId, int toId)
+    {
+        var owner = ValidateLiveNode("RemoveIndirectRelation", nameof(ownerId), ownerId);
+        var from = ValidateLiveNode("RemoveIndirectRelation", nameof(fromId), fromId);
+        var to = ValidateLiveNode("RemoveIndirectRelation", nameof(toId), toId);
+        ThrowIfOwnerIsFrom("RemoveIndirectRelation", ownerId, fromId);
+
+        var edge = Graph.GetNodeEdge(owner, from, to, typeof(SocialRelation));
+        bool removed = edge is not null;
+        if (edge is not null)
+        {
+            Graph.RemoveEdge(owner, edge);
+        }
+
+        // Конфиг чистится и при отсутствии ребра: обнаруженная запись без живого ребра
+        // не должна воскрешать отношение при следующем Reset.
+        _lastConfig = _lastConfig with
+        {
+            IndirectRelations = (_lastConfig.IndirectRelations ?? Array.Empty<IndirectRelationConfig>())
+                .Where(r => !(r.OwnerId == ownerId && r.FromId == fromId && r.ToId == toId))
+                .ToList(),
+        };
+
+        return removed;
+    }
+
+    /// <summary>Служебные идентификаторы (NoAgent/UnknownAgent) запрещены во всех полях новых записей.</summary>
+    private static void ThrowIfSpecialId(string recordName, string fieldName, int id)
+    {
+        if (id is GameEvent.NoAgent or GameEvent.UnknownAgent)
+        {
+            throw new ArgumentException(
+                $"{recordName}: {fieldName}={id} — служебный идентификатор (NoAgent/UnknownAgent) запрещён.",
+                fieldName);
+        }
+    }
+
+    /// <summary>Косвенное ребро хранится у владельца, отличного от автора отношения.</summary>
+    private static void ThrowIfOwnerIsFrom(string operation, int ownerId, int fromId)
+    {
+        if (ownerId == fromId)
+        {
+            throw new ArgumentException(
+                $"{operation}: OwnerId={ownerId} совпадает с FromId — косвенное ребро хранится у владельца, отличного от автора отношения; прямое отношение задаётся InitialRelationConfig/SetInitialRelation.",
+                nameof(ownerId));
+        }
+    }
+
+    /// <summary>Проверяет узел живого графа: служебный id — ArgumentException, отсутствие узла — InvalidOperationException.</summary>
+    private INode ValidateLiveNode(string operation, string fieldName, int id)
+    {
+        ThrowIfSpecialId(operation, fieldName, id);
+        var node = Graph.GetNode(id);
+        if (node is null)
+        {
+            throw new InvalidOperationException(
+                $"{operation}: {fieldName}={id} отсутствует в графе — запись не может быть создана.");
+        }
+
+        return node;
+    }
+
+    /// <summary>
+    /// Валидация списка объективных членств конфигурации (§5.2 п.6) — ДО изменения
+    /// живого состояния: все идентификаторы обязаны ссылаться на узлы нового конфига
+    /// (NPC + объекты); служебные id запрещены. Сообщение содержит тип записи, индекс
+    /// и некорректное поле.
+    /// </summary>
+    private static void ValidateObjectiveMembershipList(
+        IReadOnlyList<ObjectiveMembershipConfig>? memberships,
+        HashSet<int> newNodeIds)
+    {
+        if (memberships is null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < memberships.Count; i++)
+        {
+            var membership = memberships[i];
+            ThrowIfSpecialId($"ObjectiveMemberships[{i}]", nameof(membership.SubjectId), membership.SubjectId);
+            ThrowIfSpecialId($"ObjectiveMemberships[{i}]", nameof(membership.GroupId), membership.GroupId);
+
+            if (!newNodeIds.Contains(membership.SubjectId))
+            {
+                throw new InvalidOperationException(
+                    $"ObjectiveMemberships[{i}]: SubjectId={membership.SubjectId} отсутствует в новой конфигурации (NPC/объекты) — запись не может быть восстановлена.");
+            }
+
+            if (!newNodeIds.Contains(membership.GroupId))
+            {
+                throw new InvalidOperationException(
+                    $"ObjectiveMemberships[{i}]: GroupId={membership.GroupId} отсутствует в новой конфигурации (NPC/объекты) — запись не может быть восстановлена.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Валидация списка косвенных отношений конфигурации (§5.2 п.6) — ДО изменения
+    /// живого состояния. Помимо идентификаторов значения четырёх измерений проходят
+    /// существующий конструктор <see cref="SocialRelation"/> (кламп конечных, отказ
+    /// NaN/±∞): нормализация в сессии не дублируется, а ошибка значений случается
+    /// до замены Graph/Engine. Возвращает пары «конфиг — сконструированное отношение»
+    /// для переиспользования при применении.
+    /// </summary>
+    private static List<(IndirectRelationConfig Config, SocialRelation Relation)> ValidateIndirectRelationList(
+        IReadOnlyList<IndirectRelationConfig>? relations,
+        HashSet<int> newNodeIds)
+    {
+        if (relations is null)
+        {
+            return new List<(IndirectRelationConfig, SocialRelation)>();
+        }
+
+        var validated = new List<(IndirectRelationConfig Config, SocialRelation Relation)>(relations.Count);
+        for (int i = 0; i < relations.Count; i++)
+        {
+            var config = relations[i];
+            ThrowIfSpecialId($"IndirectRelations[{i}]", nameof(config.OwnerId), config.OwnerId);
+            ThrowIfSpecialId($"IndirectRelations[{i}]", nameof(config.FromId), config.FromId);
+            ThrowIfSpecialId($"IndirectRelations[{i}]", nameof(config.ToId), config.ToId);
+            if (config.OwnerId == config.FromId)
+            {
+                throw new ArgumentException(
+                    $"IndirectRelations[{i}]: OwnerId={config.OwnerId} совпадает с FromId — косвенное ребро хранится у владельца, отличного от автора отношения.",
+                    nameof(relations));
+            }
+
+            if (!newNodeIds.Contains(config.OwnerId))
+            {
+                throw new InvalidOperationException(
+                    $"IndirectRelations[{i}]: OwnerId={config.OwnerId} отсутствует в новой конфигурации (NPC/объекты) — запись не может быть восстановлена.");
+            }
+
+            if (!newNodeIds.Contains(config.FromId))
+            {
+                throw new InvalidOperationException(
+                    $"IndirectRelations[{i}]: FromId={config.FromId} отсутствует в новой конфигурации (NPC/объекты) — запись не может быть восстановлена.");
+            }
+
+            if (!newNodeIds.Contains(config.ToId))
+            {
+                throw new InvalidOperationException(
+                    $"IndirectRelations[{i}]: ToId={config.ToId} отсутствует в новой конфигурации (NPC/объекты) — запись не может быть восстановлена.");
+            }
+
+            var relation = new SocialRelation(config.Liking, config.Dominance, config.Familiarity, config.Solidarity);
+            validated.Add((config, relation));
+        }
+
+        return validated;
+    }
+
     /// <summary>
     /// Закладывает знание напрямую в хранилище NPC, минуя правило владения при передаче.
     /// Нужен как точка входа в цепочку слухов: RelayAndPerceive требует, чтобы источник уже
@@ -406,6 +668,16 @@ public sealed class SimulationSession
     /// спецификация S2 §4.3); роли применяются только к NPC нового конфига, ожидания —
     /// в таблицу нового движка. Внешний источник ожиданий переносится тем же правилом,
     /// что и источник желательности (C7/этап C).
+    /// Объективные членства и косвенные отношения (UI-контракты S1/S2, ADR-020) —
+    /// аддитивные параметры после ожиданий: прямые рёбра MEMBER у субъекта и косвенные
+    /// SocialRelation у владельца (owner != from). Новые списки проверяются ЦЕЛИКОМ до
+    /// изменения живого состояния: неизвестные узлы — InvalidOperationException,
+    /// служебные id и ownerId == fromId — ArgumentException, значения — существующим
+    /// конструктором SocialRelation (кламп конечных, отказ NaN/±∞); при ошибке новых
+    /// списков Graph/Engine/Actions/_lastConfig не заменяются. Собранные совместимые
+    /// MembershipBelief фиксируются как baseline знаний конфигурации
+    /// (MembershipBeliefSeed) — единый baseline живого reset и replay из табличного
+    /// конфига (UI-контракты §5.4).
     /// </summary>
     public void ResetPreservingConfig(
         IReadOnlyList<NpcConfig> npcs,
@@ -416,7 +688,9 @@ public sealed class SimulationSession
         IReadOnlyList<int>? objects = null,
         IReadOnlyList<MeritConfig>? merits = null,
         IReadOnlyList<NpcRoleConfig>? npcRoles = null,
-        IReadOnlyList<RoleExpectationConfig>? roleExpectations = null)
+        IReadOnlyList<RoleExpectationConfig>? roleExpectations = null,
+        IReadOnlyList<ObjectiveMembershipConfig>? objectiveMemberships = null,
+        IReadOnlyList<IndirectRelationConfig>? indirectRelations = null)
     {
         // C7 аудита: параметры движка (не таблиц) переносим с текущего движка —
         // Thresholds, MaxRumorsPerNpc и ExpressionFilter Reset не должен стирать.
@@ -461,6 +735,17 @@ public sealed class SimulationSession
                 }
             }
         }
+
+        // UI-контракты S1/S2 (§5.2): новые списки проверяются ЦЕЛИКОМ до изменения
+        // живого состояния. Идентификаторы обязаны ссылаться на узлы нового конфига;
+        // служебные id и ownerId == fromId запрещены; значения четырёх измерений
+        // проходят существующий конструктор SocialRelation (кламп конечных, отказ
+        // NaN/±∞) — нормализация в сессии не дублируется. Отношения конструируются
+        // заранее и переиспользуются при применении: ошибка значений также случается
+        // ДО замены Graph/Engine/Actions. Политика пропуска несовместимых СТАРЫХ
+        // записей (attitudes/praises/etc.) не меняется — строгость касается новых списков.
+        ValidateObjectiveMembershipList(objectiveMemberships, newNodeIds);
+        var indirectRelationsToApply = ValidateIndirectRelationList(indirectRelations, newNodeIds);
 
         Graph = new DeepGraph();
         Actions = new ActionDictionary();
@@ -549,6 +834,27 @@ public sealed class SimulationSession
                 new SocialRelation(relation.Liking, relation.Dominance, relation.Familiarity, relation.Solidarity));
         }
 
+        // UI-контракты S1/S2 (§5.2): объективные членства — прямые рёбра MEMBER у самого
+        // субъекта (не KnowMembership и не косвенное ребро); косвенные отношения — рёбра
+        // from → to, хранящиеся у владельца (owner != from), без создания прямого
+        // отношения from → to. Повторные записи схлопываются существующим upsert
+        // DeepGraph по (owner, from, to, тип) — дублей после Reset не возникает.
+        // Порядок не мешает переносу MembershipBelief ниже: узлы уже созданы.
+        foreach (var membership in objectiveMemberships ?? Array.Empty<ObjectiveMembershipConfig>())
+        {
+            var subject = Graph.GetNode(membership.SubjectId)!;
+            var group = Graph.GetNode(membership.GroupId)!;
+            Graph.AddEdge(subject, new Edge(subject, group, MemberRelationship.Instance));
+        }
+
+        foreach (var (relationConfig, relationValue) in indirectRelationsToApply)
+        {
+            var owner = Graph.GetNode(relationConfig.OwnerId)!;
+            Graph.AddEdge(
+                owner,
+                new Edge(Graph.GetNode(relationConfig.FromId)!, Graph.GetNode(relationConfig.ToId)!, relationValue));
+        }
+
         // S1 reset_fix §2.1.4–5: перезасеять убеждения о членстве поверх конфигурации.
         // SeedKnowledge = ReceiveRumor на свежий движок: конкуренции нет (хранилище
         // пусто), запись принимается безусловно, метаданные Certainty/SourceId/Time
@@ -583,11 +889,19 @@ public sealed class SimulationSession
                 expectation.Role, new ActionId(expectation.ActionId), expectation.Expectedness);
         }
 
+        // UI-контракты §5.4: собранные совместимые убеждения — baseline знаний
+        // конфигурации. BuildEngineFromConfig перезасеивает ИМЕННО его в replay-движок
+        // (тот же ReceiveRumor, что использует SeedKnowledge) — replay из табличного
+        // конфига не собирает убеждения заново из пост-event состояния: позднее знание
+        // не просачивается в ранние точки графика. null новых списков = пустой список.
         _lastConfig = new SessionConfig(
             npcs, actions, attitudes, praises, initialRelations, objectIds,
             merits ?? Array.Empty<MeritConfig>(),
             npcRoles ?? Array.Empty<NpcRoleConfig>(),
-            roleExpectations ?? Array.Empty<RoleExpectationConfig>());
+            roleExpectations ?? Array.Empty<RoleExpectationConfig>(),
+            objectiveMemberships ?? Array.Empty<ObjectiveMembershipConfig>(),
+            indirectRelations ?? Array.Empty<IndirectRelationConfig>(),
+            membershipBeliefs);
     }
 
     /// <summary>
@@ -831,12 +1145,13 @@ public sealed class SimulationSession
         {
             // Откат к конфигу — отдельная запрошенная операция; валидация строк идёт против
             // свежего состояния, т.к. состав NPC после отката мог измениться. Объекты (этап B),
-            // merits (этап C) и роли/ожидания (подэтап S2) передаются конфигом — иначе
-            // reset/replay терял бы их.
+            // merits (этап C), роли/ожидания (подэтап S2) и членства/косвенные отношения
+            // (UI-контракты S1/S2) передаются конфигом — иначе reset/replay терял бы их.
             ResetPreservingConfig(
                 _lastConfig.Npcs, _lastConfig.Actions, _lastConfig.Attitudes,
                 _lastConfig.Praises, _lastConfig.InitialRelations, _lastConfig.Objects, _lastConfig.Merits,
-                _lastConfig.NpcRoles, _lastConfig.RoleExpectations);
+                _lastConfig.NpcRoles, _lastConfig.RoleExpectations,
+                _lastConfig.ObjectiveMemberships, _lastConfig.IndirectRelations);
             _emotionSamples.Clear();
             _lastEvents.Clear();
         }
@@ -851,7 +1166,14 @@ public sealed class SimulationSession
         }
 
         int skipCount = reset ? 0 : ComputeAppliedPrefixLength(events);
-        var eventsToApply = skipCount > 0 ? events.Skip(skipCount).ToList() : events;
+        // UI-контракты S1/S2 (§6.3 п.2): пары «строка — исходный индекс» индексируются
+        // ДО Skip/OrderBy/GroupBy — SourceIndex остаётся индексом полного исходного
+        // списка независимо от сортировки по времени и пропуска префикса.
+        var indexedEvents = events
+            .Select((row, index) => (Row: row, Index: index))
+            .Skip(skipCount)
+            .ToList();
+        var eventsToApply = indexedEvents;
 
         try
         {
@@ -865,6 +1187,7 @@ public sealed class SimulationSession
             workingEngine.MaxRumorsPerNpc = Engine.MaxRumorsPerNpc;
 
             var diagnostics = new List<string>();
+            var eventDiagnostics = new List<EventRunDiagnostics>();
             var newSamples = new List<EmotionSample>();
             int stepNumber = 0;
             // ADR-015: шаг = все события и наблюдения момента t. Группировка по времени и фазы —
@@ -872,14 +1195,15 @@ public sealed class SimulationSession
             // все восприятия момента (обновляют состояния), вторая — все наблюдения (читают уже
             // обновлённые состояния). OrderBy в LINQ стабилен: порядок равновременных шагов
             // на результат не влияет (пункт F аудита).
-            foreach (var moment in eventsToApply.OrderBy(r => r.Time).GroupBy(r => r.Time))
+            foreach (var moment in eventsToApply.OrderBy(p => p.Row.Time).GroupBy(p => p.Row.Time))
             {
                 workingEngine.BeginInteractionStep();
                 // НЕ finally (§8.4): при исключении внутри момента накопленные _stepDeltas
                 // не применяются как «успешный шаг» — временный движок выбрасывается целиком.
-                foreach (var row in moment.Where(r => r.Kind != StepKind.Observation))
+                foreach (var pair in moment.Where(p => p.Row.Kind != StepKind.Observation))
                 {
                     stepNumber++;
+                    var row = pair.Row;
                     switch (row.Kind)
                     {
                         case StepKind.Event:
@@ -904,10 +1228,16 @@ public sealed class SimulationSession
                             workingEngine.Perceive(
                                 row.PerceiverId, evt, row.Time, appraisalOverride,
                                 out var potential, out var roleTrace);
+                            // UI-контракты §6.1: то же единственное чтение состояния после
+                            // шага — и в семпл графика, и в структурированную диагностику.
+                            var emotionsAfter = workingEngine.GetState(row.PerceiverId).Emotions;
                             AddZeroAppraisalDiagnostics(workingEngine, working.Graph, diagnostics, stepNumber, row, potential);
                             AddGateDiagnostics(workingEngine, diagnostics, stepNumber, row, evt, potential, relationBefore);
                             AddRoleModulationDiagnostics(diagnostics, stepNumber, row, roleTrace);
-                            newSamples.Add(new EmotionSample(row.PerceiverId, row.Time, workingEngine.GetState(row.PerceiverId).Emotions));
+                            eventDiagnostics.Add(new EventRunDiagnostics(
+                                pair.Index, row.PerceiverId, row.AgentId, row.ActionId, row.PatientId, row.Time,
+                                potential, emotionsAfter, roleTrace));
+                            newSamples.Add(new EmotionSample(row.PerceiverId, row.Time, emotionsAfter));
                             break;
 
                         case StepKind.InformationTransfer:
@@ -925,11 +1255,11 @@ public sealed class SimulationSession
                     }
                 }
 
-                foreach (var row in moment.Where(r => r.Kind == StepKind.Observation))
+                foreach (var pair in moment.Where(p => p.Row.Kind == StepKind.Observation))
                 {
                     stepNumber++;
-                    workingEngine.ObserveExpression(row.PerceiverId, row.PatientId, row.Time);
-                    newSamples.Add(new EmotionSample(row.PerceiverId, row.Time, workingEngine.GetState(row.PerceiverId).Emotions));
+                    workingEngine.ObserveExpression(pair.Row.PerceiverId, pair.Row.PatientId, pair.Row.Time);
+                    newSamples.Add(new EmotionSample(pair.Row.PerceiverId, pair.Row.Time, workingEngine.GetState(pair.Row.PerceiverId).Emotions));
                 }
 
                 workingEngine.EndInteractionStep();
@@ -942,13 +1272,15 @@ public sealed class SimulationSession
             _emotionSamples.AddRange(newSamples);
             // Ровно одна копия применённых событий, и только после успешного прогона (§8.5).
             // Пропущенный префикс уже учтён в baseline/_lastEvents — дублировать его нельзя.
-            _lastEvents.AddRange(eventsToApply);
+            _lastEvents.AddRange(eventsToApply.Select(p => p.Row));
 
             var sb = new StringBuilder(BuildResultsSummary(RegisteredNpcIds));
             // Строка режима запуска («сброшено»/«накоплено») дописывается окном: с устранением
             // двойного сброса (Б1) сессия от окна всегда получает reset: false и не знает,
             // какую кнопку нажал пользователь.
-            return new RunResult(sb.ToString(), reset, null, diagnostics, skipCount);
+            // UI-контракты §6.3 п.5: структурированная диагностика публикуется только после
+            // полного успеха и атомарного коммита; при ошибке возвращается пустой список.
+            return new RunResult(sb.ToString(), reset, null, diagnostics, skipCount, eventDiagnostics);
         }
         catch (InvalidOperationException ex)
         {
@@ -1526,6 +1858,44 @@ public sealed class SimulationSession
             }
         }
 
+        // UI-контракты S1/S2 (§5.2 п.2): объективные членства и косвенные отношения
+        // воспроизводятся тем же способом, что и живой Reset, — replay из табличной
+        // конфигурации совпадает с обычным прогоном из той же конфигурации.
+        foreach (var membership in config.ObjectiveMemberships ?? Array.Empty<ObjectiveMembershipConfig>())
+        {
+            var subject = graph.GetNode(membership.SubjectId);
+            var group = graph.GetNode(membership.GroupId);
+            if (subject is null || group is null)
+            {
+                continue; // защита границы: конфиг согласован RemoveNpc/RemoveObject, но не молча падаем при ручной правке
+            }
+
+            graph.AddEdge(subject, new Edge(subject, group, MemberRelationship.Instance));
+        }
+
+        foreach (var indirect in config.IndirectRelations ?? Array.Empty<IndirectRelationConfig>())
+        {
+            var owner = graph.GetNode(indirect.OwnerId);
+            var from = graph.GetNode(indirect.FromId);
+            var to = graph.GetNode(indirect.ToId);
+            if (owner is null || from is null || to is null)
+            {
+                continue; // защита границы — см. выше
+            }
+
+            graph.AddEdge(owner, new Edge(from, to, new SocialRelation(indirect.Liking, indirect.Dominance, indirect.Familiarity, indirect.Solidarity)));
+        }
+
+        // UI-контракты §5.4: baseline знаний, зафиксированный живым Reset, перезасеивается
+        // в ЛОКАЛЬНЫЙ replay-движок тем же ReceiveRumor, который использует SeedKnowledge
+        // (SeedKnowledge самой сессии относится к живому Engine — здесь он неприменим).
+        // Используется именно зафиксированный при Reset baseline, а не пересбор из текущего
+        // пост-event Engine: позднее знание не просачивается в ранние точки графика.
+        foreach (var (ownerId, item) in config.MembershipBeliefSeed ?? Array.Empty<(int OwnerId, KnowledgeItem Item)>())
+        {
+            engine.ReceiveRumor(ownerId, item, item.Time);
+        }
+
         return engine;
     }
 
@@ -1672,7 +2042,10 @@ public sealed class SimulationSession
         IReadOnlyList<int>? Objects = null,
         IReadOnlyList<MeritConfig>? Merits = null,
         IReadOnlyList<NpcRoleConfig>? NpcRoles = null,
-        IReadOnlyList<RoleExpectationConfig>? RoleExpectations = null)
+        IReadOnlyList<RoleExpectationConfig>? RoleExpectations = null,
+        IReadOnlyList<ObjectiveMembershipConfig>? ObjectiveMemberships = null,
+        IReadOnlyList<IndirectRelationConfig>? IndirectRelations = null,
+        IReadOnlyList<(int OwnerId, KnowledgeItem Item)>? MembershipBeliefSeed = null)
     {
         public static SessionConfig Empty { get; } = new(
             Array.Empty<NpcConfig>(),
@@ -1683,6 +2056,9 @@ public sealed class SimulationSession
             Array.Empty<int>(),
             Array.Empty<MeritConfig>(),
             Array.Empty<NpcRoleConfig>(),
-            Array.Empty<RoleExpectationConfig>());
+            Array.Empty<RoleExpectationConfig>(),
+            Array.Empty<ObjectiveMembershipConfig>(),
+            Array.Empty<IndirectRelationConfig>(),
+            Array.Empty<(int OwnerId, KnowledgeItem Item)>());
     }
 }

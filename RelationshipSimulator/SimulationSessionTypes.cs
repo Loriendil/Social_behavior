@@ -43,22 +43,77 @@ public sealed record NpcRoleConfig(int NpcId, string Role);
 /// </summary>
 public sealed record RoleExpectationConfig(string Role, int ActionId, float Expectedness);
 
+/// <summary>
+/// Объективное членство как исходная конфигурация сценария (UI-контракты S1/S2,
+/// ADR-020 решение 4): прямое ребро `subject --MemberRelationship--> group`, хранящееся
+/// у самого субъекта. Это НЕ `MembershipBelief` (субъективное убеждение живёт отдельным
+/// путём `KnowMembership`/`SeedKnowledge` и фильтрацией Reset, ADR-020 решение 9) и НЕ
+/// замена `InitialRelationConfig` (прямое отношение между NPC).
+/// </summary>
+public sealed record ObjectiveMembershipConfig(int SubjectId, int GroupId);
+
+/// <summary>
+/// Косвенное отношение как исходная конфигурация сценария (UI-контракты S1/S2,
+/// ADR-020): ребро `from --SocialRelation--> to`, хранящееся у ВЛАДЕЛЬЦА `owner`
+/// (представление владельца об отношении двух других узлов, возможно ошибочное);
+/// обязательно `owner != from`. Не создаёт прямого отношения `from → to`.
+/// Значения проходят конструктор `SocialRelation` (кламп конечных, отказ NaN/±∞).
+/// </summary>
+public sealed record IndirectRelationConfig(
+    int OwnerId,
+    int FromId,
+    int ToId,
+    float Liking,
+    float Dominance,
+    float Familiarity,
+    float Solidarity);
+
 /// <summary>Один семпл эмоций NPC в момент времени (для графика во времени).</summary>
 public sealed record EmotionSample(int NpcId, float Time, EmotionVector Emotions);
+
+/// <summary>
+/// Структурированная диагностика одного фактически применённого шага `StepKind.Event`
+/// (UI-контракты S1/S2): снимается из того же единственного вызова `Perceive` рабочего
+/// прогона — без повторных `Perceive`, обращений к источнику желательности/ожиданий и
+/// пересчёта модели. `SourceIndex` — нулевой индекс строки в ИСХОДНОМ списке
+/// `IReadOnlyList<EventRow>`, переданном в конкретный `RunScenario`, до сортировки по
+/// времени и до пропуска префикса «Продолжить» (не stepNumber и не порядковый номер
+/// записи). `Potential` — негейтованный потенциал после модуляции личностью и
+/// `AddCompounds` (тот же, что получают текстовые gate/zero-appraisal диагностики);
+/// `EmotionsAfter` — состояние воспринимающего сразу после того же шага;
+/// `RoleTrace` — фактическая трассировка ролевой модуляции того же вызова.
+/// </summary>
+public sealed record EventRunDiagnostics(
+    int SourceIndex,
+    int PerceiverId,
+    int AgentId,
+    int ActionId,
+    int PatientId,
+    float Time,
+    EmotionVector Potential,
+    EmotionVector EmotionsAfter,
+    RoleModulationTrace RoleTrace);
 
 /// <summary>
 /// Результат RunScenario: текстовая сводка + признак сброса перед прогоном; Error — при исключении.
 /// Diagnostics (R6-B1) — пояснения к шагам прогона: нулевые attitude/praise воспринимающего
 /// (почему эмоции нулевые) и подпороговые потенциалы гейта возникновения (ADR-013, п. 8);
 /// пустой список, если диагностировать нечего.
+/// EventDiagnostics (UI-контракты S1/S2) — структурированные записи фактически
+/// применённых шагов `StepKind.Event` того же прогона; публикуются только при полном
+/// успехе, при ошибке — пустой список (частичные записи не публикуются).
 /// </summary>
-public sealed record RunResult(string Summary, bool ResetBeforeRun, string? Error, IReadOnlyList<string>? Diagnostics = null, int SkippedCount = 0)
+public sealed record RunResult(string Summary, bool ResetBeforeRun, string? Error, IReadOnlyList<string>? Diagnostics = null, int SkippedCount = 0, IReadOnlyList<EventRunDiagnostics>? EventDiagnostics = null)
 {
     public bool Success => Error is null;
 
     /// <summary>Диагностика нулевых эмоций; никогда не null (пустой список по умолчанию).</summary>
     public IReadOnlyList<string> Diagnostics { get; } =
         Diagnostics ?? (IReadOnlyList<string>)Array.Empty<string>();
+
+    /// <summary>Пошаговая диагностика применённых событий; никогда не null (пустой список при ошибке/отсутствии).</summary>
+    public IReadOnlyList<EventRunDiagnostics> EventDiagnostics { get; } =
+        EventDiagnostics ?? (IReadOnlyList<EventRunDiagnostics>)Array.Empty<EventRunDiagnostics>();
 
     /// <summary>
     /// Сколько строк таблицы пропущено как уже применённые (идемпотентное «Продолжить»,
