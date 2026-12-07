@@ -564,7 +564,13 @@ internal static class SnapshotValidator
 
             ValidateSigned(expectation.Expectedness, "roleExpectations", $"{where}, поле expectedness");
 
-            if (!seenKeys.Add((expectation.Role, expectation.ActionId)))
+            // Дубликат — по НОРМАЛИЗОВАННОЙ роли (Trim + регистронезависимо): Restore
+            // пропускает роль через NormalizeRoleName → Trim, поэтому записи («Police», 4,
+            // −0.8) и («police », 4, +0.6) неизбежно схлопнулись бы в один ключ таблицы —
+            // последнее значение молча перезаписало бы первое. Отклоняем ДО создания
+            // состояния, по образцу npc.Roles (спецификация S2 §4.2;
+            // TASK_GLM_role_incongruity_s2_snapshot_trim_fix.md §3.2).
+            if (!seenKeys.Add((expectation.Role.Trim(), expectation.ActionId)))
             {
                 throw Section("roleExpectations", $"{where}: дублирующаяся пара (role, actionId) — сравнение ролей регистронезависимое.");
             }

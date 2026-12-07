@@ -300,6 +300,29 @@ public class RoleIncongruitySnapshotTests
         Assert.Contains("дублирующаяся пара", ex.Message);
     }
 
+    [Fact]
+    public void Validate_Expectation_TrimmedCaseInsensitiveDuplicatePair_Rejected()
+    {
+        // Дефект, найденный приёмкой 7806473 (TASK_GLM_role_incongruity_s2_snapshot_trim_fix.md
+        // §3.1): «Police» и «police » различны ДО нормализации, но Restore пропускает роль
+        // через NormalizeRoleName → Trim, и обе записи неизбежно схлопываются в один ключ
+        // таблицы — последнее значение молча перезаписывает первое. Снапшот с такой парой
+        // обязан отклоняться ДО создания состояния (инвариант §3.2).
+        var snapshot = new SimulationSnapshot(
+            14, new[] { 1 }, Array.Empty<EdgeSnapshot>(),
+            new NpcSnapshot[] { V14Npc() },
+            Array.Empty<ActionSnapshot>(), null,
+            RoleExpectations: new[]
+            {
+                new RoleExpectationSnapshot("Police", 4, -0.8f),
+                new RoleExpectationSnapshot("police ", 4, 0.6f),
+            });
+
+        var ex = Assert.Throws<InvalidDataException>(() => SnapshotMapper.Restore(snapshot));
+        Assert.Contains("roleExpectations", ex.Message);
+        Assert.Contains("дублирующаяся пара", ex.Message);
+    }
+
     private static SimulationSnapshot ExpectationSnapshot(float expectedness) => new(
         14, new[] { 1 }, Array.Empty<EdgeSnapshot>(),
         new NpcSnapshot[] { V14Npc() },
