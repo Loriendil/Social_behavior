@@ -139,18 +139,20 @@ public class SnapshotEmotionVectorTests
     }
 
     [Fact]
-    public void Version14_IsRejectedWithPreviousMessage()
+    public void Version15_IsRejectedWithPreviousMessage()
     {
         // Тест переименован из Version9_IsRejectedWithPreviousMessage по §9
         // TASK_implementation_state_integrity_rev1.md, из Version10_... по этапу B
         // (ворота ObjectPerception, ADR-018), из Version11_... по
         // TASK_cleanup_pre_stageC_rev1.md (текущая версия 11) и из Version12_... по
         // этапу C (текущая версия 12 — merits и контекстные переопределения шага,
-        // ADR-019) и из Version13_... по подэтапу S1 (текущая версия 13 — сериализатор
-        // MembershipBelief и миграция, ADR-020): первая неподдерживаемая — 14.
+        // ADR-019), из Version13_... по подэтапу S1 (текущая версия 13 — сериализатор
+        // MembershipBelief и миграция, ADR-020) и из Version14_... по подэтапу S2
+        // (текущая версия 14 — roles/roleExpectations/activeAgentRole, ADR-021):
+        // первая неподдерживаемая — 15.
         const string json = """
         {
-          "version": 14,
+          "version": 15,
           "nodeIds": [],
           "edges": [],
           "npcs": [],
@@ -159,7 +161,7 @@ public class SnapshotEmotionVectorTests
         """;
 
         var ex = Assert.Throws<NotSupportedException>(() => SnapshotJson.Deserialize(json));
-        Assert.Equal("Версия снапшота 14 не поддерживается. Поддерживаемые версии: 1..13.", ex.Message);
+        Assert.Equal("Версия снапшота 15 не поддерживается. Поддерживаемые версии: 1..14.", ex.Message);
     }
 
     /// <summary>Проверяет, что состояние вне массива эмоций восстановлено идентично фикстуре.</summary>

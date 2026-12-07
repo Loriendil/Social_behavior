@@ -21,6 +21,73 @@ public sealed class NpcState
     public int EntityId { get; }
 
     /// <summary>
+    /// Набор социальных ролей NPC (подэтап S2, ADR-021; OCC-2e гл. 3, с. 57 — role-based
+    /// standards of performance, и гл. 4, с. 93–94 — роли несут ожидания о действиях).
+    /// Роль — конфигурационные данные персонажа, а не состояние динамики: задаётся
+    /// сценарием/редактором и переживает Reset/Replay через конфиг сессии. Сравнение
+    /// регистронезависимое (<see cref="StringComparer.OrdinalIgnoreCase"/>), хранение —
+    /// после <c>Trim()</c>; «Police», «police» и « police » — одна роль. При
+    /// <see cref="SocialDynamicsEngine.RemoveNpc"/> роли удаляются вместе с состоянием.
+    /// </summary>
+    private readonly HashSet<string> _roles = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Добавляет роль. null, пустая и пробельная строка отклоняются
+    /// (<see cref="ArgumentException"/>); повторное добавление той же роли в любом
+    /// регистре/с пробелами — идемпотентный no-op. Роль нормализуется <c>Trim()</c>.
+    /// </summary>
+    public void AddRole(string role)
+    {
+        var normalized = NormalizeRole(role);
+        _roles.Add(normalized);
+    }
+
+    /// <summary>
+    /// Удаляет роль (регистронезависимо, с нормализацией пробелов). Возвращает false,
+    /// если роли не было; null/пустая/пробельная строка отклоняются
+    /// <see cref="ArgumentException"/> — это не имя роли, а ошибка вызывающего кода.
+    /// </summary>
+    public bool RemoveRole(string role) => _roles.Remove(NormalizeRole(role));
+
+    /// <summary>Есть ли у NPC такая роль (регистронезависимо, с нормализацией пробелов).</summary>
+    public bool HasRole(string role) => _roles.Contains(NormalizeRole(role));
+
+    /// <summary>
+    /// Детерминированный снимок ролей, отсортированный по
+    /// <see cref="StringComparer.OrdinalIgnoreCase"/> (затем <see cref="StringComparer.Ordinal"/>
+    /// как полный tie-break) — для сериализации и отображения. Аллокация допустима: холодный путь.
+    /// </summary>
+    public IReadOnlyList<string> ToRolesSnapshot() =>
+        _roles
+            .OrderBy(r => r, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r, StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>Число ролей NPC — быстрый гейт для горячего пути A2 без аллокаций.</summary>
+    internal int RoleCount => _roles.Count;
+
+    /// <summary>
+    /// Внутренний доступ к множеству ролей для горячего пути A2 движка: итерация по
+    /// конкретному <see cref="HashSet{T}"/> использует struct-перечислитель — без аллокаций
+    /// в куче. Порядок итерации не детерминирован, но правило выбора роли (максимальный
+    /// |e|, при равенстве — нарушение, затем лексикографический минимум) не зависит от него.
+    /// </summary>
+    internal HashSet<string> RolesInternal => _roles;
+
+    private static string NormalizeRole(string role)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        var trimmed = role.Trim();
+        if (trimmed.Length == 0)
+        {
+            throw new ArgumentException(
+                "Имя роли не может быть пустым или состоять из одних пробелов.", nameof(role));
+        }
+
+        return trimmed;
+    }
+
+    /// <summary>
     /// Изменяемо (как и Emotions/LastUpdateTime — NpcState реестровая запись, а не immutable
     /// value-объект): редактор персонажей должен уметь менять личность уже созданного NPC.
     /// Сам Personality остаётся immutable-структурой — меняется лишь то, на какое значение

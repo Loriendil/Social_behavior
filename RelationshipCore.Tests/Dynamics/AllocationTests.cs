@@ -177,6 +177,68 @@ public class AllocationTests
             $"что больше бюджета {S1PerceiveBudgetBytes}.");
     }
 
+    [Fact]
+    public void Perceive_WithS2RoleHotPath_AllocatesWithinBudget()
+    {
+        // Подэтап S2 (ADR-021): горячий путь с активными ролями агента, встроенной
+        // RoleExpectationTable, ЯВНОЙ ActiveAgentRole и диагностической трассировкой
+        // (перегрузка с out RoleModulationTrace — value-тип, без аллокаций). Выбор роли
+        // и нормализация ожидаемости не создают объектов: lookup таблицы — словарный,
+        // трассировка — стек. Замерено локально 1376 байт/вызов (прежний Perceive-путь
+        // с записью знания очевидца и дельтой отношения + атрибуция при ненулевом praise);
+        // бюджет с ~2x запасом от замера, по политике набора.
+        const long S2PerceiveBudgetBytes = 2760;
+
+        var engine = CreateS2RoleEngine();
+        var evt = new GameEvent(2, new ActionId(2), 3, EventStatus.Occurred, 1f);
+        var overrideWithRole = new EventAppraisalOverride(activeAgentRole: "police");
+
+        for (int i = 0; i < WarmupIterations; i++)
+        {
+            engine.Perceive(1, evt, time: 0f, overrideWithRole, out _, out _);
+        }
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < MeasureIterations; i++)
+        {
+            engine.Perceive(1, evt, time: 0f, overrideWithRole, out _, out _);
+        }
+
+        long perCall = (GC.GetAllocatedBytesForCurrentThread() - before) / MeasureIterations;
+        Assert.True(
+            perCall < S2PerceiveBudgetBytes,
+            $"Perceive (S2: роли + таблица ожиданий + явная роль + трассировка) аллоцирует {perCall} байт на вызов, " +
+            $"что больше бюджета {S2PerceiveBudgetBytes}.");
+    }
+
+    // Движок S2: перцепиент 1, агент 2 с ролями «police» и «father» (явная — «police»),
+    // пациент 3. Встроенная таблица ожиданий содержит обе роли; praise ненулевой.
+    // MembershipBelief/косвенные кандидаты не подключены — изолируется только ролевой путь.
+    private static SocialDynamicsEngine CreateS2RoleEngine()
+    {
+        const int Perceiver = 1, Agent = 2, Patient = 3;
+        var graph = new DeepGraph();
+        var actions = new ActionDictionary();
+        var praiseAction = new ActionId(2);
+        actions.SetEffect(praiseAction, -0.6f);
+
+        var engine = new SocialDynamicsEngine(graph, actions);
+        foreach (var id in new[] { Perceiver, Agent, Patient })
+        {
+            graph.AddNode(new RelationshipCore.Nodes.Node(id));
+            engine.RegisterNpc(id);
+        }
+
+        var agent = engine.GetState(Agent);
+        agent.AddRole("police");
+        agent.AddRole("father");
+        engine.RoleExpectations.SetExpectedness("police", praiseAction, -0.8f);
+        engine.RoleExpectations.SetExpectedness("father", praiseAction, -0.9f);
+        engine.SetInitialRelation(Perceiver, Agent, new SocialRelation(0.6f, 0f, 0f, 0f));
+        engine.GetState(Perceiver).Appraisal.SetPraise(praiseAction, -0.6f);
+        return engine;
+    }
+
     // Движок S1: перцепиент 1, агенты/кандидаты 2 и 4, пациент 3, группы 5 и 6.
     // У перцепиента: симпатии к обоим агентам, два косвенных убеждения об отношении
     // кандидатов к пациенту, объективное членство в группе 5, убеждение о членстве

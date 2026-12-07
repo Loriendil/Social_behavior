@@ -49,5 +49,14 @@ public sealed class EventRow
     /// </summary>
     public float? PresumedDesirabilityForOther { get; set; }
 
+    /// <summary>
+    /// Контекстная роль агента (подэтап S2; только для шага Event): ожидаемость действия
+    /// оценивается только по ней (Origin = Explicit) — работает при нескольких ролях
+    /// агента, ошибочной атрибуции и UnknownAgent («неизвестный в форме»). null —
+    /// автоматический перебор ролей зарегистрированного агента (A2). Пустая/пробельная
+    /// строка отклоняется валидацией сценария; отсутствие роли кодируется null.
+    /// </summary>
+    public string? ActiveAgentRole { get; set; }
+
     public float Time { get; set; }
 }

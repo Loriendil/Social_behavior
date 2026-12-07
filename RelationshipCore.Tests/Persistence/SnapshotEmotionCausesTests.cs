@@ -71,10 +71,12 @@ public class SnapshotEmotionCausesTests
         {
             Version = 7,
             // Этап C: поля версии 12 (merits) тоже снимаются — по тому же правилу §10.8.
-            Npcs = current.Npcs.Select(n => n with { EmotionCauses = null, Merits = null }).ToList(),
+            Npcs = current.Npcs.Select(n => n with { EmotionCauses = null, Merits = null, Roles = null }).ToList(),
             Edges = current.Edges.Select(e => e with { Initial = null, MaxHistory = null }).ToList(),
             // Поля версии 11 тоже снимаются: валидатор отклоняет данные вопреки версии (§10.8).
             MaxRumorsPerNpc = null,
+            // Подэтап S2: секция roleExpectations версии 14 снимается тем же правилом §10.8.
+            RoleExpectations = null,
         };
 
         var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(SnapshotJson.Serialize(legacy)));

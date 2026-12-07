@@ -29,6 +29,20 @@ public sealed record MeritConfig(int OwnerId, int TargetEntityId, float Value);
 /// <summary>Начальное отношение FromId → ToId между NPC (SocialRelation).</summary>
 public sealed record InitialRelationConfig(int FromId, int ToId, float Liking, float Dominance, float Familiarity, float Solidarity);
 
+/// <summary>
+/// Социальная роль NPC (подэтап S2, ADR-021): конфигурационные данные сценария —
+/// переживают Reset/Replay через конфиг сессии. Роль нормализуется Trim'ом у ядра
+/// (NpcState.AddRole), сравнение регистронезависимое.
+/// </summary>
+public sealed record NpcRoleConfig(int NpcId, string Role);
+
+/// <summary>
+/// Ролевое ожидание (подэтап S2, ADR-021): ожидаемость действия ∈ [-1,1] для носителя
+/// роли — разделяемая социальная норма [П]. Конфигурационные данные сценария: норма
+/// валидируется и клампится ядром (RoleExpectationTable.SetExpectedness).
+/// </summary>
+public sealed record RoleExpectationConfig(string Role, int ActionId, float Expectedness);
+
 /// <summary>Один семпл эмоций NPC в момент времени (для графика во времени).</summary>
 public sealed record EmotionSample(int NpcId, float Time, EmotionVector Emotions);
 

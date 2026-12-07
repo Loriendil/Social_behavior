@@ -15,7 +15,16 @@ namespace RelationshipCore.Persistence;
 public static class SnapshotMapper
 {
     /// <summary>
-    /// Текущая версия формата снапшота. Версия 13 (подэтап S1 «O'Connor-синергия», ADR-020):
+    /// Текущая версия формата снапшота. Версия 14 (подэтап S2 «Роли и Incongruity»,
+    /// ADR-021): <see cref="NpcSnapshot"/> получил <c>roles</c> — социальные роли NPC,
+    /// <see cref="SimulationSnapshot"/> — секцию <c>roleExpectations</c> (разделяемые
+    /// нормы <c>RoleExpectationTable</c>), <see cref="EventSnapshot"/> — контекстную
+    /// <c>activeAgentRole</c> шага события. Сортировка событий дополнена связкой
+    /// <c>ThenBy(ActiveAgentRole, OrdinalIgnoreCase).ThenBy(ActiveAgentRole, Ordinal)</c>
+    /// для детерминизма при ролях, различающихся регистром. Снапшоты версий 1–13 с этими
+    /// полями отклоняются <see cref="SnapshotValidator"/> как данные, противоречащие своей
+    /// версии; чтение v1–v13 — с пустыми ролями/ожиданиями и ActiveAgentRole = null.
+    /// Версия 13 (подэтап S1 «O'Connor-синергия», ADR-020):
     /// новых СЕКЦИЙ нет — регистрируется сериализатор субъективного убеждения о членстве
     /// <c>MembershipBelief</c> (дискриминатор <c>"MembershipBelief"</c>, обязательное булево
     /// <c>isMember</c>); дискриминатор <c>"Member"</c> объективного MemberRelationship
@@ -51,7 +60,7 @@ public static class SnapshotMapper
     /// Версия 7 (R6-A1): новых полей нет, но секция <c>rumors</c> содержит и знание из первых
     /// рук (записи очевидцев событий с <c>sourceId == ownerId</c> и <c>certainty == 1</c>).
     /// </summary>
-    public const int CurrentVersion = 13;
+    public const int CurrentVersion = 14;
 
     /// <summary>
     /// Захватывает полное состояние <paramref name="engine"/> в сериализуемый снапшот.
@@ -126,9 +135,22 @@ public static class SnapshotMapper
             // события, различающиеся только override, получают стабильный порядок.
             .ThenBy(e => e.Deservingness)
             .ThenBy(e => e.PresumedDesirabilityForOther)
+            // Подэтап S2 (R3): контекстная роль агента замыкает ключ дальше —
+            // «Police»/«police» получают стабильный порядок (Ordinal tie-break).
+            .ThenBy(e => e.ActiveAgentRole, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(e => e.ActiveAgentRole, StringComparer.Ordinal)
             .ToList();
 
-        return new SimulationSnapshot(CurrentVersion, nodeIds, edges, npcs, actions, rumors, orderedEvents, engine.Thresholds, engine.MaxRumorsPerNpc);
+        // Подэтап S2: разделяемые ролевые нормы движка — детерминированный порядок
+        // по (OrdinalIgnoreCase роли, actionId); внешние источники ожиданий —
+        // исполняемые сервисы и не сериализуются.
+        var roleExpectations = engine.RoleExpectations.ToSnapshot()
+            .Select(e => new RoleExpectationSnapshot(e.Role, e.ActionId, e.Expectedness))
+            .ToList();
+
+        return new SimulationSnapshot(
+            CurrentVersion, nodeIds, edges, npcs, actions, rumors, orderedEvents, engine.Thresholds,
+            engine.MaxRumorsPerNpc, roleExpectations);
     }
 
     /// <summary>
@@ -139,6 +161,9 @@ public static class SnapshotMapper
     /// (этап C) для восстановленного движка; null — стандартный
     /// <see cref="EngineDesirabilitySource.Default"/>. Сам источник — исполняемый сервис и
     /// в снапшот не сериализуется.
+    /// <paramref name="customRoleExpectationSource"/> — пользовательский источник ролевых
+    /// ожиданий (подэтап S2); null — встроенная таблица восстановленного движка (никогда
+    /// не таблица прежнего движка — утечка ссылки исключена). В снапшот не сериализуется.
     /// </summary>
     /// <remarks>
     /// Снапшот сначала проходит явную валидацию (§10
@@ -147,7 +172,10 @@ public static class SnapshotMapper
     /// восстановление симметрично захвату — если в исходном состоянии NPC был зарегистрирован,
     /// но узла в графе не было (или наоборот), так и остаётся.
     /// </remarks>
-    public static SnapshotRestored Restore(SimulationSnapshot snapshot, IDesirabilitySource? desirabilitySource = null)
+    public static SnapshotRestored Restore(
+        SimulationSnapshot snapshot,
+        IDesirabilitySource? desirabilitySource = null,
+        IRoleExpectationSource? customRoleExpectationSource = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         // Валидация и здесь, а не только в SnapshotJson.Deserialize: снапшот может быть
@@ -251,10 +279,30 @@ public static class SnapshotMapper
             engine.DesirabilitySource = desirabilitySource;
         }
 
+        // Подэтап S2: внешний источник ролевых ожиданий — тот же контракт исполняемого
+        // сервиса; null оставляет движок на собственной встроенной таблице (восстановленной
+        // из roleExpectations ниже) — не на таблице какого-либо прежнего движка.
+        if (customRoleExpectationSource is not null)
+        {
+            engine.CustomRoleExpectationSource = customRoleExpectationSource;
+        }
+
         // Снапшот v11: лимит слухов движка; в версиях 1–10 поля нет — умолчание 256.
         if (snapshot.MaxRumorsPerNpc is int maxRumors)
         {
             engine.MaxRumorsPerNpc = maxRumors;
+        }
+
+        // Снапшот v14 (подэтап S2): разделяемые ролевые нормы движка. Версии 1–13 секции
+        // не содержат — читаются как «норм нет». Ссылочную целостность actionId с
+        // snapshot.Actions не проверяем: ActionDictionary разреженный, чисто атрибутивные
+        // действия без записи в нём валидны (спецификация S2 §4.2, отказ от R2).
+        if (snapshot.RoleExpectations is not null)
+        {
+            foreach (var expectation in snapshot.RoleExpectations)
+            {
+                engine.RoleExpectations.SetExpectedness(expectation.Role, new ActionId(expectation.ActionId), expectation.Expectedness);
+            }
         }
 
         foreach (var npc in snapshot.Npcs.OrderBy(n => n.EntityId))
@@ -305,6 +353,17 @@ public static class SnapshotMapper
             {
                 state.ExpressionFilter = RestoreExpressionFilter(npc.ExpressionFilter);
             }
+
+            // Снапшот v14 (подэтап S2): социальные роли NPC. Версии 1–13 поля не содержат —
+            // читаются как «ролей нет». AddRole нормализует и идемпотентен; дубли/пустые
+            // строки уже отклонены валидацией.
+            if (snapshot.Version >= 14 && npc.Roles is not null)
+            {
+                foreach (var role in npc.Roles)
+                {
+                    state.AddRole(role);
+                }
+            }
         }
 
         if (snapshot.Version >= 2 && snapshot.Rumors is not null)
@@ -331,6 +390,9 @@ public static class SnapshotMapper
                 // Этап C: контекстные переопределения замыкают ключ (симметрично Capture).
                 .ThenBy(e => e.Deservingness)
                 .ThenBy(e => e.PresumedDesirabilityForOther)
+                // Подэтап S2 (R3): контекстная роль агента — симметрично Capture.
+                .ThenBy(e => e.ActiveAgentRole, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(e => e.ActiveAgentRole, StringComparer.Ordinal)
                 .ToList()
             : Array.Empty<EventSnapshot>();
 
@@ -342,6 +404,7 @@ public static class SnapshotMapper
         // Старые EventSnapshot создавались только от Dc (status по умолчанию Occurred,
         // certainty = 1). Если Dc не соответствует Occurred, восстанавливаем статус из Dc.
         // Этап C: контекстные переопределения переносятся в нормализованную запись без потерь.
+        // Подэтап S2: ActiveAgentRole переносится той же гарантией (спецификация §4.1).
         if (e.Status == EventStatus.Occurred && e.Certainty == 1f && MathF.Abs(e.Dc - 1f) > 1e-6f)
         {
             var (status, certainty) = GameEvent.MapLegacyDc(e.Dc);
@@ -349,13 +412,13 @@ public static class SnapshotMapper
             return new EventSnapshot(
                 e.PerceiverId, e.AgentId, e.ActionId, e.PatientId,
                 GameEvent.ComputeDc(status, certainty), e.Time, status, certainty, e.Kind,
-                e.Deservingness, e.PresumedDesirabilityForOther);
+                e.Deservingness, e.PresumedDesirabilityForOther, e.ActiveAgentRole);
         }
 
         return new EventSnapshot(
             e.PerceiverId, e.AgentId, e.ActionId, e.PatientId,
             GameEvent.ComputeDc(e.Status, e.Certainty), e.Time, e.Status, e.Certainty, e.Kind,
-            e.Deservingness, e.PresumedDesirabilityForOther);
+            e.Deservingness, e.PresumedDesirabilityForOther, e.ActiveAgentRole);
     }
 
     private static RumorSnapshot ToRumorSnapshot(int ownerId, KnowledgeItem item) =>
@@ -452,7 +515,10 @@ public static class SnapshotMapper
             state.Appraisal.ToMeritsSnapshot()
                 .Select(kv => new MeritSnapshot(kv.Key, kv.Value))
                 .OrderBy(m => m.TargetEntityId)
-                .ToList());
+                .ToList(),
+            // Подэтап S2: роли NPC, отсортированные OrdinalIgnoreCase (полный tie-break —
+            // Ordinal; множество ролей регистронезависимо уникально, стадия защитная).
+            state.ToRolesSnapshot());
     }
 
     private static EmotionVector ToEmotionVector(IReadOnlyList<float> values)

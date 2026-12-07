@@ -28,7 +28,8 @@ public sealed record SimulationSnapshot(
     [property: JsonPropertyName("rumors")] IReadOnlyList<RumorSnapshot>? Rumors,
     [property: JsonPropertyName("events")] IReadOnlyList<EventSnapshot>? Events = null,
     [property: JsonPropertyName("thresholds")] EmotionThresholds? Thresholds = null,
-    [property: JsonPropertyName("maxRumorsPerNpc")] int? MaxRumorsPerNpc = null);
+    [property: JsonPropertyName("maxRumorsPerNpc")] int? MaxRumorsPerNpc = null,
+    [property: JsonPropertyName("roleExpectations")] IReadOnlyList<RoleExpectationSnapshot>? RoleExpectations = null);
 
 /// <summary>
 /// Сериализуемое представление одного ребра (прямого или косвенного).
@@ -85,6 +86,11 @@ public sealed record EdgeSnapshot(
 /// отсортированы по targetEntityId. В версиях 1–11 поле отсутствует — читается как «нет
 /// оценок заслуженности».
 /// </param>
+/// <param name="Roles">
+/// Социальные роли NPC (с версии 14, подэтап S2): нормализованные (Trim) строки,
+/// отсортированы по <see cref="StringComparer.OrdinalIgnoreCase"/>. В версиях 1–13 поле
+/// отсутствует — читается как «ролей нет».
+/// </param>
 public sealed record NpcSnapshot(
     [property: JsonPropertyName("entityId")] int EntityId,
     [property: JsonPropertyName("extraversion")] float Extraversion,
@@ -95,7 +101,8 @@ public sealed record NpcSnapshot(
     [property: JsonPropertyName("praises")] IReadOnlyList<PraiseSnapshot> Praises,
     [property: JsonPropertyName("emotionCauses")] IReadOnlyList<int?>? EmotionCauses = null,
     [property: JsonPropertyName("expressionFilter")] ExpressionFilterSnapshot? ExpressionFilter = null,
-    [property: JsonPropertyName("merits")] IReadOnlyList<MeritSnapshot>? Merits = null);
+    [property: JsonPropertyName("merits")] IReadOnlyList<MeritSnapshot>? Merits = null,
+    [property: JsonPropertyName("roles")] IReadOnlyList<string>? Roles = null);
 
 /// <summary>
 /// Сериализованная форма фильтра выражения (снапшот v11). Поддерживаются два встроенных
@@ -123,6 +130,19 @@ public sealed record MeritSnapshot(
 public sealed record PraiseSnapshot(
     [property: JsonPropertyName("actionId")] int ActionId,
     [property: JsonPropertyName("value")] float Value);
+
+/// <summary>
+/// Ролевое ожидание (подэтап S2, с версии 14): ожидаемость действия ∈ [-1,1] для носителя
+/// роли — разделяемая социальная норма [П]. Роль нормализована Trim'ом; записи отсортированы
+/// по (OrdinalIgnoreCase роли, actionId). Ссылочная целостность с <c>snapshot.Actions</c>
+/// НЕ проверяется: ActionDictionary — необязательный разреженный словарь объективных
+/// эффектов, чисто атрибутивное действие без записи в нём валидно (по образцу
+/// PraiseSnapshot, спецификация S2 §4.2).
+/// </summary>
+public sealed record RoleExpectationSnapshot(
+    [property: JsonPropertyName("role")] string Role,
+    [property: JsonPropertyName("actionId")] int ActionId,
+    [property: JsonPropertyName("expectedness")] float Expectedness);
 
 /// <summary>Объективный эффект действия в словаре игры.</summary>
 public sealed record ActionSnapshot(
@@ -176,6 +196,11 @@ public sealed record RumorSnapshot(
 /// этап C; только для <see cref="StepKind.Event"/>): null — effect действия, явный
 /// <c>0</c> — осознанная нейтральность для другого.
 /// </param>
+/// <param name="ActiveAgentRole">
+/// Контекстная роль агента (с версии 14, подэтап S2; только для <see cref="StepKind.Event"/>):
+/// ожидаемость действия оценивается только по ней (Origin = Explicit). null — автоматический
+/// перебор ролей зарегистрированного агента (A2). Нормализована Trim'ом.
+/// </param>
 public sealed record EventSnapshot(
     [property: JsonPropertyName("perceiverId")] int PerceiverId,
     [property: JsonPropertyName("agentId")] int AgentId,
@@ -187,4 +212,5 @@ public sealed record EventSnapshot(
     [property: JsonPropertyName("certainty")] float Certainty = 1f,
     [property: JsonPropertyName("kind")] StepKind Kind = StepKind.Event,
     [property: JsonPropertyName("deservingness")] float? Deservingness = null,
-    [property: JsonPropertyName("presumedDesirabilityForOther")] float? PresumedDesirabilityForOther = null);
+    [property: JsonPropertyName("presumedDesirabilityForOther")] float? PresumedDesirabilityForOther = null,
+    [property: JsonPropertyName("activeAgentRole")] string? ActiveAgentRole = null);

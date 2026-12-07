@@ -5,6 +5,9 @@ using RelationshipCore.Graphs;
 using RelationshipCore.Groups;
 using RelationshipCore.Learning;
 using RelationshipCore.Nodes;
+// Подэтап S2: статический импорт нормализации ожидаемости — свойство движка
+// RoleExpectations (имя зафиксировано спецификацией) затеняет одноимённый класс-хелпер.
+using static RelationshipCore.Dynamics.RoleExpectations;
 
 namespace RelationshipCore.Simulation;
 
@@ -82,6 +85,35 @@ public sealed class SocialDynamicsEngine
             _maxRumorsPerNpc = value;
         }
     }
+
+    /// <summary>
+    /// Встроенная таблица ролевых ожиданий движка (подэтап S2, ADR-021): разделяемые
+    /// социальные нормы [П] — сериализуется в снапшот v14 и переживает Capture/Restore.
+    /// Принадлежит ЭТОМУ движку: пересоздание движка создаёт новую таблицу, содержимое
+    /// сессия пересоздаёт из конфига — ссылки на таблицу выброшенного движка не утекают.
+    /// Отдельна от Ochs-таблицы <see cref="SocialRoleTable"/> (спецификация S2 §2.2).
+    /// </summary>
+    public RoleExpectationTable RoleExpectations { get; } = new();
+
+    private IRoleExpectationSource? _customRoleExpectationSource;
+
+    /// <summary>
+    /// Пользовательский источник ролевых ожиданий (подэтап S2, ADR-021): например,
+    /// субъективные нормы конкретных наблюдателей (per-perceiver) или BDI-модель.
+    /// null (умолчание) — используется <see cref="RoleExpectations"/> ЭТОГО движка,
+    /// что исключает утечку ссылки на таблицу выброшенного движка. Исполняемый сервис:
+    /// в снапшот не сериализуется, пробрасывается сессией во все создаваемые движки
+    /// и через опциональный параметр <see cref="Persistence.SnapshotMapper.Restore"/>.
+    /// </summary>
+    public IRoleExpectationSource? CustomRoleExpectationSource
+    {
+        get => _customRoleExpectationSource;
+        set => _customRoleExpectationSource = value;
+    }
+
+    /// <summary>Фактический источник ожиданий: внешний, если задан, иначе встроенная таблица.</summary>
+    private IRoleExpectationSource EffectiveRoleExpectationSource =>
+        _customRoleExpectationSource ?? RoleExpectations;
 
     /// <summary>
     /// Все зарегистрированные NPC в порядке возрастания EntityId. Метод (не свойство), т.к.
@@ -914,24 +946,95 @@ public sealed class SocialDynamicsEngine
     /// потенциала (по образцу перегрузки без override).
     /// </summary>
     public void Perceive(int perceiverId, GameEvent evt, float time, EventAppraisalOverride appraisalOverride, out EmotionVector potential)
-        => potential = PerceiveCore(perceiverId, evt, time, appraisalOverride, recordKnowledge: true);
+        => potential = PerceiveCore(perceiverId, evt, time, appraisalOverride, recordKnowledge: true).Potential;
 
-    private EmotionVector PerceiveCore(int perceiverId, GameEvent evt, float time, EventAppraisalOverride appraisalOverride, bool recordKnowledge)
+    /// <summary>
+    /// Диагностическая перегрузка (подэтап S2, ADR-021): возвращает вместе с потенциалом
+    /// трассировку ролевой модуляции атрибуции — выбранную роль, её происхождение
+    /// (Explicit/A2), нормализованное e, базальную p = |praise| и применённый p_mod.
+    /// Трассировка формируется за тот же единственный проход вычисления события
+    /// (инвариант спецификации S2 §3.3): источник ожиданий не вызывается повторно,
+    /// A2 не выполняется второй раз, p_mod не пересчитывается. Прежние перегрузки
+    /// сохраняют сигнатуры и отбрасывают trace. Value-тип — без аллокаций в куче.
+    /// </summary>
+    public void Perceive(
+        int perceiverId,
+        GameEvent evt,
+        float time,
+        EventAppraisalOverride appraisalOverride,
+        out EmotionVector potential,
+        out RoleModulationTrace roleTrace)
+    {
+        var result = PerceiveCore(perceiverId, evt, time, appraisalOverride, recordKnowledge: true);
+        potential = result.Potential;
+        roleTrace = result.RoleTrace;
+    }
+
+    /// <summary>Результат <see cref="PerceiveCore"/>: потенциал события + трассировка ролевой модуляции S2.</summary>
+    private readonly struct PerceiveResult
+    {
+        public PerceiveResult(EmotionVector potential, RoleModulationTrace roleTrace)
+        {
+            Potential = potential;
+            RoleTrace = roleTrace;
+        }
+
+        public EmotionVector Potential { get; }
+        public RoleModulationTrace RoleTrace { get; }
+    }
+
+    private PerceiveResult PerceiveCore(int perceiverId, GameEvent evt, float time, EventAppraisalOverride appraisalOverride, bool recordKnowledge)
     {
         var perceiver = GetState(perceiverId);
         DecayToTime(perceiver, time);
+
+        // Подэтап S2 (ADR-020/021): выбор эффективного ожидания роли агента выполняется
+        // ДО построения контекста — движок знает реестр NPC и роли агента, источник
+        // ожиданий вызывается ровно за один проход (спецификация S2 §2.3: допускается
+        // вычисление до активной ветви атрибуции — при evt.AgentId != NoAgent).
+        // Явная ActiveAgentRole оценивается только она (Origin = Explicit) — работает
+        // при UnknownAgent и ошибочной атрибуции; иначе A2 по всем ролям опознанного
+        // зарегистрированного агента (включая agent == perceiver). NoAgent атрибуции
+        // не имеет — выбор пропускается целиком.
+        string? selectedRole = null;
+        var roleOrigin = RoleExpectationOrigin.None;
+        float roleExpectedness = 0f;
+        if (evt.AgentId != GameEvent.NoAgent)
+        {
+            var expectationSource = EffectiveRoleExpectationSource;
+            if (appraisalOverride.ActiveAgentRole is not null)
+            {
+                roleExpectedness = NormalizeExpectedness(
+                    expectationSource.GetExpectedness(perceiverId, appraisalOverride.ActiveAgentRole, evt.Action));
+                selectedRole = appraisalOverride.ActiveAgentRole;
+                roleOrigin = RoleExpectationOrigin.Explicit;
+            }
+            else if (evt.HasIdentifiedAgent &&
+                     _npcs.TryGetValue(evt.AgentId, out var agentState) &&
+                     agentState.RoleCount > 0)
+            {
+                SelectRoleByExpectation(
+                    perceiverId, agentState, evt.Action, expectationSource,
+                    out selectedRole, out roleExpectedness);
+                if (selectedRole is not null)
+                {
+                    roleOrigin = RoleExpectationOrigin.A2;
+                }
+            }
+        }
 
         // Единая оценка желательности через источник (этап C): фактический тип пациента —
         // из реестра движка, а не из предположения вызывающего. Подэтап S1 (ADR-020):
         // движок подключает адаптеры живых зависимостей — источник косвенных убеждений
         // (ветвь Fortunes о третьих лицах) и предвычисленную силу когнитивной единицы
         // «формальное Я» для Pride/SelfReproach; stateless-синглон движка не захватывает.
+        // Подэтап S2: roleExpectedness — предвычисленное выше ожидание выбранной роли.
         var attitudeSource = new EngineAttitudeSource(this, perceiverId, perceiver.Appraisal);
         bool patientIsNpc = _npcs.ContainsKey(evt.PatientId);
         float cognitiveUnitStrength = ComputeCognitiveUnitStrengthIfActive(perceiver, evt);
         var context = new DesirabilityContext(
             evt, perceiverId, patientIsNpc, Actions, attitudeSource, perceiver.Appraisal, appraisalOverride,
-            new EngineIndirectBeliefSource(this), cognitiveUnitStrength);
+            new EngineIndirectBeliefSource(this), cognitiveUnitStrength, roleExpectedness);
         var stimulusResult = EmotionRules.ComputeStimulusDetailed(in context, DesirabilitySource);
         var stimulus = stimulusResult.Stimulus;
         var triggered = PersonalityRules.Modulate(perceiver.Personality, stimulus);
@@ -996,7 +1099,78 @@ public sealed class SocialDynamicsEngine
             RecordFirsthandKnowledge(perceiverId, evt, time);
         }
 
-        return triggered;
+        // Трассировка S2: движок комбинирует свой выбор роли (selectedRole/origin/e) с
+        // фактическим результатом ветви атрибуции из ComputeStimulusDetailed. IsApplied
+        // строго отражает активную ветвь (спецификация S2 §3.3 п. 1): при неактивной
+        // атрибуции ожидание могло быть вычислено, но модуляция не применялась.
+        var roleTrace = new RoleModulationTrace(
+            selectedRole, roleOrigin, roleExpectedness,
+            stimulusResult.AttributionBase, stimulusResult.AttributionModulated, stimulusResult.AttributionActive);
+
+        return new PerceiveResult(triggered, roleTrace);
+    }
+
+    /// <summary>
+    /// Автоматический перебор ролей агента (A2, подэтап S2, спецификация §2.3): все роли
+    /// зарегистрированного агента в одном проходе без LINQ-аллокаций; каждый ответ источника
+    /// немедленно нормализуется (B2) ДО проверки нуля и сравнений — невалидное значение
+    /// не-первой роли не может быть пропущено. Роли с e = 0 пропускаются; побеждает роль
+    /// с максимальным |e|; при равных модулях — нарушение (e &lt; 0); при равных значении и
+    /// знаке — лексикографически меньшая роль (OrdinalIgnoreCase, затем Ordinal), поэтому
+    /// результат не зависит от порядка итерации множества. selectedRole — существующая
+    /// ссылка на строку из множества ролей агента (без новой строки); null — ненулевых
+    /// ожиданий нет.
+    /// </summary>
+    private static void SelectRoleByExpectation(
+        int perceiverId,
+        NpcState agentState,
+        ActionId action,
+        IRoleExpectationSource source,
+        out string? selectedRole,
+        out float expectedness)
+    {
+        string? bestRole = null;
+        float bestValue = 0f, bestAbs = 0f;
+        foreach (var role in agentState.RolesInternal)
+        {
+            float value = NormalizeExpectedness(
+                source.GetExpectedness(perceiverId, role, action));
+            if (value == 0f)
+            {
+                continue;
+            }
+
+            float abs = MathF.Abs(value);
+            if (bestRole is null || IsBetterCandidate(abs, value, role, bestAbs, bestValue, bestRole))
+            {
+                bestRole = role;
+                bestValue = value;
+                bestAbs = abs;
+            }
+        }
+
+        selectedRole = bestRole;
+        expectedness = bestValue;
+    }
+
+    /// <summary>Tie-break A2: больший |e|; при равенстве — нарушение (e &lt; 0); при равенстве значения и знака — лексикографически меньшая роль.</summary>
+    private static bool IsBetterCandidate(float abs, float value, string role, float bestAbs, float bestValue, string bestRole)
+    {
+        if (abs != bestAbs)
+        {
+            return abs > bestAbs;
+        }
+
+        if (value > 0f != bestValue > 0f)
+        {
+            return value < 0f; // равные модули: нарушение ожидания предпочтительнее конгруэнтности
+        }
+
+        // Равные значение и знак: детерминизм — лексикографически меньшая роль.
+        // OrdinalIgnoreCase-стадия различает все роли множества (оно регистронезависимо
+        // уникально); Ordinal-стадия — защитный полный tie-break по букве спецификации.
+        int ignoreCase = string.Compare(role, bestRole, StringComparison.OrdinalIgnoreCase);
+        return ignoreCase != 0 ? ignoreCase < 0 : string.CompareOrdinal(role, bestRole) < 0;
     }
 
     /// <summary>

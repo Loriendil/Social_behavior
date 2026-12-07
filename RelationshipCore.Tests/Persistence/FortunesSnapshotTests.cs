@@ -43,7 +43,8 @@ public class FortunesSnapshotTests
 
         var snapshot = SnapshotMapper.Capture(engine, new[] { step });
 
-        Assert.Equal(13, snapshot.Version);
+        // Версия поднята до 14 подэтапом S2 (roles/roleExpectations/activeAgentRole, ADR-021).
+        Assert.Equal(14, snapshot.Version);
         var merits = Assert.Single(snapshot.Npcs, n => n.EntityId == 1).Merits;
         Assert.NotNull(merits);
         Assert.Equal(2, merits!.Count);

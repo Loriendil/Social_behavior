@@ -177,7 +177,7 @@ public class SnapshotHistoryTests
     }
 
     [Fact]
-    public void CurrentVersion_Is13()
+    public void CurrentVersion_Is14()
     {
         // Страж против самовольного поднятия версии формата снапшота (TASK_history_core.md, §2.2).
         // Поднята до 8 намеренно: покомпонентная причина эмоции (ADR-016,
@@ -190,7 +190,9 @@ public class SnapshotHistoryTests
         // намеренно: merits NPC и контекстные переопределения шага события (этап C,
         // ADR-019, TASK_GLM_stageC_fortunes_rev1.md). Поднята до 13 намеренно: сериализатор
         // MembershipBelief и миграция косвенных MemberRelationship (подэтап S1, ADR-020,
-        // TASK_GLM_oconnor_synergy_s1.md).
-        Assert.Equal(13, SnapshotMapper.CurrentVersion);
+        // TASK_GLM_oconnor_synergy_s1.md). Поднята до 14 намеренно: roles NPC, секция
+        // roleExpectations и activeAgentRole шага (подэтап S2, ADR-021,
+        // TASK_GLM_role_incongruity_s2.md).
+        Assert.Equal(14, SnapshotMapper.CurrentVersion);
     }
 }

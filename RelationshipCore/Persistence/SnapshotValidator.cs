@@ -73,6 +73,13 @@ internal static class SnapshotValidator
             throw Section("maxRumorsPerNpc", "лимит слухов не может быть отрицательным.");
         }
 
+        // Подэтап S2 (ADR-021): секция ролевых ожиданий появилась в версии 14 — данные
+        // вопреки воротам не исчезают молча. Проверки самой секции — ниже, после общих.
+        if (snapshot.RoleExpectations is not null && version < 14)
+        {
+            throw Section("roleExpectations", $"секция появилась в версии 14, но файл помечен версией {version}.");
+        }
+
         // §10.7: служебные идентификаторы недопустимы как реальные узлы (симметрично Capture).
         ValidateNodeIds(snapshot.NodeIds);
 
@@ -93,6 +100,11 @@ internal static class SnapshotValidator
         if (snapshot.Events is not null)
         {
             ValidateEvents(snapshot.Events, version);
+        }
+
+        if (snapshot.RoleExpectations is not null)
+        {
+            ValidateRoleExpectations(snapshot.RoleExpectations);
         }
     }
 
@@ -245,6 +257,39 @@ internal static class SnapshotValidator
                 }
 
                 ValidateExpressionFilter(npc.ExpressionFilter, where);
+            }
+
+            // Подэтап S2 (ADR-021): социальные роли — ворота версии 14, null-элементы,
+            // пустые/пробельные строки и case-insensitive дубли («Police» vs «police »).
+            if (npc.Roles is not null)
+            {
+                if (version < 14)
+                {
+                    throw Section("npcs", $"{where}: поле roles появилось в версии 14, но файл помечен версией {version}.");
+                }
+
+                var roleKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int r = 0; r < npc.Roles.Count; r++)
+                {
+                    var role = npc.Roles[r];
+                    if (role is null)
+                    {
+                        throw Section("npcs", $"{where}, roles[{r}]: null-элемент списка ролей.");
+                    }
+
+                    if (role.Trim().Length == 0)
+                    {
+                        throw Section("npcs", $"{where}, roles[{r}]: пустая или пробельная роль.");
+                    }
+
+                    // Дубликат — по НОРМАЛИЗОВАННОЙ роли (Trim + регистронезависимо):
+                    // «Police» и «police » — одна роль (спецификация S2 §4.2), как и в
+                    // NpcState.AddRole; иначе Restore тихо схлопнул бы их в одну.
+                    if (!roleKeys.Add(role.Trim()))
+                    {
+                        throw Section("npcs", $"{where}, roles[{r}]: дублирующаяся роль «{role}» (сравнение регистронезависимое).");
+                    }
+                }
             }
 
             // Этап C (ADR-019): фоновая заслуженность — ворота версии 12, дубли, спец-id, диапазоны.
@@ -467,7 +512,76 @@ internal static class SnapshotValidator
             {
                 ValidateSigned(presumed, "events", $"{where}, поле presumedDesirabilityForOther");
             }
+
+            // Подэтап S2 (ADR-021): контекстная роль агента появилась в версии 14,
+            // допустима только у шага события; пустая/пробельная строка — ошибка данных
+            // (отсутствие роли кодируется null, а не пустой строкой).
+            if (version < 14 && evt.ActiveAgentRole is not null)
+            {
+                throw Section("events", $"{where}: поле activeAgentRole появилось в версии 14, но файл помечен версией {version}.");
+            }
+
+            if (evt.ActiveAgentRole is not null)
+            {
+                if (evt.ActiveAgentRole.Trim().Length == 0)
+                {
+                    throw Section("events", $"{where}: activeAgentRole пуста или состоит из пробелов; отсутствие роли задаётся null.");
+                }
+
+                if (evt.Kind != StepKind.Event)
+                {
+                    throw Section("events", $"{where}: контекстная роль агента допустима только у шага Event, но шаг имеет kind={evt.Kind}.");
+                }
+            }
         }
+    }
+
+    /// <summary>
+    /// Подэтап S2 (ADR-021): валидация секции ролевых ожиданий — null/пустая/пробельная
+    /// роль, нефинитная или вне [-1,1] ожидаемость, case-insensitive дубли пары
+    /// (role, actionId). Ссылочная целостность actionId с snapshot.Actions НЕ проверяется:
+    /// ActionDictionary — необязательный разреженный словарь эффектов, чисто атрибутивное
+    /// действие без записи в нём валидно (спецификация S2 §4.2, явный отказ от R2 —
+    /// жёсткая проверка сломала бы Save/Load и атомарный RunScenario).
+    /// </summary>
+    private static void ValidateRoleExpectations(IReadOnlyList<RoleExpectationSnapshot> expectations)
+    {
+        var seenKeys = new HashSet<(string Role, int ActionId)>(RoleKeyComparer.Instance);
+        for (int i = 0; i < expectations.Count; i++)
+        {
+            var expectation = expectations[i];
+            string where = $"запись {i} (role={expectation.Role}, actionId={expectation.ActionId})";
+
+            if (expectation.Role is null)
+            {
+                throw Section("roleExpectations", $"{where}: роль отсутствует (null).");
+            }
+
+            if (expectation.Role.Trim().Length == 0)
+            {
+                throw Section("roleExpectations", $"{where}: роль пуста или состоит из пробелов.");
+            }
+
+            ValidateSigned(expectation.Expectedness, "roleExpectations", $"{where}, поле expectedness");
+
+            if (!seenKeys.Add((expectation.Role, expectation.ActionId)))
+            {
+                throw Section("roleExpectations", $"{where}: дублирующаяся пара (role, actionId) — сравнение ролей регистронезависимое.");
+            }
+        }
+    }
+
+    /// <summary>Регистронезависимый компаратор пары (роль, действие) — симметрично RoleExpectationTable.</summary>
+    private sealed class RoleKeyComparer : IEqualityComparer<(string Role, int ActionId)>
+    {
+        public static readonly RoleKeyComparer Instance = new();
+
+        public bool Equals((string Role, int ActionId) x, (string Role, int ActionId) y) =>
+            x.ActionId == y.ActionId &&
+            StringComparer.OrdinalIgnoreCase.Equals(x.Role, y.Role);
+
+        public int GetHashCode((string Role, int ActionId) obj) =>
+            HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Role), obj.ActionId);
     }
 
     /// <summary>

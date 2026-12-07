@@ -45,6 +45,9 @@ public class ScenarioTraceGuard
     [Fact]
     public void OConnorSynergyScenario_MatchesBaseline() => Check("oconnor-synergy", BuildOConnorSynergyTrace);
 
+    [Fact]
+    public void RoleIncongruityScenario_MatchesBaseline() => Check("role-incongruity", BuildRoleIncongruityTrace);
+
     private static void Check(string scenarioName, Func<StringBuilder> buildTrace)
     {
         string actual = buildTrace().ToString();
@@ -626,6 +629,284 @@ public class ScenarioTraceGuard
 
                     engine.Perceive(Officer, GameEvent.Occurred(Ace, deed, Officer), 0f);
                     DumpStep(sb, "u=max(0,0.9) t=0", engine, Officer, SocialRelation.Neutral);
+                    break;
+                }
+            }
+        }
+
+        return sb;
+    }
+
+    /// <summary>
+    /// Сценарии подэтапа S2 «Роли и Incongruity» (TASK_GLM_role_incongruity_s2.md §6,
+    /// ADR-021): десять контрольных случаев OCC-2e — полицейский-вор (Reproach + Anger),
+    /// хрупкий старик (Admiration), священник (порог), боксёр на ринге/дома (Explicit),
+    /// рутина полицейского (демпфирование), собственный SelfReproach спасателя, стыковка
+    /// S1+S2 (когнитивная единица), слух о воре (Certainty один раз), неизвестный в форме
+    /// (UnknownAgent + Explicit). Везде нейтральная личность (0,0), Certainty = 1, если
+    /// не указано иное. Смотрит эмоции перцепиента (NPC 1) и его отношение к агенту.
+    /// </summary>
+    private static StringBuilder BuildRoleIncongruityTrace()
+    {
+        var sb = new StringBuilder();
+        for (int scene = 1; scene <= 10; scene++)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"-- scenario {scene} --");
+            switch (scene)
+            {
+                case 1:
+                {
+                    // Полицейский украл: e = −0.8 → p_mod = NoisyOr(0.6, 0.4) = 0.76;
+                    // Distress = avg(0.5, 0.9) = 0.7; Anger = NoisyOr(0.76, 0.7) = 0.928.
+                    var actions = new ActionDictionary();
+                    var steal = new ActionId(1);
+                    actions.SetEffect(steal, -0.9f);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    foreach (var id in new[] { 1, 2 })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    engine.SetInitialRelation(1, 2, new SocialRelation(0f, 0f, 0f, 0f));
+                    engine.GetState(1).Appraisal.SetAttitude(1, 0.5f);
+                    engine.GetState(1).Appraisal.SetPraise(steal, -0.6f);
+                    engine.GetState(2).AddRole("police");
+                    engine.RoleExpectations.SetExpectedness("police", steal, -0.8f);
+
+                    SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+                    DumpStep(sb, "init", engine, 1, Rel());
+                    engine.Perceive(1, GameEvent.Occurred(2, steal, 1), 0f);
+                    DumpStep(sb, "police-stole t=0", engine, 1, Rel());
+                    break;
+                }
+
+                case 2:
+                {
+                    // Хрупкий старик спас ребёнка: e = −1 → Admiration = NoisyOr(0.7, 0.5) = 0.85.
+                    var actions = new ActionDictionary();
+                    var save = new ActionId(1);
+                    actions.SetEffect(save, 0.6f);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    foreach (var id in new[] { 1, 2, 3 })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    engine.SetInitialRelation(1, 2, new SocialRelation(0f, 0f, 0f, 0f));
+                    engine.GetState(1).Appraisal.SetPraise(save, 0.7f);
+                    engine.GetState(2).AddRole("frail_senior");
+                    engine.RoleExpectations.SetExpectedness("frail_senior", save, -1f);
+
+                    SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+                    DumpStep(sb, "init", engine, 1, Rel());
+                    engine.Perceive(1, GameEvent.Occurred(2, save, 3), 0f);
+                    DumpStep(sb, "frail-senior-saves t=0", engine, 1, Rel());
+                    break;
+                }
+
+                case 3:
+                {
+                    // Священник, мелкий проступок: praise −0.15 ниже порога, e = −1 →
+                    // p_mod = NoisyOr(0.15, 0.5) = 0.575 — Reproach пробивает порог 0.2.
+                    var actions = new ActionDictionary();
+                    var transgress = new ActionId(1);
+                    actions.SetEffect(transgress, 0f);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    foreach (var id in new[] { 1, 2, 3 })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    engine.SetInitialRelation(1, 2, new SocialRelation(0f, 0f, 0f, 0f));
+                    engine.GetState(1).Appraisal.SetPraise(transgress, -0.15f);
+                    engine.GetState(2).AddRole("priest");
+                    engine.RoleExpectations.SetExpectedness("priest", transgress, -1f);
+
+                    SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+                    DumpStep(sb, "init", engine, 1, Rel());
+                    engine.Perceive(1, GameEvent.Occurred(2, transgress, 3), 0f);
+                    DumpStep(sb, "priest-minor-misdeed t=0", engine, 1, Rel());
+                    break;
+                }
+
+                case 4 or 5:
+                {
+                    // Боксёр на ринге (Explicit «boxer», e = +1 → 0.175 ниже порога) и
+                    // дома (Explicit «father», e = −0.9 → 0.78).
+                    var actions = new ActionDictionary();
+                    var punch = new ActionId(1);
+                    actions.SetEffect(punch, 0f);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    foreach (var id in new[] { 1, 2, 3 })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    engine.SetInitialRelation(1, 2, new SocialRelation(0f, 0f, 0f, 0f));
+                    engine.GetState(1).Appraisal.SetPraise(punch, scene == 4 ? -0.35f : -0.6f);
+                    engine.GetState(2).AddRole("boxer");
+                    engine.GetState(2).AddRole("father");
+                    engine.RoleExpectations.SetExpectedness("boxer", punch, 1f);
+                    engine.RoleExpectations.SetExpectedness("father", punch, -0.9f);
+
+                    SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+                    DumpStep(sb, "init", engine, 1, Rel());
+                    engine.Perceive(
+                        1, GameEvent.Occurred(2, punch, 3), 0f,
+                        new EventAppraisalOverride(activeAgentRole: scene == 4 ? "boxer" : "father"));
+                    DumpStep(sb, scene == 4 ? "boxer-ring t=0" : "boxer-home t=0", engine, 1, Rel());
+                    break;
+                }
+
+                case 6:
+                {
+                    // Полицейский рутинно выполнил долг: e = +0.8 → Admiration = 0.36.
+                    var actions = new ActionDictionary();
+                    var duty = new ActionId(1);
+                    actions.SetEffect(duty, 0.7f);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    foreach (var id in new[] { 1, 2, 3 })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    engine.SetInitialRelation(1, 2, new SocialRelation(0f, 0f, 0f, 0f));
+                    engine.GetState(1).Appraisal.SetPraise(duty, 0.6f);
+                    engine.GetState(2).AddRole("police");
+                    engine.RoleExpectations.SetExpectedness("police", duty, 0.8f);
+
+                    SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+                    DumpStep(sb, "init", engine, 1, Rel());
+                    engine.Perceive(1, GameEvent.Occurred(2, duty, 3), 0f);
+                    DumpStep(sb, "police-routine t=0", engine, 1, Rel());
+                    break;
+                }
+
+                case 7:
+                {
+                    // Спасатель не спас — собственный SelfReproach: agent == perceiver,
+                    // A2 по собственным ролям, e = −0.9 → SelfReproach = 0.78.
+                    var actions = new ActionDictionary();
+                    var fail = new ActionId(1);
+                    actions.SetEffect(fail, 0f);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    foreach (var id in new[] { 1, 2, 3 })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    engine.SetInitialRelation(1, 2, new SocialRelation(0f, 0f, 0f, 0f));
+                    engine.GetState(1).Appraisal.SetPraise(fail, -0.6f);
+                    engine.GetState(1).AddRole("lifeguard");
+                    engine.RoleExpectations.SetExpectedness("lifeguard", fail, -0.9f);
+
+                    SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+                    DumpStep(sb, "init", engine, 1, Rel());
+                    engine.Perceive(1, GameEvent.Occurred(1, fail, 3), 0f);
+                    DumpStep(sb, "lifeguard-own-failure t=0", engine, 1, Rel());
+                    break;
+                }
+
+                case 8:
+                {
+                    // Соратник-полицейский украл (S1+S2): общая группа u = 0.8 →
+                    // Reproach = 0.76 и SelfReproach = 0.76·0.8·0.6 = 0.3648.
+                    var actions = new ActionDictionary();
+                    var steal = new ActionId(1);
+                    actions.SetEffect(steal, 0f);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    const int Group = 5;
+                    foreach (var id in new[] { 1, 2, 3 })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    graph.AddNode(new Node(Group));
+                    graph.AddDirectEdge(new Edge(graph.GetNode(1)!, graph.GetNode(Group)!, MemberRelationship.Instance));
+                    engine.SetInitialRelation(1, Group, new SocialRelation(0f, 0f, 0f, 0.8f));
+                    Assert.True(engine.KnowMembership(1, 2, Group, isMember: true, 1f, 1, 0f));
+                    engine.SetInitialRelation(1, 2, new SocialRelation(0f, 0f, 0f, 0f));
+                    engine.GetState(1).Appraisal.SetPraise(steal, -0.6f);
+                    engine.GetState(2).AddRole("police");
+                    engine.RoleExpectations.SetExpectedness("police", steal, -0.8f);
+
+                    SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+                    DumpStep(sb, "init", engine, 1, Rel());
+                    engine.Perceive(1, GameEvent.Occurred(2, steal, 3), 0f);
+                    DumpStep(sb, "s1-plus-2 t=0", engine, 1, Rel());
+                    break;
+                }
+
+                case 9:
+                {
+                    // Слух о полицейском-воре: Certainty = 0.6 применена один раз —
+                    // Reproach = 0.76·0.6 = 0.456; A2 работает через слуховой путь.
+                    var actions = new ActionDictionary();
+                    var steal = new ActionId(1);
+                    actions.SetEffect(steal, -0.9f);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    foreach (var id in new[] { 1, 2, 3 })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    engine.SetInitialRelation(1, 2, new SocialRelation(0f, 0f, 0f, 0f));
+                    engine.GetState(1).Appraisal.SetPraise(steal, -0.6f);
+                    engine.GetState(2).AddRole("police");
+                    engine.RoleExpectations.SetExpectedness("police", steal, -0.8f);
+
+                    var rumor = new KnowledgeItem(
+                        fromId: 2, toId: 3,
+                        relationship: new ActionKnowledge(agentId: 2, actionId: steal.Value, patientId: 3),
+                        certainty: 0.6f, sourceId: 2, time: 0f);
+                    Assert.True(engine.PerceiveRumor(1, rumor, 1f));
+
+                    SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+                    DumpStep(sb, "rumor-police-thief t=1", engine, 1, Rel());
+                    break;
+                }
+
+                case 10:
+                {
+                    // Неизвестный в форме: UnknownAgent + Explicit «police» →
+                    // Reproach = 0.76, причина null.
+                    var actions = new ActionDictionary();
+                    var steal = new ActionId(1);
+                    actions.SetEffect(steal, 0f);
+                    var graph = new DeepGraph();
+                    var engine = new SocialDynamicsEngine(graph, actions);
+                    foreach (var id in new[] { 1, 2, 3 })
+                    {
+                        graph.AddNode(new Node(id));
+                        engine.RegisterNpc(id);
+                    }
+
+                    engine.SetInitialRelation(1, 2, new SocialRelation(0f, 0f, 0f, 0f));
+                    engine.GetState(1).Appraisal.SetPraise(steal, -0.6f);
+                    engine.RoleExpectations.SetExpectedness("police", steal, -0.8f);
+
+                    SocialRelation Rel() => (SocialRelation)graph.GetEdge(graph.GetNode(1)!, graph.GetNode(2)!)!.Relationship;
+                    DumpStep(sb, "init", engine, 1, Rel());
+                    engine.Perceive(
+                        1, new GameEvent(GameEvent.UnknownAgent, steal, 3, EventStatus.Occurred, 1f), 0f,
+                        new EventAppraisalOverride(activeAgentRole: "police"));
+                    DumpStep(sb, "unknown-in-uniform t=0", engine, 1, Rel());
                     break;
                 }
             }

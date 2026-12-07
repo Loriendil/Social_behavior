@@ -53,7 +53,8 @@ public class MembershipBeliefSnapshotTests
         var engine = CreateEngineWithBelief(isMember);
 
         var snapshot = SnapshotMapper.Capture(engine);
-        Assert.Equal(13, snapshot.Version);
+        // Версия поднята до 14 подэтапом S2 (roles/roleExpectations/activeAgentRole, ADR-021).
+        Assert.Equal(14, snapshot.Version);
 
         var restored = SnapshotMapper.Restore(SnapshotJson.Deserialize(SnapshotJson.Serialize(snapshot)));
 

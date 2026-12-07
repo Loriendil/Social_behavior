@@ -72,6 +72,27 @@ public sealed class SimulationSession
         }
     }
 
+    private IRoleExpectationSource? _customRoleExpectationSource;
+
+    /// <summary>
+    /// Пользовательский источник ролевых ожиданий (подэтап S2, ADR-021): null (умолчание) —
+    /// встроенная таблица <c>Engine.RoleExpectations</c> АКТУАЛЬНОГО движка (ссылка на таблицу
+    /// выброшенного движка не утечёт — пересоздание движка создаёт новую таблицу, содержимое
+    /// пересоздаётся из конфига). Пробрасывается во ВСЕ движки, создаваемые сессией
+    /// (RunScenario, Reset, загрузка, replay — спецификация S2 §4.3), установка немедленно
+    /// применяется и к текущему движку. Исполняемый сервис: в снапшот не сериализуется —
+    /// после загрузки остаётся тем, что задал вызывающий.
+    /// </summary>
+    public IRoleExpectationSource? CustomRoleExpectationSource
+    {
+        get => _customRoleExpectationSource;
+        set
+        {
+            _customRoleExpectationSource = value;
+            Engine.CustomRoleExpectationSource = value;
+        }
+    }
+
     public SimulationSession()
     {
         Graph = new DeepGraph();
@@ -123,6 +144,11 @@ public sealed class SimulationSession
                 // Этап C: заслуженность удалённого (в обе стороны) не воскрешается reset-прогоном.
                 Merits = (_lastConfig.Merits ?? Array.Empty<MeritConfig>())
                     .Where(m => m.OwnerId != entityId && m.TargetEntityId != entityId)
+                    .ToList(),
+                // Подэтап S2: роли удаляются вместе с NpcState (RemoveNpc движка); конфиг
+                // чистим тем же правилом — роли удалённого не воскрешаются reset-прогоном.
+                NpcRoles = (_lastConfig.NpcRoles ?? Array.Empty<NpcRoleConfig>())
+                    .Where(r => r.NpcId != entityId)
                     .ToList(),
             };
         }
@@ -212,7 +238,115 @@ public sealed class SimulationSession
             };
         }
 
+        // Подэтап S2 (спецификация §4.3): каскад ролевых ожиданий действия — независимо от
+        // наличия записи в ActionDictionary (словарь разреженный: чисто атрибутивное
+        // действие без записи в нём валидно), но только если ожидания фактически удалились.
+        if (Engine.RoleExpectations.RemoveAction(id) > 0)
+        {
+            _lastConfig = _lastConfig with
+            {
+                RoleExpectations = (_lastConfig.RoleExpectations ?? Array.Empty<RoleExpectationConfig>())
+                    .Where(e => e.ActionId != actionId)
+                    .ToList(),
+            };
+        }
+
         return removed;
+    }
+
+    /// <summary>
+    /// Добавляет социальную роль NPC (подэтап S2): синхронно обновляет живой движок и
+    /// <c>_lastConfig</c>, чтобы роль переживала RunScenario(reset:true) и Replay. Роль
+    /// нормализуется ядром (Trim); повторное добавление в любом регистре — идемпотентный
+    /// no-op. Ошибки не скрываются: незарегистрированный NPC — InvalidOperationException,
+    /// null/пустая/пробельная роль — ArgumentException.
+    /// </summary>
+    public void AddNpcRole(int npcId, string role)
+    {
+        Engine.GetState(npcId).AddRole(role);
+
+        // Конфиг хранит нормализованное ядром написание; дубликат (регистронезависимый) не добавляем.
+        var normalized = role.Trim();
+        bool exists = (_lastConfig.NpcRoles ?? Array.Empty<NpcRoleConfig>())
+            .Any(r => r.NpcId == npcId && string.Equals(r.Role, normalized, StringComparison.OrdinalIgnoreCase));
+        if (!exists)
+        {
+            _lastConfig = _lastConfig with
+            {
+                NpcRoles = (_lastConfig.NpcRoles ?? Array.Empty<NpcRoleConfig>())
+                    .Append(new NpcRoleConfig(npcId, normalized))
+                    .ToList(),
+            };
+        }
+    }
+
+    /// <summary>
+    /// Удаляет социальную роль NPC (подэтап S2): синхронно чистит живой движок и
+    /// <c>_lastConfig</c>. Возвращает false, если роли не было или NPC не зарегистрирован;
+    /// null/пустая/пробельная роль — ArgumentException.
+    /// </summary>
+    public bool RemoveNpcRole(int npcId, string role)
+    {
+        if (!Engine.TryGetState(npcId, out var state))
+        {
+            return false;
+        }
+
+        if (!state.RemoveRole(role))
+        {
+            return false;
+        }
+
+        var normalized = role.Trim();
+        _lastConfig = _lastConfig with
+        {
+            NpcRoles = (_lastConfig.NpcRoles ?? Array.Empty<NpcRoleConfig>())
+                .Where(r => !(r.NpcId == npcId && string.Equals(r.Role, normalized, StringComparison.OrdinalIgnoreCase)))
+                .ToList(),
+        };
+
+        return true;
+    }
+
+    /// <summary>
+    /// Задаёт ролевое ожидание — разделяемую норму ожидаемости действия для носителя роли
+    /// (подэтап S2): синхронно обновляет живой движок и <c>_lastConfig</c>. Валидация и
+    /// кламп значения — в ядре (RoleExpectationTable.SetExpectedness: null/пустая роль —
+    /// ArgumentException, NaN/±∞ — ArgumentOutOfRangeException, конечное клампится в [-1,1]).
+    /// </summary>
+    public void SetRoleExpectedness(string role, int actionId, float expectedness)
+    {
+        Engine.RoleExpectations.SetExpectedness(role, new ActionId(actionId), expectedness);
+
+        var normalized = role.Trim();
+        var updated = new RoleExpectationConfig(normalized, actionId, Engine.RoleExpectations.GetExpectedness(normalized, new ActionId(actionId)));
+        var rest = (_lastConfig.RoleExpectations ?? Array.Empty<RoleExpectationConfig>())
+            .Where(e => !(e.ActionId == actionId && string.Equals(e.Role, normalized, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        rest.Add(updated);
+        _lastConfig = _lastConfig with { RoleExpectations = rest };
+    }
+
+    /// <summary>
+    /// Удаляет ролевое ожидание (подэтап S2): синхронно чистит живой движок и
+    /// <c>_lastConfig</c>. Возвращает false, если нормы не было.
+    /// </summary>
+    public bool RemoveRoleExpectedness(string role, int actionId)
+    {
+        if (!Engine.RoleExpectations.RemoveExpectedness(role, new ActionId(actionId)))
+        {
+            return false;
+        }
+
+        var normalized = role.Trim();
+        _lastConfig = _lastConfig with
+        {
+            RoleExpectations = (_lastConfig.RoleExpectations ?? Array.Empty<RoleExpectationConfig>())
+                .Where(e => !(e.ActionId == actionId && string.Equals(e.Role, normalized, StringComparison.OrdinalIgnoreCase)))
+                .ToList(),
+        };
+
+        return true;
     }
 
     /// <summary>
@@ -266,7 +400,12 @@ public sealed class SimulationSession
     /// Объекты (не-NPC узлы, этап B) передаются списком идентификаторов и пересоздаются
     /// обычными узлами графа — без регистрации в движке; аддитивный параметр с умолчанием
     /// «пусто», существующие вызовы не меняются. Merits (этап C) — аддитивный параметр
-    /// после objects с тем же умолчанием.
+    /// после objects с тем же умолчанием. Роли NPC и ролевые ожидания (подэтап S2) —
+    /// аддитивные параметры после merits: конфигурационные данные сценария, пересоздаются
+    /// СТРОГО из переданного конфига (сбор ролей из живого движка не используется —
+    /// спецификация S2 §4.3); роли применяются только к NPC нового конфига, ожидания —
+    /// в таблицу нового движка. Внешний источник ожиданий переносится тем же правилом,
+    /// что и источник желательности (C7/этап C).
     /// </summary>
     public void ResetPreservingConfig(
         IReadOnlyList<NpcConfig> npcs,
@@ -275,7 +414,9 @@ public sealed class SimulationSession
         IReadOnlyList<PraiseConfig> praises,
         IReadOnlyList<InitialRelationConfig> initialRelations,
         IReadOnlyList<int>? objects = null,
-        IReadOnlyList<MeritConfig>? merits = null)
+        IReadOnlyList<MeritConfig>? merits = null,
+        IReadOnlyList<NpcRoleConfig>? npcRoles = null,
+        IReadOnlyList<RoleExpectationConfig>? roleExpectations = null)
     {
         // C7 аудита: параметры движка (не таблиц) переносим с текущего движка —
         // Thresholds, MaxRumorsPerNpc и ExpressionFilter Reset не должен стирать.
@@ -328,6 +469,9 @@ public sealed class SimulationSession
             Thresholds = thresholds,
             MaxRumorsPerNpc = maxRumorsPerNpc,
             DesirabilitySource = _desirabilitySource,
+            // Подэтап S2: внешний источник ожиданий — тем же правилом, что и источник
+            // желательности; null = встроенная таблица ЭТОГО нового движка (не прежнего).
+            CustomRoleExpectationSource = _customRoleExpectationSource,
         };
         _emotionSamples.Clear();
         _lastEvents.Clear();
@@ -417,7 +561,33 @@ public sealed class SimulationSession
             SeedKnowledge(ownerId, item, item.Time);
         }
 
-        _lastConfig = new SessionConfig(npcs, actions, attitudes, praises, initialRelations, objectIds, merits ?? Array.Empty<MeritConfig>());
+        // Подэтап S2 (спецификация §4.3): роли и ожидания пересоздаются строго из
+        // переданного конфига поверх конфигурации таблиц. Роли применяются только к
+        // NPC нового конфига (запись для отсутствующего NPC тихо пропускается — по образцу
+        // attitudes/praises); AddRole нормализует и идемпотентен, дублей не возникает.
+        foreach (var roleEntry in npcRoles ?? Array.Empty<NpcRoleConfig>())
+        {
+            if (!npcIds.Contains(roleEntry.NpcId))
+            {
+                continue; // владелец отсутствует в таблице персонажей — роль восстановить некуда
+            }
+
+            Engine.GetState(roleEntry.NpcId).AddRole(roleEntry.Role);
+        }
+
+        // Ролевые ожидания — разделяемые нормы нового движка; SetExpectedness валидирует
+        // и клампит повторно (значения конфига уже нормальны — операция идемпотентна).
+        foreach (var expectation in roleExpectations ?? Array.Empty<RoleExpectationConfig>())
+        {
+            Engine.RoleExpectations.SetExpectedness(
+                expectation.Role, new ActionId(expectation.ActionId), expectation.Expectedness);
+        }
+
+        _lastConfig = new SessionConfig(
+            npcs, actions, attitudes, praises, initialRelations, objectIds,
+            merits ?? Array.Empty<MeritConfig>(),
+            npcRoles ?? Array.Empty<NpcRoleConfig>(),
+            roleExpectations ?? Array.Empty<RoleExpectationConfig>());
     }
 
     /// <summary>
@@ -490,6 +660,19 @@ public sealed class SimulationSession
                 (row.Deservingness is not null || row.PresumedDesirabilityForOther is not null))
             {
                 errors.Add($"Строка {line}: контекстные переопределения (Deservingness/PresumedDesirabilityForOther) допустимы только у шага Event.");
+            }
+
+            // Подэтап S2: контекстная роль агента — только у шага события; пустая/пробельная
+            // строка — ошибка ввода (EventAppraisalOverride её отклонит, но здесь у ошибки
+            // есть номер строки — валидация идёт до построения переопределений).
+            if (row.ActiveAgentRole is not null && row.ActiveAgentRole.Trim().Length == 0)
+            {
+                errors.Add($"Строка {line}: поле ActiveAgentRole пусто или состоит из пробелов; отсутствие роли задаётся null.");
+            }
+
+            if (row.Kind != StepKind.Event && row.ActiveAgentRole is not null)
+            {
+                errors.Add($"Строка {line}: контекстная роль агента (ActiveAgentRole) допустима только у шага Event.");
             }
 
             string perceiverRole = row.Kind switch
@@ -580,8 +763,8 @@ public sealed class SimulationSession
 
     /// <summary>
     /// Один и тот же шаг сценария по всем значимым полям (Kind, участники, статус,
-    /// уверенность, время и контекстные переопределения этапа C: их изменение/очистка
-    /// обязана обрывать распознанный префикс «Продолжить»).
+    /// уверенность, время и контекстные переопределения этапа C + роль агента подэтапа S2:
+    /// их изменение/очистка обязана обрывать распознанный префикс «Продолжить»).
     /// </summary>
     private static bool SameStep(EventRow row, EventSnapshot snap) =>
         row.Kind == snap.Kind &&
@@ -593,7 +776,8 @@ public sealed class SimulationSession
         row.Certainty == snap.Certainty &&
         row.Time == snap.Time &&
         row.Deservingness == snap.Deservingness &&
-        row.PresumedDesirabilityForOther == snap.PresumedDesirabilityForOther;
+        row.PresumedDesirabilityForOther == snap.PresumedDesirabilityForOther &&
+        SameActiveAgentRole(row.ActiveAgentRole, snap.ActiveAgentRole);
 
     private static bool SameStep(EventRow a, EventRow b) =>
         a.Kind == b.Kind &&
@@ -605,7 +789,23 @@ public sealed class SimulationSession
         a.Certainty == b.Certainty &&
         a.Time == b.Time &&
         a.Deservingness == b.Deservingness &&
-        a.PresumedDesirabilityForOther == b.PresumedDesirabilityForOther;
+        a.PresumedDesirabilityForOther == b.PresumedDesirabilityForOther &&
+        SameActiveAgentRole(a.ActiveAgentRole, b.ActiveAgentRole);
+
+    /// <summary>
+    /// Сравнение контекстной роли агента с единой нормализацией (подэтап S2, спецификация
+    /// §4.3): Trim + OrdinalIgnoreCase. null и строка НЕ эквивалентны — и смена роли на
+    /// другую, и очистка «строка → null» обрывают префикс «Продолжить».
+    /// </summary>
+    private static bool SameActiveAgentRole(string? a, string? b)
+    {
+        if (a is null || b is null)
+        {
+            return a is null && b is null;
+        }
+
+        return string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// Прогоняет события сценария через движок. При reset=true предварительно откатывается к
@@ -630,11 +830,13 @@ public sealed class SimulationSession
         if (reset)
         {
             // Откат к конфигу — отдельная запрошенная операция; валидация строк идёт против
-            // свежего состояния, т.к. состав NPC после отката мог измениться. Объекты (этап B)
-            // и merits (этап C) передаются конфигом — иначе reset/replay терял бы их.
+            // свежего состояния, т.к. состав NPC после отката мог измениться. Объекты (этап B),
+            // merits (этап C) и роли/ожидания (подэтап S2) передаются конфигом — иначе
+            // reset/replay терял бы их.
             ResetPreservingConfig(
                 _lastConfig.Npcs, _lastConfig.Actions, _lastConfig.Attitudes,
-                _lastConfig.Praises, _lastConfig.InitialRelations, _lastConfig.Objects, _lastConfig.Merits);
+                _lastConfig.Praises, _lastConfig.InitialRelations, _lastConfig.Objects, _lastConfig.Merits,
+                _lastConfig.NpcRoles, _lastConfig.RoleExpectations);
             _emotionSamples.Clear();
             _lastEvents.Clear();
         }
@@ -653,9 +855,10 @@ public sealed class SimulationSession
 
         try
         {
-            // Атомарная копия состояния несёт и источник желательности (этап C): рабочий
-            // движок прогоняет сценарий с тем же источником, что и текущий.
-            var working = SnapshotMapper.Restore(SnapshotMapper.Capture(Engine), DesirabilitySource);
+            // Атомарная копия состояния несёт и источники-сервисы (этап C, подэтап S2):
+            // рабочий движок прогоняет сценарий с теми же источниками, что и текущий.
+            var working = SnapshotMapper.Restore(
+                SnapshotMapper.Capture(Engine), DesirabilitySource, _customRoleExpectationSource);
             var workingEngine = working.Engine;
             // MaxRumorsPerNpc переносится самим SnapshotMapper.Capture/Restore (снапшот v11);
             // отдельного присваивания не требуется, но оставлено для явности контракта.
@@ -689,14 +892,21 @@ public sealed class SimulationSession
 
                             // Этап C: контекстные переопределения шага события передаются
                             // в Perceive (null у обоих — EventAppraisalOverride.None).
+                            // Подэтап S2: сюда же — контекстная роль агента.
                             var appraisalOverride = new EventAppraisalOverride(
-                                row.Deservingness, row.PresumedDesirabilityForOther);
+                                row.Deservingness, row.PresumedDesirabilityForOther, row.ActiveAgentRole);
                             var relationBefore = evt.HasIdentifiedAgent
                                 ? workingEngine.GetCurrentRelation(row.PerceiverId, row.AgentId)
                                 : null;
-                            workingEngine.Perceive(row.PerceiverId, evt, row.Time, appraisalOverride, out var potential);
+                            // Подэтап S2: диагностическая перегрузка возвращает трассировку
+                            // ролевой модуляции того же единственного прохода — источник
+                            // ожиданий не вызывается повторно, p_mod не пересчитывается.
+                            workingEngine.Perceive(
+                                row.PerceiverId, evt, row.Time, appraisalOverride,
+                                out var potential, out var roleTrace);
                             AddZeroAppraisalDiagnostics(workingEngine, working.Graph, diagnostics, stepNumber, row, potential);
                             AddGateDiagnostics(workingEngine, diagnostics, stepNumber, row, evt, potential, relationBefore);
+                            AddRoleModulationDiagnostics(diagnostics, stepNumber, row, roleTrace);
                             newSamples.Add(new EmotionSample(row.PerceiverId, row.Time, workingEngine.GetState(row.PerceiverId).Emotions));
                             break;
 
@@ -835,6 +1045,31 @@ public sealed class SimulationSession
 
         sb.Append('.');
         diagnostics.Add(sb.ToString());
+    }
+
+    /// <summary>
+    /// Диагностика ролевой модуляции атрибуции (подэтап S2, спецификация §3.3 п. 4): одна
+    /// строка с фактическими selectedRole / origin / e / p / p_mod — только при
+    /// <c>roleTrace.IsApplied &amp;&amp; roleTrace.Expectedness != 0</c>, чтобы старые сценарии
+    /// без ролевой модуляции не зашумлялись. Строка строится ИЗ трассировки того же
+    /// единственного прохода вычисления события: источник ожиданий не вызывается повторно,
+    /// A2 не выполняется второй раз, p_mod не пересчитывается (инвариант S2 §3.3 п. 3).
+    /// Форматирование — только здесь, на уровне сессии: горячий путь движка строк не создаёт.
+    /// </summary>
+    private static void AddRoleModulationDiagnostics(
+        List<string> diagnostics, int stepNumber, EventRow row, RoleModulationTrace roleTrace)
+    {
+        if (!roleTrace.IsApplied || roleTrace.Expectedness == 0f)
+        {
+            return;
+        }
+
+        string time = row.Time.ToString(CultureInfo.InvariantCulture);
+        diagnostics.Add(string.Format(
+            CultureInfo.InvariantCulture,
+            "Шаг {0} (t={1}): ролевая модуляция атрибуции — роль \"{2}\" (origin={3}), e={4:F2}, p={5:F2} → p_mod={6:F2}.",
+            stepNumber, time, roleTrace.SelectedRole, roleTrace.Origin,
+            roleTrace.Expectedness, roleTrace.BaseAttribution, roleTrace.ModulatedAttribution));
     }
 
     /// <summary>
@@ -983,6 +1218,9 @@ public sealed class SimulationSession
         Engine = new SocialDynamicsEngine(Graph, Actions)
         {
             DesirabilitySource = _desirabilitySource,
+            // Подэтап S2: новый движок получает тот же внешний источник ожиданий
+            // (null — его собственная встроенная таблица).
+            CustomRoleExpectationSource = _customRoleExpectationSource,
         };
         _emotionSamples.Clear();
         _lastEvents.Clear();
@@ -999,7 +1237,7 @@ public sealed class SimulationSession
         var eventSnapshots = events
             .Select(e => new EventSnapshot(
                 e.PerceiverId, e.AgentId, e.ActionId, e.PatientId, e.Dc, e.Time, e.Status, e.Certainty, e.Kind,
-                e.Deservingness, e.PresumedDesirabilityForOther))
+                e.Deservingness, e.PresumedDesirabilityForOther, e.ActiveAgentRole))
             .ToList();
         var json = SnapshotJson.Serialize(SnapshotMapper.Capture(Engine, eventSnapshots));
 
@@ -1032,7 +1270,8 @@ public sealed class SimulationSession
             var json = await File.ReadAllTextAsync(path, cancellationToken);
             var snapshot = SnapshotJson.Deserialize(json);
             // Этап C: восстановленный движок получает пользовательский источник желательности.
-            var restored = SnapshotMapper.Restore(snapshot, DesirabilitySource);
+            // Подэтап S2: сюда же — внешний источник ролевых ожиданий (сервис, не данные).
+            var restored = SnapshotMapper.Restore(snapshot, DesirabilitySource, _customRoleExpectationSource);
 
             // Один блок присваивания — при исключении выше состояние Session не тронуто.
             Graph = restored.Graph;
@@ -1083,6 +1322,8 @@ public sealed class SimulationSession
         // правилом, что и LoadFromAsync — восстановленный движок не остаётся на умолчании,
         // если вызывающий задал пользовательский.
         Engine.DesirabilitySource = _desirabilitySource;
+        // Подэтап S2: тот же контракт для внешнего источника ролевых ожиданий.
+        Engine.CustomRoleExpectationSource = _customRoleExpectationSource;
         CurrentFilePath = path;
         _emotionSamples.Clear();
         _lastEvents.Clear(); // Б2: см. LoadFromAsync — реплей предыдущей сессии недопустим
@@ -1177,14 +1418,14 @@ public sealed class SimulationSession
     /// <summary>
     /// Создаёт свежий движок baseline для replay, не трогая основной: после загрузки —
     /// восстановление из снапшота (§7.2.2), иначе — из конфигурации таблиц. В обоих случаях
-    /// движок получает пользовательский источник желательности (этап C) — иначе replay
-    /// расходился бы с результатами прогона.
+    /// движок получает пользовательские источники (этап C — желательности, подэтап S2 —
+    /// ролевых ожиданий) — иначе replay расходился бы с результатами прогона.
     /// </summary>
     private SocialDynamicsEngine BuildReplayEngine()
     {
         if (_replayBaseline is not null)
         {
-            return SnapshotMapper.Restore(_replayBaseline, DesirabilitySource).Engine;
+            return SnapshotMapper.Restore(_replayBaseline, DesirabilitySource, _customRoleExpectationSource).Engine;
         }
 
         return BuildEngineFromConfig(_lastConfig);
@@ -1197,12 +1438,13 @@ public sealed class SimulationSession
         var actions = new ActionDictionary();
         // C7: параметры движка переносим и сюда — replay после reset не должен
         // отличаться от живого движка (Thresholds, MaxRumorsPerNpc, ExpressionFilter,
-        // а с этапом C — и источник желательности).
+        // а с этапом C — источник желательности, с подэтапом S2 — источник ожиданий).
         var engine = new SocialDynamicsEngine(graph, actions)
         {
             Thresholds = Engine.Thresholds,
             MaxRumorsPerNpc = Engine.MaxRumorsPerNpc,
             DesirabilitySource = _desirabilitySource,
+            CustomRoleExpectationSource = _customRoleExpectationSource,
         };
         var filters = Engine.GetNpcsOrdered().ToDictionary(n => n.EntityId, n => n.ExpressionFilter);
 
@@ -1256,6 +1498,23 @@ public sealed class SimulationSession
             }
         }
 
+        // Подэтап S2: роли NPC и ролевые ожидания — конфигурационные данные сценария;
+        // replay обязан воспроизводить их, иначе A2/Explicit-модуляция расходилась бы
+        // с результатами прогона. Роли — только NPC конфига (по образцу attitudes).
+        foreach (var roleEntry in config.NpcRoles ?? Array.Empty<NpcRoleConfig>())
+        {
+            if (engine.TryGetState(roleEntry.NpcId, out var state))
+            {
+                state.AddRole(roleEntry.Role);
+            }
+        }
+
+        foreach (var expectation in config.RoleExpectations ?? Array.Empty<RoleExpectationConfig>())
+        {
+            engine.RoleExpectations.SetExpectedness(
+                expectation.Role, new ActionId(expectation.ActionId), expectation.Expectedness);
+        }
+
         foreach (var relation in config.InitialRelations)
         {
             if (engine.TryGetState(relation.FromId, out _) && engine.TryGetState(relation.ToId, out _) && relation.FromId != relation.ToId)
@@ -1295,9 +1554,12 @@ public sealed class SimulationSession
                             row.PatientId,
                             row.Status,
                             row.Certainty);
+                        // Подэтап S2: контекстная роль агента передаётся и в replay —
+                        // иначе график расходился бы с результатами прогона.
                         engine.Perceive(
                             row.PerceiverId, evt, row.Time,
-                            new EventAppraisalOverride(row.Deservingness, row.PresumedDesirabilityForOther));
+                            new EventAppraisalOverride(
+                                row.Deservingness, row.PresumedDesirabilityForOther, row.ActiveAgentRole));
                         break;
 
                     case StepKind.InformationTransfer:
@@ -1408,7 +1670,9 @@ public sealed class SimulationSession
         IReadOnlyList<PraiseConfig> Praises,
         IReadOnlyList<InitialRelationConfig> InitialRelations,
         IReadOnlyList<int>? Objects = null,
-        IReadOnlyList<MeritConfig>? Merits = null)
+        IReadOnlyList<MeritConfig>? Merits = null,
+        IReadOnlyList<NpcRoleConfig>? NpcRoles = null,
+        IReadOnlyList<RoleExpectationConfig>? RoleExpectations = null)
     {
         public static SessionConfig Empty { get; } = new(
             Array.Empty<NpcConfig>(),
@@ -1417,6 +1681,8 @@ public sealed class SimulationSession
             Array.Empty<PraiseConfig>(),
             Array.Empty<InitialRelationConfig>(),
             Array.Empty<int>(),
-            Array.Empty<MeritConfig>());
+            Array.Empty<MeritConfig>(),
+            Array.Empty<NpcRoleConfig>(),
+            Array.Empty<RoleExpectationConfig>());
     }
 }

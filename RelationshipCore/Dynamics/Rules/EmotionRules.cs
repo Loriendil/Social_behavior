@@ -23,6 +23,22 @@ public static class EmotionRules
     public const float DisassociationFactor = 0.6f;
 
     /// <summary>
+    /// Вес усиления неконгруэнтности (подэтап S2, ADR-021): e &lt; 0 → p_mod = NoisyOr(p, 0.5·(−e)) —
+    /// нарушение ролевой нормы обостряет Attribution (OCC-2e гл. 4, с. 93: «the more an
+    /// agent’s action deviates from such norms, the more unexpected, and hence the more
+    /// intense, the associated emotion»). Проектная калибровка [П], не число OCC-2e.
+    /// </summary>
+    public const float IncongruityBoostWeight = 0.5f;
+
+    /// <summary>
+    /// Ослабление при ролевой конгруэнтности (подэтап S2, ADR-021): e &gt; 0 →
+    /// p_mod = p·(1 − 0.5·e) — рутинное для роли действие переживается слабее (OCC-2e
+    /// гл. 7, с. 161: писатель испытывает меньшую гордость за «очередной» роман, ставший
+    /// ожидаемым для его роли автора). Проектная калибровка [П], не число OCC-2e.
+    /// </summary>
+    public const float CongruityDamping = 0.5f;
+
+    /// <summary>
     /// Вычисляет вектор эмоционального стимула события через источник желательности
     /// (этап C, ADR-019). Обёртка совместимости над <see cref="ComputeStimulusDetailed"/>:
     /// возвращает только <see cref="EmotionStimulusResult.Stimulus"/> без причин.
@@ -43,6 +59,10 @@ public static class EmotionRules
     /// Hope/Fear, Disconfirmed → Disappointment/Relief; типы Fortunes у агрегированного
     /// источника уже распределены, у прежнего — по знаку PresumedOther (табл. 5.2).
     /// Смешанные чувства не схлопываются.
+    /// Подэтап S2 (ADR-021): в активной ветви атрибуции базальная сила |praise|
+    /// модулируется ролевой ожидаемостью <see cref="DesirabilityContext.RoleExpectedness"/>
+    /// (двусторонне: incongruity усиливает, конгруэнтность ослабляет, OCC-2e гл. 4, с. 93;
+    /// гл. 7, с. 160–161); при e = 0 результат побитово совпадает с S1.
     /// </summary>
     public static EmotionStimulusResult ComputeStimulusDetailed(
         in DesirabilityContext context, IDesirabilitySource desirabilitySource)
@@ -154,29 +174,50 @@ public static class EmotionRules
         // (OCC-2e, гл. 7, с. 154). При этом ребро отношения и причина эмоции для
         // спецзначений не создаются (узла идентифицированного агента нет).
         float praise = context.PerceiverAppraisal.GetPraise(evt.Action);
+        bool attributionActive = false;
+        float attributionBase = 0f, attributionModulated = 0f;
         if (praise != 0f && evt.Status != EventStatus.Disconfirmed && evt.Certainty > 0f && evt.AgentId != GameEvent.NoAgent)
         {
             bool perceiverIsAgent = context.PerceiverId == evt.AgentId;
-            builder.Set(PraiseEmotion(praise, perceiverIsAgent), MathF.Abs(praise) * evt.Certainty);
+
+            // Подэтап S2 (ADR-021): двусторонняя ролевая модуляция Attribution — локальная
+            // переменная incongruity OCC-2e (гл. 4, с. 93–94; гл. 7, с. 160: «deviation of
+            // the agent’s action from what might be expected»). e = RoleExpectedness ∈ [-1,1],
+            // предвычислен и нормализован движком (явная ActiveAgentRole или победившая роль
+            // перебора A2). e = 0 — нет ожидания: p_mod = p побитово, поведение S1 сохранено.
+            // p_mod применяется ко всем четырём Attribution и через их потенциалы — к
+            // составным (AddCompounds); второй раз Certainty здесь не применяется.
+            float p = MathF.Abs(praise);
+            float e = context.RoleExpectedness;
+            float pMod = e < 0f
+                ? NoisyOr(p, IncongruityBoostWeight * -e)
+                : e > 0f ? p * (1f - CongruityDamping * e)
+                : p;
+            attributionActive = true;
+            attributionBase = p;
+            attributionModulated = pMod;
+
+            builder.Set(PraiseEmotion(praise, perceiverIsAgent), pMod * evt.Certainty);
 
             // Подэтап S1 (ADR-020): когнитивная единица «формальное Я» (OCC-2e гл. 4,
             // с. 91–93; гл. 7, с. 155–160) — «мы» с чужим агентом через общую группу.
             // Активация предвычислена движком (u > 0 только при опознанном чужом агенте);
             // прямая атрибуция фактическому агенту сохраняется без изменений, Pride/SelfReproach
-            // ДОБАВЛЯЮТСЯ с асимметрией дистанцирования.
+            // ДОБАВЛЯЮТСЯ с асимметрией дистанцирования и тем же p_mod (спецификация S2 §3.2).
             float unitStrength = context.CognitiveUnitStrength;
             if (unitStrength > 0f && evt.HasIdentifiedAgent && !perceiverIsAgent)
             {
                 builder.Set(
                     praise > 0f ? EmotionKind.Pride : EmotionKind.SelfReproach,
-                    MathF.Abs(praise) * unitStrength
+                    pMod * unitStrength
                         * (praise > 0f ? 1f : DisassociationFactor)
                         * evt.Certainty);
             }
         }
 
         return new EmotionStimulusResult(
-            builder.Build(), happyForCause, sorryForCause, resentmentCause, schadenfreudeCause);
+            builder.Build(), happyForCause, sorryForCause, resentmentCause, schadenfreudeCause,
+            attributionActive, attributionBase, attributionModulated);
     }
 
     /// <summary>

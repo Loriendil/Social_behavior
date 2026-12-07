@@ -15,6 +15,14 @@ namespace RelationshipCore.Dynamics;
 /// проектное приближение [П]; явный <c>0f</c> — осознанная нейтральность события для
 /// другого: обнуляет и Fortunes-of-others, и сопутствующий им Well-being.
 /// Строгое различение <see langword="null"/> и явного <c>0f</c> — часть контракта.
+/// <paramref name="activeAgentRole"/> (подэтап S2, ADR-021) — контекстный выбор роли
+/// агента (OCC-2e гл. 4, с. 94): наблюдатель рассматривает действие агента от имени
+/// указанной роли, и ожидаемость считается только по ней (<c>Origin = Explicit</c>),
+/// без автоматического перебора A2. Работает при нескольких ролях агента, при ошибочной
+/// атрибуции роли и при <c>UnknownAgent</c> («неизвестный в полицейской форме»); при
+/// <c>NoAgent</c> атрибуции нет и роль игнорируется. Нормализуется <c>Trim()</c>;
+/// пустая/пробельная не-null строка отклоняется — null и пустая строка НЕ эквивалентны
+/// (пустая — ошибка ввода, а не «нет роли»).
 /// </summary>
 public readonly struct EventAppraisalOverride
 {
@@ -23,10 +31,14 @@ public readonly struct EventAppraisalOverride
     /// <see cref="ArgumentOutOfRangeException"/> (политика чисел проекта, §5.2
     /// TASK_implementation_state_integrity_rev1.md). null проходит без изменений.
     /// </summary>
-    public EventAppraisalOverride(float? deservingness = null, float? presumedDesirabilityForOther = null)
+    public EventAppraisalOverride(
+        float? deservingness = null,
+        float? presumedDesirabilityForOther = null,
+        string? activeAgentRole = null)
     {
         Deservingness = Normalize(deservingness);
         PresumedDesirabilityForOther = Normalize(presumedDesirabilityForOther);
+        ActiveAgentRole = NormalizeRole(activeAgentRole);
     }
 
     /// <summary>Заслуженность исхода пациентом ∈ [-1,1]: &gt;0 — заслужил, &lt;0 — не заслужил; null — авто по Merit.</summary>
@@ -35,10 +47,35 @@ public readonly struct EventAppraisalOverride
     /// <summary>Предполагаемая желательность события для пациента ∈ [-1,1]; null — авто по effect действия.</summary>
     public float? PresumedDesirabilityForOther { get; }
 
+    /// <summary>
+    /// Контекстная роль агента (подэтап S2): ожидаемость действия оценивается только по
+    /// ней; null — автоматический перебор ролей зарегистрированного агента (A2).
+    /// Хранится после <c>Trim()</c> — существующая ссылка вызывающего, без новой строки.
+    /// </summary>
+    public string? ActiveAgentRole { get; }
+
     /// <summary>Отсутствие переопределений — значение по умолчанию, безопасное без конструктора.</summary>
     public static EventAppraisalOverride None => default;
 
     private static float? Normalize(float? value) => value.HasValue ? ClampSigned(value.Value) : null;
+
+    private static string? NormalizeRole(string? role)
+    {
+        if (role is null)
+        {
+            return null;
+        }
+
+        var trimmed = role.Trim();
+        if (trimmed.Length == 0)
+        {
+            throw new ArgumentException(
+                "ActiveAgentRole не может быть пустой или пробельной строкой; отсутствие роли задаётся null.",
+                nameof(role));
+        }
+
+        return trimmed;
+    }
 
     private static float ClampSigned(float v)
     {
@@ -61,8 +98,10 @@ public readonly struct EventAppraisalOverride
 /// Подэтап S1 (ADR-020): <see cref="IndirectBeliefSource"/> открывает ветви косвенных
 /// Fortunes-of-others (убеждения воспринимающего об отношениях третьих лиц к пациенту);
 /// <see cref="CognitiveUnitStrength"/> — предвычисленная движком сила когнитивной единицы
-/// «формальное Я» для Pride/SelfReproach (0 — единица не активна). Оба новых параметра
-/// имеют умолчания (null/0), сохраняющие прежние вызовы.
+/// «формальное Я» для Pride/SelfReproach (0 — единица не активна). Подэтап S2 (ADR-021):
+/// <see cref="RoleExpectedness"/> — предвычисленная движком ожидаемость действия по
+/// выбранной роли (явная или победившая в A2). Все новые параметры имеют умолчания
+/// (null/0/0), сохраняющие прежние вызовы.
 /// </summary>
 public readonly struct DesirabilityContext
 {
@@ -75,13 +114,21 @@ public readonly struct DesirabilityContext
         Appraisal perceiverAppraisal,
         EventAppraisalOverride @override,
         IIndirectBeliefSource? indirectBeliefSource = null,
-        float cognitiveUnitStrength = 0f)
+        float cognitiveUnitStrength = 0f,
+        float roleExpectedness = 0f)
     {
         if (!float.IsFinite(cognitiveUnitStrength) || cognitiveUnitStrength is < 0f or > 1f)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(cognitiveUnitStrength), cognitiveUnitStrength,
                 "Сила когнитивной единицы должна быть конечной и в [0,1].");
+        }
+
+        if (!float.IsFinite(roleExpectedness) || roleExpectedness is < -1f or > 1f)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(roleExpectedness), roleExpectedness,
+                "Ожидаемость роли должна быть конечной и в [-1,1].");
         }
 
         Event = @event;
@@ -93,6 +140,7 @@ public readonly struct DesirabilityContext
         Override = @override;
         IndirectBeliefSource = indirectBeliefSource;
         CognitiveUnitStrength = cognitiveUnitStrength;
+        RoleExpectedness = roleExpectedness;
     }
 
     /// <summary>Оцениваемое событие.</summary>
@@ -131,6 +179,17 @@ public readonly struct DesirabilityContext
     /// не активна. Нефинитные значения и значения вне [0,1] отклоняются конструктором.
     /// </summary>
     public float CognitiveUnitStrength { get; }
+
+    /// <summary>
+    /// Ожидаемость действия агента по выбранной роли ∈ [-1,1] (подэтап S2, локальная
+    /// переменная incongruity, OCC-2e гл. 4, с. 93–94; гл. 7, с. 160): предвычислена
+    /// движком — явная <c>ActiveAgentRole</c> переопределения (Origin = Explicit) либо
+    /// победившая роль автоматического перебора A2 по ролям зарегистрированного агента;
+    /// 0 — ожидания нет, ветви Attribution работают побитово как в S1. Значение уже
+    /// нормализовано (<see cref="RoleExpectations.NormalizeExpectedness"/>); нефинитные
+    /// и вне [-1,1] отклоняются конструктором как защита границы.
+    /// </summary>
+    public float RoleExpectedness { get; }
 }
 
 /// <summary>
