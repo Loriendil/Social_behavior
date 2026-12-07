@@ -10,10 +10,14 @@ internal static class EmotionValence
 {
     /// <summary>
     /// Рис. 4: "emotions of i caused by j" → +liking.
-    /// Примечание: <see cref="EmotionKind.Pride"/> теоретически попадает сюда, но в текущей
-    /// модели недостижим — pride порождается только при <c>perceiver == agent</c>, а
-    /// <see cref="SocialDynamicsEngine.Perceive"/> отбрасывает социальный эффект для
-    /// самопричинённых эмоций (causeId == perceiverId). См. E2-A6.
+    /// Членство <see cref="EmotionKind.Pride"/> в наборе сохраняется. С подэтапа S1
+    /// (ADR-020, п. 6–7) Pride возникает и при ЧУЖОМ опознанном агенте — через
+    /// когнитивную единицу «формальное Я» — и реально достигает
+    /// <see cref="SocialRelationRules.FromOwnEmotion"/>; его дополнительный вклад при
+    /// живой базовой атрибуции централизованно снимается там, чтобы не было двойного
+    /// счёта (при нулевой базовой атрибуции поведение прежнее). Историческое
+    /// примечание E2-A6 описывало состояние ДО S1: Pride — только при
+    /// <c>perceiver == agent</c>, а самопричинённые эмоции не обновляют ребро.
     /// </summary>
     public static readonly EmotionKind[] LikingPositive =
     {
@@ -22,9 +26,10 @@ internal static class EmotionValence
 
     /// <summary>
     /// Рис. 4: "emotions of i caused by j" → -liking.
-    /// Примечание: <see cref="EmotionKind.SelfReproach"/> теоретически попадает сюда, но в текущей
-    /// модели недостижим по той же причине, что и pride (самопричинённые эмоции не обновляют
-    /// социальное ребро). См. E2-A6.
+    /// Членство <see cref="EmotionKind.SelfReproach"/> сохраняется: с подэтапа S1
+    /// (ADR-020) он достижим при чужом опознанном агенте через когнитивную единицу;
+    /// коррекция дополнительного вклада — централизованно в
+    /// <see cref="SocialRelationRules.FromOwnEmotion"/> (см. LikingPositive выше).
     /// </summary>
     public static readonly EmotionKind[] LikingNegative =
     {
@@ -36,7 +41,9 @@ internal static class EmotionValence
     /// разрешения конфликта родителей (см. ADR-010): Reproach даёт +dominance, Distress даёт
     /// -dominance, вклады взаимно гасятся; конфликт решается в пользу родителя из ветви
     /// атрибуции, потому что именно он несёт социальную направленность на виновника.
-    /// Примечание: Pride здесь недостижим — самопричинённая эмоция не обновляет социальное ребро.
+    /// Членство <see cref="EmotionKind.Pride"/> сохраняется: с подэтапа S1 (ADR-020) достижим
+    /// при чужом опознанном агенте через когнитивную единицу; дополнительный вклад снимается
+    /// централизованно в <see cref="SocialRelationRules.FromOwnEmotion"/>.
     /// </summary>
     public static readonly EmotionKind[] DominancePositive =
     {
@@ -48,8 +55,10 @@ internal static class EmotionValence
     /// перечисляет 4 эмоции: fear, distress, admiration и четвёртую, которую статья называет
     /// термином OCC-1e (в OCC-2e это <see cref="EmotionKind.SelfReproach"/>), хотя на самой
     /// диаграмме она визуально отсутствует (вероятно, опечатка в оригинале) — доверяем тексту.
-    /// Примечание: <see cref="EmotionKind.SelfReproach"/> здесь недостижим по той же причине, что и
-    /// pride (самопричинённые эмоции не обновляют социальное ребро). См. E2-A6.
+    /// Членство <see cref="EmotionKind.SelfReproach"/> сохраняется: с подэтапа S1 (ADR-020)
+    /// достижим при чужом опознанном агенте через когнитивную единицу; коррекция
+    /// дополнительного вклада — централизованно в
+    /// <see cref="SocialRelationRules.FromOwnEmotion"/>.
     /// </summary>
     public static readonly EmotionKind[] DominanceNegative =
     {
@@ -61,9 +70,11 @@ internal static class EmotionValence
 
     /// <summary>
     /// Рис. 6: "emotions of i caused by j" → -solidarity.
-    /// Примечание: <see cref="EmotionKind.SelfReproach"/> здесь недостижим (самопричинённые эмоции не
-    /// обновляют социальное ребро). <see cref="EmotionKind.Reproach"/> достижим через слухи или
-    /// чужие действия. См. E2-A6.
+    /// Членство <see cref="EmotionKind.SelfReproach"/> сохраняется: с подэтапа S1 (ADR-020)
+    /// достижим при чужом опознанном агенте через когнитивную единицу; коррекция
+    /// дополнительного вклада — централизованно в
+    /// <see cref="SocialRelationRules.FromOwnEmotion"/>. <see cref="EmotionKind.Reproach"/>
+    /// достижим через слухи или чужие действия.
     /// </summary>
     public static readonly EmotionKind[] SolidarityNegative =
     {
